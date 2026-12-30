@@ -10,6 +10,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { scheduleConversationTasks } from "../packages/runtime/src/conversations/delegation.js";
+import { preassignedReviewAdmissionBody, setupClosure, type Setup, waitForCondition, waitUntil, workPauseSurvivesConversationCycle } from "./helpers/session-decision-closure.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -20,100 +21,17 @@ const timedToolSuccess = (text = "read", toolResults: unknown[] = [{ ok: true }]
 const billedFailure = (code = "PROVIDER_ERROR"): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
 const safeFailure = (code = "NATIVE_SESSION_UNAVAILABLE"): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString(), safeToRetry: true });
 
-interface Setup {
-  root: string; api: ReturnType<typeof createConversationApi>; client: ConversationClient; executor: ConversationExecutor;
-  workspaceId: string; conversationId: string; ids: string[]; read: () => ReturnType<ReturnType<typeof createConversationApi>["store"]["read"]>;
-  drain: (times?: number) => Promise<void>;
-  answer: (messageId: string, participantId: string, decision: "replace" | "cancel") => Promise<void>;
-  setRun: (run: (input: Parameters<ConversationTurnRunner["run"]>[0]) => Promise<ConversationTurnResult>) => void;
-}
-async function setup(names: string[], body: (f: Setup) => Promise<void>) {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-session-closure24-")));
-  mkdirSync(root + "/workspace");
-  const api = createConversationApi({ root: root + "/client-v1", validateProfile: async p => p });
-  const service = await runRuntimeService({ directory: root + "/runtime", handler: api.handle, onStart: api.start, onStop: api.stop });
-  let run: (input: Parameters<ConversationTurnRunner["run"]>[0]) => Promise<ConversationTurnResult> = async () => success("ok");
-  const executor = new ConversationExecutor(api, { run: input => run(input) });
-  try {
-    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const created = await createLegacyConversation(api, client, { workspaceId: ws.id, title: "closure24", primaryCoordination: false,
-      mode: names.length > 1 ? "team" : "single", primaryParticipantIndex: 0, participants: names.map(name => ({ profileId: "direct", name, profile })) });
-    const initial = api.store.read(ws.id, created.conversationId);
-    const ids = initial.participants.map(item => item.id);
-    const read = () => api.store.read(ws.id, created.conversationId);
-    const drain = async (times = 3) => { for (let i = 0; i < times; i++) { await executor.tick(); await executor.idle(); } };
-    const answer = async (messageId: string, participantId: string, decision: "replace" | "cancel") => {
-      const shown = await client.show(ws.id, created.conversationId);
-      const pending = shown.sessionDecisions?.find(item => item.messageId === messageId && item.participantId === participantId);
-      if (!pending) throw new Error("SESSION_DECISION_NOT_FOUND");
-      const value = read();
-      await client.command(ws.id, created.conversationId, { kind: "sessionDecision.answer", participantId, messageId,
-        attemptId: pending.attemptId, expectedEpoch: pending.epoch, decision }, randomUUID(), value.revision);
-      await drain();
-    };
-    const context: Setup = { root, api, client, executor, workspaceId: ws.id, conversationId: created.conversationId, ids, read, drain, answer, setRun: next => { run = next; } };
-    await body(context);
-  } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
-}
-async function until(f: Setup, predicate: () => boolean | undefined | Promise<boolean | undefined>, rounds = 45) {
-  for (let i = 0; i < rounds; i++) {
-    if (await predicate()) return;
-    await f.executor.tick(); await f.executor.idle();
-  }
-  if (await predicate()) return;
-  throw new Error("condition was not met before the round limit");
-}
-async function waitFor(f: Setup, predicate: () => boolean | undefined | Promise<boolean | undefined>, rounds = 60) {
-  for (let i = 0; i < rounds; i++) {
-    if (await predicate()) return;
-    await f.executor.tick();
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  if (await predicate()) return;
-  throw new Error("condition was not met before the wait limit");
-}
+type ClosurePredicate = () => boolean | undefined | Promise<boolean | undefined>;
+const setup = (names: string[], body: (f: Setup) => Promise<void>) => setupClosure(24, names, body);
+const until = (f: Setup, predicate: ClosurePredicate, rounds = 45) => waitUntil(f, predicate, rounds);
+const waitFor = (f: Setup, predicate: ClosurePredicate, rounds = 60) => waitForCondition(f, predicate, rounds);
 
 const reviewPass = (): ConversationTurnResult => ({ ...success("review pass"), workOutput: { text: "review pass", disposition: "done" as const, actions: [], review: "pass" as const } });
 
 const cancelled = (): ConversationTurnResult => ({ state: "cancelled", code: null, text: "", unspawned: false,
   startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
 
-test("conversation resume does not restart a work paused by work control", () => setup(["A", "B"], async f => {
-  const [a, b] = f.ids;
-  let aCalls = 0, bCalls = 0;
-  f.setRun(async ({ turn }) => {
-    if (turn.participantId === a) {
-      aCalls++;
-      if (aCalls === 1) return timedSuccess("delegate", [
-        { kind: "task.delegate", id: "t1", ownerParticipantId: b, title: "T1", request: "do t1", dependsOn: [] },
-        { kind: "task.delegate", id: "t2", ownerParticipantId: b, title: "T2", request: "do t2", dependsOn: [] }]);
-      return timedSuccess("summary");
-    }
-    bCalls++; return timedSuccess(`done ${turn.taskId}`);
-  });
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.create", text: "do it", participantIds: [a] }, randomUUID(), f.read().revision);
-  await until(f, () => {
-    const work = f.read().work![0];
-    return aCalls === 1 && ["t1", "t2"].every(id => work.tasks.find(task => task.id === id)?.state === "ready");
-  }, 25);
-  let value = f.read();
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: value.work![0].goal.id, action: "pause",
-    expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
-  value = f.read();
-  assert.equal(value.work![0].goal.state, "paused");
-  assert.equal(value.work![0].workSuspendedState, "active");
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "pause" }, randomUUID(), value.revision);
-  value = f.read();
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "resume" }, randomUUID(), value.revision);
-  await f.drain(3);
-  value = f.read();
-  assert.equal(value.work![0].goal.state, "paused");
-  assert.equal(value.work![0].goal.budget.chargedCalls, 1);
-  assert.equal(bCalls, 0);
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: value.work![0].goal.id, action: "resume",
-    expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
-  await until(f, () => f.read().work![0].goal.state === "completed" && bCalls === 2, 40);
-}));
+test("conversation resume does not restart a work paused by work control", () => setup(["A", "B"], workPauseSurvivesConversationCycle("work-first", { timedSuccess })));
 
 test("a cancelled retired closing releases its identity for a fresh closing", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
@@ -269,36 +187,7 @@ test("cancelling a review decision with a pending supplement keeps the work wait
   assert.equal(value.transport!.messages.find(message => message.id === supplement.messageId!)!.status, "queued");
 }));
 
-test("a preassigned review is reserved before its step execution finishes", () => setup(["A", "B", "C", "D"], async f => {
-  const [a, b, c, d] = f.ids;
-  const taskIds = ["t1", "t2", "t3", "t4", "t5"];
-  let aCalls = 0, cCalls = 0, dCalls = 0;
-  f.setRun(async ({ turn }) => {
-    if (turn.participantId === a) {
-      aCalls++;
-      if (aCalls === 1) return timedSuccess("delegate", taskIds.map(id => ({ kind: "task.delegate", id, ownerParticipantId: b, ...(id === "t5" ? { reviewerParticipantId: d } : {}), title: id, request: `do ${id}`, dependsOn: [] })));
-      return timedSuccess("summary");
-    }
-    if (turn.participantId === b) return timedSuccess(`done ${turn.taskId}`);
-    if (turn.participantId === c) { cCalls++; return reviewPass(); }
-    dCalls++; return reviewPass();
-  });
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.create", text: "do it", participantIds: [a], requireAcceptance: true }, randomUUID(), f.read().revision);
-  await until(f, () => {
-    const work = f.read().work![0];
-    const t5Message = f.read().transport!.messages.find(message => message.taskId === "t5");
-    return work.tasks.find(task => task.id === "t4")?.state === "done" && !!t5Message && t5Message.status === "queued" && work.goal.budget.chargedCalls === 5;
-  }, 50);
-  let value = f.read();
-  const t1 = value.work![0].tasks.find(task => task.id === "t1")!;
-  await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "work.review", workItemId: value.work![0].goal.id, taskId: "t1",
-    expectedTaskRevision: t1.revision, reviewerParticipantId: c }, randomUUID(), value.revision), /WORK_BUDGET_EXHAUSTED/);
-  assert.equal(cCalls, 0);
-  await until(f, () => dCalls === 1 && f.read().work![0].goal.state === "ready_for_user", 45);
-  value = f.read();
-  assert.equal(value.work![0].goal.budget.chargedCalls, 8);
-  assert.equal(value.work![0].tasks.find(task => task.id === "t5")!.state, "done");
-}));
+test("a preassigned review is reserved before its step execution finishes", () => setup(["A", "B", "C", "D"], preassignedReviewAdmissionBody("queued", { timedSuccess, reviewPass }, 45)));
 
 test("a cancelled review is counted as pending before resume", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;

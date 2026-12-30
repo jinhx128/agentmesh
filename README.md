@@ -753,11 +753,19 @@ npm install
 npm run build
 ```
 
-测试：
+测试（默认快速层，跳过 closure-round 慢用例）：
 
 ```bash
 npm test
 ```
+
+发版前全量测试（包含 `conversation-session-decision-closure-round*` 慢层，共 16 个文件 195 例；慢层按该文件名模式识别，新增同类慢测试需遵循命名）：
+
+```bash
+npm run test:full
+```
+
+发版验收同时执行 `npm run test:full` 与 `npm run cli:install-smoke`。
 
 CLI 安装包 smoke：
 

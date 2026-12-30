@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -12,9 +11,9 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 import { fileURLToPath } from "node:url";
 
-const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
 const fakeServerPath = fileURLToPath(
   new URL("./fixtures/mcp/fake-server.js", import.meta.url),
 );
@@ -23,31 +22,8 @@ function makeWorkspace(): string {
   return mkdtempSync(path.join(tmpdir(), "agentmesh-mcp-inventory-"));
 }
 
-function runCli(workspace: string, args: string[]) {
-  const home = path.join(workspace, "home");
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    HOME: home,
-  };
-  delete env.AGENTMESH_CONFIG;
-  return spawnSync(process.execPath, [cliPath, ...args], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env,
-  });
-}
-
 function runCliWithHome(workspace: string, home: string, args: string[]) {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    HOME: home,
-  };
-  delete env.AGENTMESH_CONFIG;
-  return spawnSync(process.execPath, [cliPath, ...args], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env,
-  });
+  return captureSideRuntimeCli(workspace, args, { HOME: home });
 }
 
 function projectConfig(workspace: string): string {
@@ -58,7 +34,7 @@ function userConfig(home: string): string {
   return path.join(home, ".config", "agentmesh", "config.toml");
 }
 
-test("mcp list reports configured servers without starting them", () => {
+test("mcp list reports configured servers without starting them", async () => {
   const workspace = makeWorkspace();
   const home = path.join(workspace, "home");
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -78,7 +54,7 @@ test("mcp list reports configured servers without starting them", () => {
     ].join("\n"),
   );
 
-  const result = runCliWithHome(workspace, home, ["mcp", "list", "--json"]);
+  const result = await runCliWithHome(workspace, home, ["mcp", "list", "--json"]);
 
   assert.equal(result.status, 0, result.stderr);
   const payload = JSON.parse(result.stdout);
@@ -97,7 +73,7 @@ test("mcp list reports configured servers without starting them", () => {
   assert.equal(existsSync(logPath), false);
 });
 
-test("mcp list reports project MCP configs as diagnostics", () => {
+test("mcp list reports project MCP configs as diagnostics", async () => {
   const workspace = makeWorkspace();
   const home = path.join(workspace, "home");
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -113,7 +89,7 @@ test("mcp list reports project MCP configs as diagnostics", () => {
     ].join("\n"),
   );
 
-  const result = runCliWithHome(workspace, home, ["mcp", "list", "--json"]);
+  const result = await runCliWithHome(workspace, home, ["mcp", "list", "--json"]);
 
   assert.equal(result.status, 0, result.stderr);
   const payload = JSON.parse(result.stdout);
@@ -122,13 +98,13 @@ test("mcp list reports project MCP configs as diagnostics", () => {
   assert.match(payload.diagnostics[0].message, /mcp_servers are user-scoped and cannot be set in project config/);
 });
 
-test("mcp add writes a user-level server entry without secret-bearing fields", () => {
+test("mcp add writes a user-level server entry without secret-bearing fields", async () => {
   const workspace = makeWorkspace();
   const home = path.join(workspace, "home");
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   mkdirSync(home, { recursive: true });
 
-  const result = runCliWithHome(workspace, home, [
+  const result = await runCliWithHome(workspace, home, [
     "mcp",
     "add",
     "docs",
@@ -151,13 +127,13 @@ test("mcp add writes a user-level server entry without secret-bearing fields", (
   assert.doesNotMatch(content, /token|env|session/i);
 });
 
-test("mcp add rejects unsupported secret-like options", () => {
+test("mcp add rejects unsupported secret-like options", async () => {
   const workspace = makeWorkspace();
   const home = path.join(workspace, "home");
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   mkdirSync(home, { recursive: true });
 
-  const result = runCliWithHome(workspace, home, [
+  const result = await runCliWithHome(workspace, home, [
     "mcp",
     "add",
     "docs",
@@ -172,7 +148,7 @@ test("mcp add rejects unsupported secret-like options", () => {
   assert.equal(existsSync(userConfig(home)), false);
 });
 
-test("mcp add rejects ids that already exist in user config", () => {
+test("mcp add rejects ids that already exist in user config", async () => {
   const workspace = makeWorkspace();
   const home = path.join(workspace, "home");
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -188,7 +164,7 @@ test("mcp add rejects ids that already exist in user config", () => {
     ].join("\n"),
   );
 
-  const result = runCliWithHome(workspace, home, [
+  const result = await runCliWithHome(workspace, home, [
     "mcp",
     "add",
     "docs",
@@ -201,7 +177,7 @@ test("mcp add rejects ids that already exist in user config", () => {
   assert.match(readFileSync(userConfig(home), "utf-8"), /command = "user-docs"/);
 });
 
-test("mcp remove deletes a user-level MCP server", () => {
+test("mcp remove deletes a user-level MCP server", async () => {
   const workspace = makeWorkspace();
   const home = path.join(workspace, "home");
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -217,7 +193,7 @@ test("mcp remove deletes a user-level MCP server", () => {
     ].join("\n"),
   );
 
-  const result = runCliWithHome(workspace, home, [
+  const result = await runCliWithHome(workspace, home, [
     "mcp",
     "remove",
     "docs",
@@ -227,7 +203,7 @@ test("mcp remove deletes a user-level MCP server", () => {
   assert.doesNotMatch(readFileSync(userConfig(home), "utf-8"), /\[mcp_servers\.docs\]/);
 });
 
-test("mcp inventory lists configured servers and resource hints without resources/read", () => {
+test("mcp inventory lists configured servers and resource hints without resources/read", async () => {
   const workspace = makeWorkspace();
   const home = path.join(workspace, "home");
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -246,7 +222,7 @@ test("mcp inventory lists configured servers and resource hints without resource
     ].join("\n"),
   );
 
-  const result = runCliWithHome(workspace, home, ["mcp", "inventory", "--json"]);
+  const result = await runCliWithHome(workspace, home, ["mcp", "inventory", "--json"]);
 
   assert.equal(result.status, 0, result.stderr);
   const payload = JSON.parse(result.stdout);
@@ -271,7 +247,7 @@ test("mcp inventory lists configured servers and resource hints without resource
   assert.deepEqual(events, ["initialize", "initialized", "resources/list", "close"]);
 });
 
-test("mcp inventory keeps configured hints when resource listing fails", () => {
+test("mcp inventory keeps configured hints when resource listing fails", async () => {
   const workspace = makeWorkspace();
   const home = path.join(workspace, "home");
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -288,7 +264,7 @@ test("mcp inventory keeps configured hints when resource listing fails", () => {
     ].join("\n"),
   );
 
-  const result = runCliWithHome(workspace, home, ["mcp", "inventory", "--json"]);
+  const result = await runCliWithHome(workspace, home, ["mcp", "inventory", "--json"]);
 
   assert.equal(result.status, 0, result.stderr);
   const payload = JSON.parse(result.stdout);

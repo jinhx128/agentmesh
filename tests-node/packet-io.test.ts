@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -10,7 +9,6 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
 import {
   appendEvent,
@@ -20,6 +18,7 @@ import {
   recordArtifact,
   saveStatus,
 } from "../packages/runtime/src/packet/io.js";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 import { currentPacketStatus } from "./helpers/current-packet-status.js";
 
 function makeRunDir(): string {
@@ -169,32 +168,19 @@ test("loads packet artifacts with inline TOML comments", () => {
   });
 });
 
-test("packet engine worker status, events, and artifacts emit JSON", () => {
+test("packet engine worker status, events, and artifacts emit JSON", async () => {
   const runDir = makeRunDir();
   test.after(() => rmSync(runDir, { recursive: true, force: true }));
 
-  const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
-  const statusResult = spawnSync(
-    process.execPath,
-    [cliPath, "run", "status", runDir, "--json"],
-    { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
-  );
+  const statusResult = await captureSideRuntimeCli(runDir, ["run", "status", runDir, "--json"]);
   assert.equal(statusResult.status, 0, statusResult.stderr);
   assert.equal(JSON.parse(statusResult.stdout).run_status, "awaiting_current");
 
-  const eventsResult = spawnSync(
-    process.execPath,
-    [cliPath, "run", "events", runDir, "--json"],
-    { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
-  );
+  const eventsResult = await captureSideRuntimeCli(runDir, ["run", "events", runDir, "--json"]);
   assert.equal(eventsResult.status, 0, eventsResult.stderr);
   assert.equal(JSON.parse(eventsResult.stdout)[0].event, "created");
 
-  const artifactsResult = spawnSync(
-    process.execPath,
-    [cliPath, "run", "artifacts", runDir, "--json"],
-    { encoding: "utf-8", env: { ...process.env, AGENTMESH_RUNTIME_WORKER: "1" } },
-  );
+  const artifactsResult = await captureSideRuntimeCli(runDir, ["run", "artifacts", runDir, "--json"]);
   assert.equal(artifactsResult.status, 0, artifactsResult.stderr);
   assert.equal(JSON.parse(artifactsResult.stdout).status.path, "status.json");
 });

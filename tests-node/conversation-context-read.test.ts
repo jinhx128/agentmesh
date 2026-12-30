@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { coordinationFixture } from "./fixtures/coordination.js";
+import { conversationFixture, coordinationFixture } from "./fixtures/coordination.js";
 import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
 import { conversationContext } from "../packages/runtime/src/conversations/context.js";
 import { readConversationWorkOutput } from "../packages/runtime/src/conversations/output.js";
@@ -95,7 +95,8 @@ test("incremental state material shares the 100-record/128KiB budget and source 
   } finally { await executor.stop(); }
 }));
 
-test('a delegated revision retains provenance but never reinserts replaced text into the prompt', () => coordinationFixture(async ({ value }) => {
+test('a delegated revision retains provenance but never reinserts replaced text into the prompt', () => {
+  const value = conversationFixture();
   const message = (id: string, sequence: number) => ({ id, text: id, sequence, primaryRevision: 0, addressedParticipantIds: ['b'], status: 'queued' as const, createdAt: new Date().toISOString() });
   const old = { ...message('old', 1), supersededBy: 'current' };
   const current = { ...message('current', 2), revisionOf: 'old' };
@@ -105,4 +106,4 @@ test('a delegated revision retains provenance but never reinserts replaced text 
   assert.deepEqual(ctx.messages.map(m => m.id), ['current', 'delegation']);
   value.participants.find(p => p.id === 'b')!.joinedSequence = 1;
   assert.throws(() => conversationContext(value, 'b', 128 * 1024, job.id), /HISTORY_SCOPE_DENIED/);
-}));
+});

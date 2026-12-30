@@ -20,7 +20,8 @@ import {
   readCallRecord,
   selectCallResult,
 } from "../packages/runtime/src/calls/history.js";
-import { makeWorkspace, runCli, writeConfig } from "./helpers/write-side-runtime.js";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
+import { makeWorkspace, writeConfig } from "./helpers/write-side-runtime.js";
 
 function tempWorkspace(): string {
   return mkdtempSync(path.join(os.tmpdir(), "agentmesh-summary-"));
@@ -232,38 +233,13 @@ test("call rejected keeps the summary while invalid summary input clears it with
   assert.match(readCallRecord(created.callDir).summary_warning ?? "", /invalid summary/);
 });
 
-test("selecting a comparison call clears the superseded call summary and stores the selected one", () => {
-  const root = tempWorkspace();
-  test.after(() => rmSync(root, { recursive: true, force: true }));
-  const first = call(root, "group-1");
-  const second = call(root, "group-1");
-  markCallResult({
-    callDir: first.callDir,
-    status: "accepted",
-    updatedByEntrypoint: "cli",
-    summaryContent: { task: "first", outcome: "old" },
-  });
-  const selected = selectCallResult({
-    callDir: second.callDir,
-    updatedByEntrypoint: "cli",
-    summaryContent: { task: "second", outcome: "new" },
-  });
-  assert.equal(selected.result_status, "accepted");
-  assert.equal(selected.summary?.task, "second");
-  assert.equal(selected.summary?.source_ref, "output.md");
-  const superseded = readCallRecord(first.callDir);
-  assert.equal(superseded.result_status, "superseded");
-  assert.equal(superseded.summary, undefined);
-  assert.equal(superseded.summary_warning, undefined);
-});
-
-test("calls mark CLI accepts --summary-file and warns on invalid summary files without failing", () => {
+test("calls mark CLI accepts --summary-file and warns on invalid summary files without failing", async () => {
   const root = tempWorkspace();
   test.after(() => rmSync(root, { recursive: true, force: true }));
   writeCallConfig(root);
   const created = call(root);
   writeFileSync(path.join(root, "summary.json"), JSON.stringify({ task: " CLI 任务 ", outcome: " CLI 结论 " }));
-  const accepted = runCli(root, [
+  const accepted = await captureSideRuntimeCli(root, [
     "calls", "mark", created.record.id, "--status", "accepted", "--summary-file", "summary.json", "--json",
   ]);
   assert.equal(accepted.status, 0, accepted.stderr);
@@ -276,7 +252,7 @@ test("calls mark CLI accepts --summary-file and warns on invalid summary files w
   assert.equal(acceptedPayload.summary_warning, undefined);
 
   writeFileSync(path.join(root, "bad-summary.json"), "{not json");
-  const rejected = runCli(root, [
+  const rejected = await captureSideRuntimeCli(root, [
     "calls", "mark", created.record.id, "--status", "rejected", "--summary-file", "bad-summary.json", "--json",
   ]);
   assert.equal(rejected.status, 0, rejected.stderr);
@@ -285,7 +261,7 @@ test("calls mark CLI accepts --summary-file and warns on invalid summary files w
   assert.equal(rejectedPayload.summary, undefined);
   assert.match(rejectedPayload.summary_warning ?? "", /not valid JSON/);
 
-  const missing = runCli(root, [
+  const missing = await captureSideRuntimeCli(root, [
     "calls", "mark", created.record.id, "--status", "accepted", "--summary-file", "missing.json", "--json",
   ]);
   assert.equal(missing.status, 0, missing.stderr);
@@ -294,7 +270,7 @@ test("calls mark CLI accepts --summary-file and warns on invalid summary files w
   assert.match(missingPayload.summary_warning ?? "", /could not be read/);
 });
 
-test("calls select CLI stores the selected summary and clears the superseded summary", () => {
+test("calls select CLI stores the selected summary and clears the superseded summary", async () => {
   const root = tempWorkspace();
   test.after(() => rmSync(root, { recursive: true, force: true }));
   writeCallConfig(root);
@@ -302,11 +278,11 @@ test("calls select CLI stores the selected summary and clears the superseded sum
   const second = call(root, "group-cli");
   writeFileSync(path.join(root, "first.json"), JSON.stringify({ task: "first", outcome: "old" }));
   writeFileSync(path.join(root, "second.json"), JSON.stringify({ task: "second", outcome: "new" }));
-  const marked = runCli(root, [
+  const marked = await captureSideRuntimeCli(root, [
     "calls", "mark", first.record.id, "--status", "accepted", "--summary-file", "first.json", "--json",
   ]);
   assert.equal(marked.status, 0, marked.stderr);
-  const selected = runCli(root, [
+  const selected = await captureSideRuntimeCli(root, [
     "calls", "select", second.record.id, "--summary-file", "second.json", "--json",
   ]);
   assert.equal(selected.status, 0, selected.stderr);
@@ -366,17 +342,17 @@ test("calls select refuses to mutate records with a newer read-only schema", () 
   assert.equal(readCallRecord(second.callDir).result_status, "unprocessed");
 });
 
-test("calls mark treats a trailing --summary-file as missing path and clears stale summary", () => {
+test("calls mark treats a trailing --summary-file as missing path and clears stale summary", async () => {
   const root = tempWorkspace();
   test.after(() => rmSync(root, { recursive: true, force: true }));
   writeCallConfig(root);
   const created = call(root);
-  const first = runCli(root, [
+  const first = await captureSideRuntimeCli(root, [
     "calls", "mark", created.record.id, "--status", "accepted",
     "--summary-file", "pending.json", "--json",
   ]);
   assert.equal(first.status, 0, first.stderr);
-  const missing = runCli(root, [
+  const missing = await captureSideRuntimeCli(root, [
     "calls", "mark", created.record.id, "--status", "rejected", "--summary-file",
   ]);
   assert.equal(missing.status, 0, missing.stderr);

@@ -114,7 +114,7 @@ const LEGACY_STAGES: Record<string, string[]> = {
   "w-7db15660": ["plan", "execute", "review", "decide"],
 };
 /** Historical engine tests exercise runtime behavior; translate their input to the new public contract. */
-function modernizeLegacyTestArgs(workspace: string, input: string[]): string[] {
+export function modernizeLegacyTestArgs(workspace: string, input: string[]): string[] {
   const args = [...input];
   let offset = 0;
   if (args[0] === "--config") offset = 2;

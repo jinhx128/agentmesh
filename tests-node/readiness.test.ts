@@ -15,7 +15,12 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { doctor } from "../packages/cli/src/commands/doctor.js";
+import { skillExport, skillShow } from "../packages/cli/src/commands/skill.js";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
+import { captureCliRun } from "./helpers/cli-in-process.js";
 import { probeAgentRegistrationReadiness } from "../packages/runtime/src/adapters/registration.js";
+import { parseAgentmeshToml } from "../packages/runtime/src/config.js";
 import { detectSupportedProviderClis } from "../packages/runtime/src/adapters/provider-cli-diagnostics.js";
 import {
   buildDoctorReport,
@@ -829,7 +834,57 @@ test("doctor provider discovery rejects unsafe login-shell probe output", () => 
   }
 });
 
-test("doctor config preserves commas inside quoted array strings", () => {
+test("doctor config preserves quoted values, inline comments, and multi-line arrays", () => {
+  const cases = [
+    {
+      name: "quoted commas",
+      label: "Codex 5.5",
+      args: ["--tag", "hello, world"],
+      lines: [
+        'label = "Codex 5.5"',
+        'adapter = "codex-cli"',
+        'command = "/bin/true"',
+        'model = "gpt-5.5"',
+        'args = ["--tag", "hello, world"]',
+      ],
+    },
+    {
+      name: "inline comments",
+      label: "Codex # Planner",
+      args: ["--tag", "hello # world"],
+      lines: [
+        'label = "Codex # Planner" # inline comment',
+        'adapter = "codex-cli" # adapter comment',
+        'command = "/bin/true"',
+        'model = "gpt-5.5" # model comment',
+        'args = ["--tag", "hello # world"] # array comment',
+      ],
+    },
+    {
+      name: "multi-line arrays",
+      label: "Codex 5.5",
+      args: ["--tag", "multi line"],
+      lines: [
+        'label = "Codex 5.5"',
+        'adapter = "codex-cli"',
+        'command = "/bin/true"',
+        'model = "gpt-5.5"',
+        "args = [",
+        '  "--tag",',
+        '  "multi line",',
+        "]",
+      ],
+    },
+  ];
+  for (const item of cases) {
+    const parsed = parseAgentmeshToml(
+      ["schema_version = 1 # root schema", "", "[agents.planner]", ...item.lines, ""].join("\n"),
+      `${item.name}.toml`,
+    );
+    assert.equal(parsed.agents.planner.label, item.label, item.name);
+    assert.deepEqual(parsed.agents.planner.args, item.args, item.name);
+  }
+
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-ai-cli");
@@ -848,14 +903,19 @@ test("doctor config preserves commas inside quoted array strings", () => {
   writeFileSync(
     configPath,
     [
-      "schema_version = 1",
+      "schema_version = 1 # root schema",
       "",
       "[agents.planner]",
-      'label = "Codex 5.5"',
+      'label = "Codex # Planner" # inline comment',
       'adapter = "codex-cli"',
       `command = "${commandPath}"`,
-      'model = "gpt-5.5"',
-      'args = ["--tag", "hello, world"]',
+      'model = "gpt-5.5" # model comment',
+      "args = [",
+      '  "--tag",',
+      '  "hello, world",',
+      '  "hello # world",',
+      '  "multi line",',
+      "]",
       "",
     ].join("\n"),
   );
@@ -863,9 +923,11 @@ test("doctor config preserves commas inside quoted array strings", () => {
   const report = buildWorkspaceDoctorReport(workspace, configPath, { probeAuth: true });
 
   assert.equal(report.ok, true);
+  assert.equal(report.agents[0].label, "Codex # Planner");
   const args = readFileSync(argsFile, { encoding: "utf-8" }).split(/\r?\n/);
-  assert.ok(args.includes("--tag"));
-  assert.ok(args.includes("hello, world"));
+  for (const expected of ["--tag", "hello, world", "hello # world", "multi line"]) {
+    assert.ok(args.includes(expected), `doctor should pass ${expected}`);
+  }
 });
 
 test("doctor uses configured adapter args without duplicating defaults", () => {
@@ -926,88 +988,6 @@ test("doctor config rejects malformed TOML lines", () => {
     () => buildWorkspaceDoctorReport(workspace, configPath, { probeAuth: false }),
     /invalid agentmesh TOML/,
   );
-});
-
-test("doctor config accepts inline comments outside quoted values", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const commandPath = path.join(workspace, "fake-ai-cli");
-  const argsFile = path.join(workspace, "args.txt");
-  const configPath = path.join(workspace, "agentmesh.toml");
-  writeExecutable(
-    commandPath,
-    [
-      "#!/usr/bin/env bash",
-      `printf '%s\\n' "$@" >> ${JSON.stringify(argsFile)}`,
-      "cat >/dev/null",
-      "exit 0",
-      "",
-    ].join("\n"),
-  );
-  writeFileSync(
-    configPath,
-    [
-      "schema_version = 1 # root schema",
-      "",
-      "[agents.planner]",
-      'label = "Codex # Planner" # inline comment',
-      'adapter = "codex-cli"',
-      `command = "${commandPath}"`,
-      'model = "gpt-5.5" # model comment',
-      'args = ["--tag", "hello # world"] # array comment',
-      "",
-    ].join("\n"),
-  );
-
-  const report = buildWorkspaceDoctorReport(workspace, configPath, { probeAuth: true });
-
-  assert.equal(report.ok, true);
-  assert.equal(report.agents[0].label, "Codex # Planner");
-  const args = readFileSync(argsFile, { encoding: "utf-8" }).split(/\r?\n/);
-  assert.ok(args.includes("hello # world"));
-});
-
-test("doctor config accepts multi-line arrays", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const commandPath = path.join(workspace, "fake-ai-cli");
-  const argsFile = path.join(workspace, "args.txt");
-  const configPath = path.join(workspace, "agentmesh.toml");
-  writeExecutable(
-    commandPath,
-    [
-      "#!/usr/bin/env bash",
-      `printf '%s\\n' "$@" >> ${JSON.stringify(argsFile)}`,
-      "cat >/dev/null",
-      "exit 0",
-      "",
-    ].join("\n"),
-  );
-  writeFileSync(
-    configPath,
-    [
-      "schema_version = 1",
-      "",
-      "[agents.planner]",
-      'label = "Codex 5.5"',
-      'adapter = "codex-cli"',
-      `command = "${commandPath}"`,
-      'model = "gpt-5.5"',
-      "args = [",
-      '  "--tag",',
-      '  "multi line",',
-      "]",
-      "",
-    ].join("\n"),
-  );
-
-  const report = buildWorkspaceDoctorReport(workspace, configPath, { probeAuth: true });
-
-  assert.equal(report.ok, true);
-  assert.deepEqual(report.agents[0].id, "planner");
-  const args = readFileSync(argsFile, { encoding: "utf-8" }).split(/\r?\n/);
-  assert.ok(args.includes("--tag"));
-  assert.ok(args.includes("multi line"));
 });
 
 test("doctor resolves PATH commands through PATHEXT entries", () => {
@@ -1173,7 +1153,7 @@ test("skill expected files contract exposes global target paths under the host h
   ]);
 });
 
-test("doctor and skill verify CLI emit JSON readiness reports", () => {
+test("doctor and skill verify CLI emit JSON readiness reports", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-agent");
@@ -1197,11 +1177,7 @@ test("doctor and skill verify CLI emit JSON readiness reports", () => {
   assert.match(doctorPayload.cli.path, /packages\/cli\/src\/cli\.js$/);
   assert.equal(doctorPayload.cli.version, PROJECT_VERSION);
 
-  const skillResult = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "verify", "--target", "claude", "--json"],
-    { cwd: workspace, env: { ...process.env, HOME: home }, encoding: "utf-8" },
-  );
+  const skillResult = await captureSideRuntimeCli(workspace, ["skill", "verify", "--target", "claude", "--json"], { HOME: home });
   assert.equal(skillResult.status, 1);
   const payload = JSON.parse(skillResult.stdout);
   assert.equal(payload.target, "claude");
@@ -1209,42 +1185,29 @@ test("doctor and skill verify CLI emit JSON readiness reports", () => {
   assert.equal(payload.files[0].classification, "missing");
 });
 
-test("skill export only accepts the markdown format", () => {
+test("skill export only accepts the markdown format", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
   const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
   const env = { ...process.env, HOME: home };
 
-  const defaultExport = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "export"],
-    { cwd: workspace, env, encoding: "utf-8" },
-  );
+  const defaultExport = await captureCliRun(workspace, { HOME: home }, () => skillExport([]));
   assert.equal(defaultExport.status, 0, defaultExport.stderr);
   assert.match(defaultExport.stdout, /^---\nname: agentmesh/m);
+  assert.match(defaultExport.stdout, new RegExp(`AgentMesh CLI version: ${PROJECT_VERSION.replace(/\./g, "\\.")}`));
+  assert.match(defaultExport.stdout, /Packet schema version: 2/);
+  assert.match(defaultExport.stdout, /Workflow recipe schema version: 1/);
 
-  const markdownExport = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "export", "--format", "markdown"],
-    { cwd: workspace, env, encoding: "utf-8" },
-  );
+  const markdownExport = await captureCliRun(workspace, { HOME: home }, () => skillExport(["--format", "markdown"]));
   assert.equal(markdownExport.status, 0, markdownExport.stderr);
   assert.equal(markdownExport.stdout, defaultExport.stdout);
 
-  const badFormat = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "export", "--format", "json"],
-    { cwd: workspace, env, encoding: "utf-8" },
-  );
+  const badFormat = await captureCliRun(workspace, { HOME: home }, () => skillExport(["--format", "json"]));
   assert.equal(badFormat.status, 2);
   assert.match(badFormat.stderr, /usage: agentmesh skill export \[--format markdown\]/);
 
-  const showWithFormat = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "show", "--format", "markdown"],
-    { cwd: workspace, env, encoding: "utf-8" },
-  );
+  const showWithFormat = await captureCliRun(workspace, { HOME: home }, () => skillShow(["--format", "markdown"]));
   assert.equal(showWithFormat.status, 2);
   assert.match(showWithFormat.stderr, /usage: agentmesh skill show/);
 });
@@ -1406,24 +1369,16 @@ test("doctor CLI reports MCP server diagnostics", () => {
   );
 });
 
-test("skill install writes host files and verify reports ok", () => {
+test("skill install writes host files and verify reports ok", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
   const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
 
-  const installResult = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "install", "--target", "claude"],
-    { cwd: workspace, env: { ...process.env, HOME: home }, encoding: "utf-8" },
-  );
+  const installResult = await captureSideRuntimeCli(workspace, ["skill", "install", "--target", "claude"], { HOME: home });
   assert.equal(installResult.status, 0, installResult.stderr);
 
-  const verifyResult = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "verify", "--target", "claude", "--json"],
-    { cwd: workspace, env: { ...process.env, HOME: home }, encoding: "utf-8" },
-  );
+  const verifyResult = await captureSideRuntimeCli(workspace, ["skill", "verify", "--target", "claude", "--json"], { HOME: home });
   assert.equal(verifyResult.status, 0, verifyResult.stderr);
   const payload = JSON.parse(verifyResult.stdout);
   assert.equal(payload.ok, true);
@@ -1431,9 +1386,13 @@ test("skill install writes host files and verify reports ok", () => {
   assertSamePath(payload.files[0].path, claudeGlobalSkillPath(home));
   assert.equal(existsSync(claudeGlobalSkillPath(home)), true);
   assert.equal(existsSync(path.join(workspace, ".claude", "skills", "agentmesh", "SKILL.md")), false);
+  const installedSkill = readFileSync(claudeGlobalSkillPath(home), "utf-8");
+  assert.match(installedSkill, new RegExp(`AgentMesh CLI version: ${PROJECT_VERSION.replace(/\./g, "\\.")}`));
+  assert.match(installedSkill, /Packet schema version: 2/);
+  assert.match(installedSkill, /Workflow recipe schema version: 1/);
 });
 
-test("skill install writes shared global SKILL.md for Codex-compatible hosts", () => {
+test("skill install writes shared global SKILL.md for Codex-compatible hosts", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1441,11 +1400,7 @@ test("skill install writes shared global SKILL.md for Codex-compatible hosts", (
   const env = { ...process.env, CODEX_HOME: codexHome, HOME: home };
   const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
 
-  const installResult = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "install", "--target", "codex"],
-    { cwd: workspace, env, encoding: "utf-8" },
-  );
+  const installResult = await captureSideRuntimeCli(workspace, ["skill", "install", "--target", "codex"], { HOME: home, CODEX_HOME: codexHome });
   assert.equal(installResult.status, 0, installResult.stderr);
 
   const installedSkill = readFileSync(
@@ -1457,11 +1412,7 @@ test("skill install writes shared global SKILL.md for Codex-compatible hosts", (
     /^---\nname: agentmesh\ndescription: Use AgentMesh CLI orchestration for AgentMesh work or when the user asks to find, ask, test, compare, review, or hand off work to configured agents, including '找 xxx 检查下' and '让 xxx 看看'; use local Call, Run, and conversation commands instead of direct provider CLIs\.\n---\n\n# AgentMesh Skill\n\n<!-- agentmesh-skill-version-metadata:start -->/,
   );
 
-  const verifyResult = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "verify", "--target", "codex", "--json"],
-    { cwd: workspace, env, encoding: "utf-8" },
-  );
+  const verifyResult = await captureSideRuntimeCli(workspace, ["skill", "verify", "--target", "codex", "--json"], { HOME: home, CODEX_HOME: codexHome });
   assert.equal(verifyResult.status, 0, verifyResult.stderr);
   const payload = JSON.parse(verifyResult.stdout);
   assert.equal(payload.ok, true);
@@ -1471,26 +1422,18 @@ test("skill install writes shared global SKILL.md for Codex-compatible hosts", (
   assert.equal(existsSync(path.join(codexHome, "skills", "agentmesh", "SKILL.md")), false);
 });
 
-test("skill install and verify accept opencode as a shared global target", () => {
+test("skill install and verify accept opencode as a shared global target", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
   const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
   const env = { ...process.env, HOME: home };
 
-  const installResult = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "install", "--target", "opencode"],
-    { cwd: workspace, env, encoding: "utf-8" },
-  );
+  const installResult = await captureSideRuntimeCli(workspace, ["skill", "install", "--target", "opencode"], { HOME: home });
   assert.equal(installResult.status, 0, installResult.stderr);
   assert.ok(macTmpPath(installResult.stdout).includes(sharedGlobalSkillPath(home)));
 
-  const verifyResult = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "verify", "--target", "opencode", "--json"],
-    { cwd: workspace, env, encoding: "utf-8" },
-  );
+  const verifyResult = await captureSideRuntimeCli(workspace, ["skill", "verify", "--target", "opencode", "--json"], { HOME: home });
   assert.equal(verifyResult.status, 0, verifyResult.stderr);
   const payload = JSON.parse(verifyResult.stdout);
   assert.equal(payload.target, "opencode");
@@ -1499,11 +1442,6 @@ test("skill install and verify accept opencode as a shared global target", () =>
 });
 
 test("skill output declares AgentMesh protocol version metadata", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const home = path.join(workspace, "home");
-  const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
-
   const markdown = agentmeshSkillMarkdown();
   for (const expected of [
     "## Version Metadata",
@@ -1527,39 +1465,6 @@ test("skill output declares AgentMesh protocol version metadata", () => {
   assert.doesNotMatch(markdown, /failed_stage/);
   assert.doesNotMatch(markdown, /CODEX_HOME\/skills/);
   assert.doesNotMatch(markdown, /\.cursor\/rules\/agentmesh\.mdc.*Current install targets/s);
-
-  const showResult = spawnSync(process.execPath, [cliPath, "skill", "show"], {
-    cwd: workspace,
-    encoding: "utf-8",
-  });
-  assert.equal(showResult.status, 0, showResult.stderr);
-  assert.match(showResult.stdout, new RegExp(`AgentMesh CLI version: ${PROJECT_VERSION.replace(/\./g, "\\.")}`));
-  assert.match(showResult.stdout, /Packet schema version: 2/);
-  assert.match(showResult.stdout, /Workflow recipe schema version: 1/);
-
-  const exportResult = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "export", "--format", "markdown"],
-    { cwd: workspace, encoding: "utf-8" },
-  );
-  assert.equal(exportResult.status, 0, exportResult.stderr);
-  assert.match(exportResult.stdout, new RegExp(`AgentMesh CLI version: ${PROJECT_VERSION.replace(/\./g, "\\.")}`));
-  assert.match(exportResult.stdout, /Packet schema version: 2/);
-  assert.match(exportResult.stdout, /Workflow recipe schema version: 1/);
-
-  const installResult = spawnSync(
-    process.execPath,
-    [cliPath, "skill", "install", "--target", "claude"],
-    { cwd: workspace, env: { ...process.env, HOME: home }, encoding: "utf-8" },
-  );
-  assert.equal(installResult.status, 0, installResult.stderr);
-  const installedSkill = readFileSync(
-    claudeGlobalSkillPath(home),
-    "utf-8",
-  );
-  assert.match(installedSkill, new RegExp(`AgentMesh CLI version: ${PROJECT_VERSION.replace(/\./g, "\\.")}`));
-  assert.match(installedSkill, /Packet schema version: 2/);
-  assert.match(installedSkill, /Workflow recipe schema version: 1/);
 });
 
 test("skill output is loadable by hosts that require YAML frontmatter", () => {
@@ -1574,34 +1479,20 @@ test("skill output is loadable by hosts that require YAML frontmatter", () => {
   assert.match(markdown, /Never replace this path with direct/);
 });
 
-test("doctor CLI rejects invalid probe timeout values", () => {
+test("doctor CLI rejects invalid probe timeout values", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
-
-  const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
-  const result = spawnSync(
-    process.execPath,
-    [cliPath, "doctor", "--probe-timeout-secs", "abc", "--json"],
-    { cwd: workspace, env: { ...process.env, HOME: home }, encoding: "utf-8" },
-  );
-
+  const result = await captureCliRun(workspace, { HOME: home }, () => doctor(["--probe-timeout-secs", "abc", "--json"]));
   assert.equal(result.status, 2);
   assert.match(result.stderr, /usage: agentmesh doctor/);
 });
 
-test("doctor CLI rejects stray positionals matching timeout values", () => {
+test("doctor CLI rejects stray positionals matching timeout values", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
-
-  const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
-  const result = spawnSync(
-    process.execPath,
-    [cliPath, "doctor", "5", "--probe-timeout-secs", "5", "--json"],
-    { cwd: workspace, env: { ...process.env, HOME: home }, encoding: "utf-8" },
-  );
-
+  const result = await captureCliRun(workspace, { HOME: home }, () => doctor(["5", "--probe-timeout-secs", "5", "--json"]));
   assert.equal(result.status, 2);
   assert.match(result.stderr, /usage: agentmesh doctor/);
 });

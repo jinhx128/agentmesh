@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 import { fileURLToPath } from "node:url";
 
 const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
@@ -20,7 +21,7 @@ function makeWorkspace(): string {
   return mkdtempSync(path.join(tmpdir(), "agentmesh-management-cli-"));
 }
 
-function runCli(
+function spawnCli(
   workspace: string,
   args: string[],
   envOverrides: NodeJS.ProcessEnv = {},
@@ -140,7 +141,7 @@ function writeAiCliShim(binDir: string, commandName: string): void {
   chmodSync(path.join(binDir, commandName), 0o755);
 }
 
-test("agents remove deletes a user-level global agent only", () => {
+test("agents remove deletes a user-level global agent only", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -148,7 +149,7 @@ test("agents remove deletes a user-level global agent only", () => {
   writeAiCliShim(binDir, "agy");
   const env = { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
 
-  const addUser = runCli(workspace, [
+  const addUser = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -158,7 +159,7 @@ test("agents remove deletes a user-level global agent only", () => {
   ], env);
   assert.equal(addUser.status, 0, addUser.stderr);
   const userAgentId = addedAgentId(addUser.stdout);
-  const addSecond = runCli(workspace, [
+  const addSecond = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -169,21 +170,21 @@ test("agents remove deletes a user-level global agent only", () => {
   assert.equal(addSecond.status, 0, addSecond.stderr);
   const secondAgentId = addedAgentId(addSecond.stdout);
 
-  const remove = runCli(workspace, ["agents", "remove", userAgentId]);
+  const remove = await captureSideRuntimeCli(workspace, ["agents", "remove", userAgentId]);
   assert.equal(remove.status, 0, remove.stderr);
   assert.match(remove.stdout, new RegExp(`Removed agent: ${userAgentId}`));
 
   assert.doesNotMatch(readFileSync(userConfig(workspace), "utf-8"), new RegExp(`\\[agents\\.${userAgentId}\\]`));
   assert.match(readFileSync(userConfig(workspace), "utf-8"), new RegExp(`\\[agents\\.${secondAgentId}\\]`));
 
-  const list = runCli(workspace, ["agents", "list", "--json"]);
+  const list = await captureSideRuntimeCli(workspace, ["agents", "list", "--json"]);
   assert.equal(list.status, 0, list.stderr);
   const agents = JSON.parse(list.stdout);
   assert.deepEqual(agents.map((agent: { id: string }) => agent.id), [secondAgentId]);
   assert.equal(agents[0].source_layer, "user");
 });
 
-test("agents remove reports a missing user-level agent without changing the registry", () => {
+test("agents remove reports a missing user-level agent without changing the registry", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   mkdirSync(path.dirname(userConfig(workspace)), { recursive: true });
@@ -203,14 +204,14 @@ test("agents remove reports a missing user-level agent without changing the regi
   );
 
   const before = readFileSync(userConfig(workspace), "utf-8");
-  const remove = runCli(workspace, ["agents", "remove", "executor"]);
+  const remove = await captureSideRuntimeCli(workspace, ["agents", "remove", "executor"]);
 
   assert.equal(remove.status, 1);
   assert.match(remove.stderr, /agent not found in user config: executor/);
   assert.equal(readFileSync(userConfig(workspace), "utf-8"), before);
 });
 
-test("agents enable and disable commands are removed", () => {
+test("agents enable and disable commands are removed", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   mkdirSync(path.dirname(userConfig(workspace)), { recursive: true });
@@ -229,15 +230,15 @@ test("agents enable and disable commands are removed", () => {
       "",
     ].join("\n"),
   );
-  const help = runCli(workspace, ["help", "agents"]);
+  const help = spawnCli(workspace, ["help", "agents"]);
   assert.equal(help.status, 0, help.stderr);
   assert.doesNotMatch(`${help.stdout}\n${help.stderr}`, /agents (?:enable|disable)/);
   for (const command of ["enable", "disable"]) {
-    const result = runCli(workspace, ["agents", command, "planner"]);
+    const result = spawnCli(workspace, ["agents", command, "planner"]);
     assert.notEqual(result.status, 0);
     assert.match(`${result.stdout}\n${result.stderr}`, /agents add|agents remove/);
   }
-  const shown = runCli(workspace, ["agents", "show", "planner", "--json"]);
+  const shown = await captureSideRuntimeCli(workspace, ["agents", "show", "planner", "--json"]);
   assert.equal(shown.status, 0, shown.stderr);
   const agent = JSON.parse(shown.stdout);
   assert.equal(agent.id, "planner");
@@ -245,18 +246,18 @@ test("agents enable and disable commands are removed", () => {
   assert.equal("disabled" in agent, false);
 });
 
-test("workflows add update and remove manage the user-level global registry", () => {
+test("workflows add update and remove manage the user-level global registry", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const source = path.join(workspace, "docs-delivery.toml");
   writeWorkflow(source);
 
-  const addUser = runCli(workspace, ["workflows", "add", source]);
+  const addUser = await captureSideRuntimeCli(workspace, ["workflows", "add", source]);
   assert.equal(addUser.status, 0, addUser.stderr);
   const userWorkflowId = addedWorkflowId(addUser.stdout);
   assert.equal(existsSync(userWorkflow(workspace, userWorkflowId)), true);
 
-  const listUser = runCli(workspace, ["workflows", "list", "--json"]);
+  const listUser = await captureSideRuntimeCli(workspace, ["workflows", "list", "--json"]);
   assert.equal(listUser.status, 0, listUser.stderr);
   assert.ok(
     JSON.parse(listUser.stdout).some(
@@ -281,41 +282,41 @@ test("workflows add update and remove manage the user-level global registry", ()
       "",
     ].join("\n"),
   );
-  const updateUser = runCli(workspace, ["workflows", "update", userWorkflowId, updatedSource]);
+  const updateUser = await captureSideRuntimeCli(workspace, ["workflows", "update", userWorkflowId, updatedSource]);
   assert.equal(updateUser.status, 0, updateUser.stderr);
   assert.match(updateUser.stdout, new RegExp(`Updated workflow: ${userWorkflowId}`));
-  const showUpdated = runCli(workspace, ["workflows", "show", userWorkflowId]);
+  const showUpdated = await captureSideRuntimeCli(workspace, ["workflows", "show", userWorkflowId]);
   assert.equal(showUpdated.status, 0, showUpdated.stderr);
   assert.match(showUpdated.stdout, /# Docs Delivery Updated/);
 
-  const removeUser = runCli(workspace, ["workflows", "remove", userWorkflowId]);
+  const removeUser = await captureSideRuntimeCli(workspace, ["workflows", "remove", userWorkflowId]);
   assert.equal(removeUser.status, 0, removeUser.stderr);
   assert.match(removeUser.stdout, new RegExp(`Removed workflow: ${userWorkflowId}`));
   assert.equal(existsSync(userWorkflow(workspace, userWorkflowId)), false);
 
 });
 
-test("workflows remove rejects built-in workflows", () => {
+test("workflows remove rejects built-in workflows", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const remove = runCli(workspace, ["workflows", "remove", "w-f43236a0"]);
+  const remove = await captureSideRuntimeCli(workspace, ["workflows", "remove", "w-f43236a0"]);
   assert.equal(remove.status, 1);
   assert.match(remove.stderr, /cannot modify built-in workflow: w-f43236a0/);
 });
 
-test("workflows update rejects built-in workflows", () => {
+test("workflows update rejects built-in workflows", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const source = path.join(workspace, "docs-delivery.toml");
   writeWorkflow(source);
 
-  const update = runCli(workspace, ["workflows", "update", "w-f43236a0", source]);
+  const update = await captureSideRuntimeCli(workspace, ["workflows", "update", "w-f43236a0", source]);
   assert.equal(update.status, 1);
   assert.match(update.stderr, /cannot modify built-in workflow: w-f43236a0/);
 });
 
-test("workflows add generates a new id instead of overwriting by source name", () => {
+test("workflows add generates a new id instead of overwriting by source name", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const existingPath = userWorkflow(workspace, "incoming");
@@ -324,7 +325,7 @@ test("workflows add generates a new id instead of overwriting by source name", (
   const source = path.join(workspace, "incoming.toml");
   writeWorkflow(source, "incoming");
 
-  const add = runCli(workspace, ["workflows", "add", source]);
+  const add = await captureSideRuntimeCli(workspace, ["workflows", "add", source]);
 
   assert.equal(add.status, 0, add.stderr);
   const workflowId = addedWorkflowId(add.stdout);
@@ -333,7 +334,7 @@ test("workflows add generates a new id instead of overwriting by source name", (
   assert.equal(readFileSync(existingPath, "utf-8"), before);
 });
 
-test("workflows add rejects invalid workflow files before copying", () => {
+test("workflows add rejects invalid workflow files before copying", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const source = path.join(workspace, "invalid.toml");
@@ -352,20 +353,20 @@ test("workflows add rejects invalid workflow files before copying", () => {
     ].join("\n"),
   );
 
-  const add = runCli(workspace, ["workflows", "add", source]);
+  const add = await captureSideRuntimeCli(workspace, ["workflows", "add", source]);
 
   assert.equal(add.status, 1);
   assert.match(add.stderr, /packet_artifacts missing canonical artifact findings\.md for review/);
   assert.equal(existsSync(userWorkflow(workspace, "invalid-workflow")), false);
 });
 
-test("workflows remove rejects explicit scope flags because workflows are global", () => {
+test("workflows remove rejects explicit scope flags because workflows are global", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const workflowPath = userWorkflow(workspace, "docs-delivery");
   writeWorkflow(workflowPath);
 
-  const remove = runCli(workspace, [
+  const remove = await captureSideRuntimeCli(workspace, [
     "workflows",
     "remove",
     "docs-delivery",
@@ -378,13 +379,13 @@ test("workflows remove rejects explicit scope flags because workflows are global
   assert.equal(existsSync(workflowPath), true);
 });
 
-test("resource add commands reject explicit scope flags", () => {
+test("resource add commands reject explicit scope flags", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const source = path.join(workspace, "docs-delivery.toml");
   writeWorkflow(source);
 
-  const addAgent = runCli(workspace, [
+  const addAgent = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -397,7 +398,7 @@ test("resource add commands reject explicit scope flags", () => {
   assert.match(addAgent.stderr, /agents are global user-level resources; --scope is not supported/);
   assert.equal(existsSync(userConfig(workspace)), false);
 
-  const addWorkflow = runCli(workspace, ["workflows", "add", source, "--scope"]);
+  const addWorkflow = await captureSideRuntimeCli(workspace, ["workflows", "add", source, "--scope"]);
   assert.equal(addWorkflow.status, 2);
   assert.match(addWorkflow.stderr, /workflows are global user-level resources; --scope is not supported/);
   assert.equal(existsSync(userWorkflow(workspace, "docs-delivery")), false);

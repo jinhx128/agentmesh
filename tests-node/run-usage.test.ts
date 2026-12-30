@@ -2,19 +2,20 @@ import assert from "node:assert/strict";
 import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { makeWorkspace, runCli, writeConfig, writeExecutable } from "./helpers/write-side-runtime.js";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
+import { makeWorkspace, writeConfig, writeExecutable } from "./helpers/write-side-runtime.js";
 
-test("workflow attempts retain provider usage and write normalized stage output", () => {
+test("workflow attempts retain provider usage and write normalized stage output", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const provider = path.join(workspace, "codex-fixture.mjs");
   writeFileSync(provider, `#!/usr/bin/env node\nimport fs from 'node:fs';\nfs.readFileSync(0, 'utf8');\nfor (const row of [{type:'item.completed',item:{type:'agent_message',text:'# Plan\\n\\nDispatched.'}},{type:'turn.completed',usage:{input_tokens:1200,cached_input_tokens:800,output_tokens:75}}]) console.log(JSON.stringify(row));\n`, { mode: 0o755 });
   const config = writeConfig(workspace, `[agents.planner]\nadapter = "codex-cli"\ncommand = ${JSON.stringify(provider)}\nargs = []\nmodel = "fixture-model"\ncapabilities = ["plan"]\n`);
-  const created = runCli(workspace, ["--config", config, "run", "create", "--workflow", "w-f43236a0", "--assign", "plan=planner", "--assign", "execute=current", "--assign", "review=current", "--assign", "decide=current", "--task", "measure", "--run-id", "measure-usage"]);
+  const created = await captureSideRuntimeCli(workspace, ["--config", config, "run", "create", "--workflow", "w-f43236a0", "--assign", "plan=planner", "--assign", "execute=current", "--assign", "review=current", "--assign", "decide=current", "--task", "measure", "--run-id", "measure-usage"]);
   assert.equal(created.status, 0, created.stderr);
-  const dispatched = runCli(workspace, ["--config", config, "run", "dispatch", "measure-usage", "--node", "plan"]);
+  const dispatched = await captureSideRuntimeCli(workspace, ["--config", config, "run", "dispatch", "measure-usage", "--node", "plan"]);
   assert.equal(dispatched.status, 0, dispatched.stderr);
-  const status = runCli(workspace, ["run", "status", "measure-usage", "--json"]);
+  const status = await captureSideRuntimeCli(workspace, ["run", "status", "measure-usage", "--json"]);
   assert.equal(status.status, 0, status.stderr);
   const statusValue = JSON.parse(status.stdout);
   const attempt = statusValue.stage_attempts.plan[0];

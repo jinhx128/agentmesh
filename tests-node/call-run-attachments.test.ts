@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { prepareAdapterInvocation, type AdapterInvocationAgent } from "../packages/runtime/src/adapters/invocation.js";
 import { ATTACHMENT_IMPORT_TTL_MS, cleanupExpiredAttachments, importStdinAttachment, resolveImportedAttachment, stageAttachments, validateAttachmentInputs } from "../packages/runtime/src/attachments.js";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 import { cliPath, makeWorkspace, runCli, writeConfig, writeExecutable } from "./helpers/write-side-runtime.js";
 
 function runCliStdin(workspace: string, args: string[], input: Buffer | string) {
@@ -52,7 +53,7 @@ test("provider invocations pass staged files through native attachment flags whe
   assert.equal(claude.stdin, "inspect");
 });
 
-test("agentmesh call stages --file attachments and sends extracted file content to the provider", () => {
+test("agentmesh call stages --file attachments and sends extracted file content to the provider", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const stdinFile = path.join(workspace, "provider-stdin.txt");
@@ -76,7 +77,7 @@ test("agentmesh call stages --file attachments and sends extracted file content 
   writeFileSync(path.join(workspace, "report.csv"), "name,amount\nalpha,42\n");
   writeFileSync(path.join(workspace, "blob.bin"), Buffer.from([0, 1, 2, 3, 0, 255]));
 
-  const result = runCli(workspace, [
+  const result = await captureSideRuntimeCli(workspace, [
     "--config", config, "call", "--agent", "reader", "--prompt", "请检查附件",
     "--file", "report.csv", "--file", "blob.bin", "--json",
   ]);
@@ -108,19 +109,19 @@ test("agentmesh call stages --file attachments and sends extracted file content 
   assert.ok(stdin.includes(path.join("attachments", "report.csv")), "prompt names the staged file path");
 });
 
-test("agentmesh call rejects missing --file attachments before recording a call", () => {
+test("agentmesh call rejects missing --file attachments before recording a call", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reader = path.join(workspace, "noop.sh");
   writeExecutable(reader, "#!/usr/bin/env bash\ncat >/dev/null\nprintf ok\\n");
   const config = writeConfig(workspace, `[agents.reader]\nadapter = "command"\ncommand = ${JSON.stringify(reader)}\nargs = []\ncapabilities = ["review"]\nstdin = true\n`);
-  const result = runCli(workspace, ["--config", config, "call", "--agent", "reader", "--prompt", "x", "--file", "missing.pdf"]);
+  const result = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "reader", "--prompt", "x", "--file", "missing.pdf"]);
   assert.equal(result.status, 2);
   assert.match(result.stderr, /attachment not found: missing\.pdf/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "calls")), false);
 });
 
-test("agentmesh run create stages --file attachments for every stage prompt and provider invocation", () => {
+test("agentmesh run create stages --file attachments for every stage prompt and provider invocation", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reader = path.join(workspace, "stage-reader.sh");
@@ -169,7 +170,7 @@ test("agentmesh run create stages --file attachments for every stage prompt and 
   writeFileSync(path.join(workspace, "report.csv"), "name,amount\nalpha,42\n");
   writeFileSync(path.join(workspace, "shot.png"), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]));
 
-  const created = runCli(workspace, [
+  const created = await captureSideRuntimeCli(workspace, [
     "--config", config, "run", "create", "--workflow-file", workflow, "--assign", "plan=reader",
     "--task", "检查用户附件", "--file", "report.csv", "--file", "shot.png", "--run-id", "attach-run", "--title", "附件测试",
   ]);
@@ -187,21 +188,21 @@ test("agentmesh run create stages --file attachments for every stage prompt and 
   assert.match(attachmentDoc, /Image file:/);
   assert.match(readFileSync(path.join(runDir, "artifacts.toml"), "utf-8"), /\[artifacts\.attachments\][\s\S]*kind = "attachment"/);
 
-  const validated = runCli(workspace, ["--config", config, "run", "validate", "attach-run", "--json"]);
+  const validated = await captureSideRuntimeCli(workspace, ["--config", config, "run", "validate", "attach-run", "--json"]);
   assert.equal(validated.status, 0, validated.stderr);
 
-  const prompt = runCli(workspace, ["--config", config, "run", "prompt", "attach-run", "--node", "plan"]);
+  const prompt = await captureSideRuntimeCli(workspace, ["--config", config, "run", "prompt", "attach-run", "--node", "plan"]);
   assert.equal(prompt.status, 0, prompt.stderr);
   assert.match(prompt.stdout, /## Attachments/);
   assert.match(prompt.stdout, /alpha,42/);
   assert.match(prompt.stdout, /shot\.png/);
 
-  const dispatch = runCli(workspace, ["--config", config, "run", "dispatch", "attach-run", "--node", "plan"]);
+  const dispatch = await captureSideRuntimeCli(workspace, ["--config", config, "run", "dispatch", "attach-run", "--node", "plan"]);
   assert.equal(dispatch.status, 0, dispatch.stderr);
   assert.match(readFileSync(path.join(runDir, "plan.md"), "utf-8"), /SAW_ATTACHMENT/);
   assert.match(readFileSync(path.join(runDir, "prompts", "plan.md"), "utf-8"), /alpha,42/);
 
-  const missing = runCli(workspace, [
+  const missing = await captureSideRuntimeCli(workspace, [
     "--config", config, "run", "create", "--workflow-file", workflow, "--assign", "plan=reader",
     "--task", "missing", "--file", "missing.pdf", "--run-id", "missing-run",
   ]);
@@ -210,7 +211,7 @@ test("agentmesh run create stages --file attachments for every stage prompt and 
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "missing-run")), false);
 });
 
-test("call deduplicates --file inputs before the attachment count limit and rejects missing values", () => {
+test("call deduplicates --file inputs before the attachment count limit and rejects missing values", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reader = path.join(workspace, "dup-reader.sh");
@@ -218,17 +219,17 @@ test("call deduplicates --file inputs before the attachment count limit and reje
   const config = writeConfig(workspace, `[agents.reader]\nadapter = "command"\ncommand = ${JSON.stringify(reader)}\nargs = []\ncapabilities = ["review"]\nstdin = true\n`);
   writeFileSync(path.join(workspace, "report.csv"), "alpha,42\n");
   const duplicateArgs = Array.from({ length: 36 }, () => ["--file", "report.csv"]).flat();
-  const result = runCli(workspace, ["--config", config, "call", "--agent", "reader", "--prompt", "dedupe", ...duplicateArgs, "--json"]);
+  const result = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "reader", "--prompt", "dedupe", ...duplicateArgs, "--json"]);
   assert.equal(result.status, 0, result.stderr);
   const payload = JSON.parse(result.stdout) as { call_id: string; attachments: unknown[] };
   assert.equal(payload.attachments.length, 1);
-  const missingValue = runCli(workspace, ["--config", config, "call", "--agent", "reader", "--prompt", "x", "--file"]);
+  const missingValue = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "reader", "--prompt", "x", "--file"]);
   assert.equal(missingValue.status, 2);
   assert.match(missingValue.stderr, /--file requires a path/);
   assert.equal(readdirSync(path.join(workspace, ".agentmesh", "calls")).length, 1);
 });
 
-test("call with --prompt-file and --file passes the merged staged prompt to prompt-file adapters", () => {
+test("call with --prompt-file and --file passes the merged staged prompt to prompt-file adapters", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reader = path.join(workspace, "prompt-file-reader.sh");
@@ -261,7 +262,7 @@ test("call with --prompt-file and --file passes the merged staged prompt to prom
   ].join("\n"));
   writeFileSync(path.join(workspace, "base.md"), "BASE_PROMPT\n");
   writeFileSync(path.join(workspace, "report.csv"), "alpha,42\n");
-  const result = runCli(workspace, [
+  const result = await captureSideRuntimeCli(workspace, [
     "--config", config, "call", "--agent", "reader",
     "--prompt-file", "base.md", "--file", "report.csv", "--json",
   ]);
@@ -274,7 +275,7 @@ test("call with --prompt-file and --file passes the merged staged prompt to prom
   assert.match(prompt, /alpha,42/);
 });
 
-test("run create applies context policy to --file attachments and redacts their document", () => {
+test("run create applies context policy to --file attachments and redacts their document", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(workspace, [
@@ -305,14 +306,14 @@ test("run create applies context policy to --file attachments and redacts their 
   ].join("\n"));
   writeFileSync(path.join(workspace, "secret.txt"), "TOKEN=supersecret\n");
   writeFileSync(path.join(workspace, "token.txt"), "TOKEN=visible\n");
-  const denied = runCli(workspace, [
+  const denied = await captureSideRuntimeCli(workspace, [
     "--config", config, "run", "create", "--workflow-file", workflow, "--assign", "plan=reader",
     "--task", "denied attachment", "--file", "secret.txt", "--run-id", "denied-attach",
   ]);
   assert.equal(denied.status, 2);
   assert.match(denied.stderr, /denied_paths|denied/i);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "denied-attach")), false);
-  const allowed = runCli(workspace, [
+  const allowed = await captureSideRuntimeCli(workspace, [
     "--config", config, "run", "create", "--workflow-file", workflow, "--assign", "plan=reader",
     "--task", "redacted attachment", "--file", "token.txt", "--run-id", "redacted-attach",
   ]);
@@ -322,7 +323,7 @@ test("run create applies context policy to --file attachments and redacts their 
   assert.doesNotMatch(document, /TOKEN=visible/);
 });
 
-test("attachments import --stdin creates a workspace-bound handle that call and run create stage as original bytes", () => {
+test("attachments import --stdin creates a workspace-bound handle that call and run create stage as original bytes", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reader = path.join(workspace, "handle-reader.sh");
@@ -340,7 +341,7 @@ test("attachments import --stdin creates a workspace-bound handle that call and 
   assert.equal(handle.workspace, realpathSync(workspace));
   assert.ok(Date.parse(handle.expires_at) - Date.parse(handle.created_at) === ATTACHMENT_IMPORT_TTL_MS, "handles carry a short expiry");
 
-  const call = runCli(workspace, ["--config", config, "call", "--agent", "reader", "--prompt", "看截图", "--attachment", handle.id, "--json"]);
+  const call = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "reader", "--prompt", "看截图", "--attachment", handle.id, "--json"]);
   assert.equal(call.status, 0, call.stderr);
   const payload = JSON.parse(call.stdout) as { call_id: string; attachments: Array<{ name: string; path: string; mime_type: string; sha256: string }> };
   assert.deepEqual(payload.attachments.map(item => [item.name, item.path, item.mime_type, item.sha256]), [
@@ -363,7 +364,7 @@ test("attachments import --stdin creates a workspace-bound handle that call and 
     'quality_gates = ["plan written"]',
     "",
   ].join("\n"));
-  const created = runCli(workspace, [
+  const created = await captureSideRuntimeCli(workspace, [
     "--config", config, "run", "create", "--workflow-file", workflow, "--assign", "plan=reader",
     "--task", "检查截图", "--attachment", handle.id, "--run-id", "handle-run",
   ]);
@@ -385,7 +386,7 @@ test("attachments import --stdin creates a workspace-bound handle that call and 
   assert.equal(existsSync(path.join(otherWorkspace, ".agentmesh", "calls")), false);
 
   const missingHandle = "att-00000000-0000-4000-8000-000000000000";
-  const missing = runCli(workspace, ["--config", config, "call", "--agent", "reader", "--prompt", "x", "--attachment", missingHandle]);
+  const missing = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "reader", "--prompt", "x", "--attachment", missingHandle]);
   assert.equal(missing.status, 2);
   assert.match(missing.stderr, /attachment handle not found/);
   assert.match(missing.stderr, /agentmesh attachments import --stdin/);
@@ -490,7 +491,7 @@ test("expired handle cleanup never follows a mismatched metadata id", () => {
   assert.equal(resolveImportedAttachment(other.id, workspace).metadata.name, "other.txt");
 });
 
-test("run create applies context policy limits to imported attachment handles", () => {
+test("run create applies context policy limits to imported attachment handles", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const workflow = path.join(workspace, "handle-policy.toml");
@@ -522,12 +523,12 @@ test("run create applies context policy limits to imported attachment handles", 
   const imported = runCliStdin(workspace, ["attachments", "import", "--stdin", "--name", "report.csv", "--json"], "name,amount\nalpha,42\n");
   assert.equal(imported.status, 0, imported.stderr);
   const handle = JSON.parse(imported.stdout) as { id: string };
-  const handleOnly = runCli(workspace, [
+  const handleOnly = await captureSideRuntimeCli(workspace, [
     "--config", config, "run", "create", "--workflow-file", workflow, "--assign", "plan=reader",
     "--task", "handle only", "--attachment", handle.id, "--run-id", "handle-only",
   ]);
   assert.equal(handleOnly.status, 0, handleOnly.stderr);
-  const mixed = runCli(workspace, [
+  const mixed = await captureSideRuntimeCli(workspace, [
     "--config", config, "run", "create", "--workflow-file", workflow, "--assign", "plan=reader",
     "--task", "mixed", "--file", "one.txt", "--attachment", handle.id, "--run-id", "mixed-handle",
   ]);
@@ -545,7 +546,7 @@ test("run create applies context policy limits to imported attachment handles", 
     'capabilities = ["plan"]',
     "",
   ].join("\n"));
-  const tooLarge = runCli(workspace, [
+  const tooLarge = await captureSideRuntimeCli(workspace, [
     "--config", config, "run", "create", "--workflow-file", workflow, "--assign", "plan=reader",
     "--task", "too large", "--attachment", handle.id, "--run-id", "handle-too-large",
   ]);

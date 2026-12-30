@@ -5,6 +5,7 @@ import { completeCallRecord, createCallRecord } from "../packages/runtime/src/ca
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 
 test("Codex usage sums reported turns without counting cached tokens twice", () => {
   const parsed = parseUsageOutput("codex-jsonl", [
@@ -76,11 +77,11 @@ test("direct Call JSON, stdout file and call record share plain output and measu
     const script = path.join(workspace, "codex.mjs");
     const output = path.join(workspace, "answer.md");
     // Imported lazily to keep this unit focused on the adapter/record contract.
-    const { runCli, writeConfig } = await import("./helpers/write-side-runtime.js");
+    const { writeConfig } = await import("./helpers/write-side-runtime.js");
       // This provider ignores model flags and emits the documented JSONL frames.
       writeFileSync(script, `#!/usr/bin/env node\nimport fs from 'node:fs'; fs.readFileSync(0,'utf8');console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'plain answer'}}));console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:50,cached_input_tokens:20,output_tokens:7}}));`, { mode: 0o755 });
       const config = writeConfig(workspace, `[agents.worker]\nadapter = "codex-cli"\ncommand = ${JSON.stringify(script)}\nargs = []\nmodel = "fixture"\ncapabilities = ["plan"]\n`);
-      const result = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hello", "--output-file", output, "--json"]);
+      const result = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hello", "--output-file", output, "--json"]);
       assert.equal(result.status, 0, result.stderr || result.stdout);
       const payload = JSON.parse(result.stdout);
       assert.equal(payload.output, "plain answer");
@@ -95,9 +96,9 @@ test("invalid structured provider output fails without leaking events or writing
     mkdirSync(workspace, { recursive: true });
     const script = path.join(workspace, "codex-invalid.mjs"), output = path.join(workspace, "answer.md");
     writeFileSync(script, `#!/usr/bin/env node\nimport fs from 'node:fs'; fs.readFileSync(0,'utf8'); console.log('{"hidden_event":true}');`, { mode: 0o755 });
-    const { runCli, writeConfig } = await import("./helpers/write-side-runtime.js");
+    const { writeConfig } = await import("./helpers/write-side-runtime.js");
     const config = writeConfig(workspace, `[agents.worker]\nadapter = "codex-cli"\ncommand = ${JSON.stringify(script)}\nargs = []\nmodel = "fixture"\ncapabilities = ["plan"]\n`);
-    const result = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hello", "--output-file", output, "--json"]);
+    const result = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hello", "--output-file", output, "--json"]);
     assert.notEqual(result.status, 0);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.output, "");
@@ -112,9 +113,9 @@ test("timed out structured output is recorded as timeout without writing partial
     mkdirSync(workspace, { recursive: true });
     const script = path.join(workspace, "codex-timeout.mjs"), output = path.join(workspace, "answer.md");
     writeFileSync(script, `#!/usr/bin/env node\nimport fs from 'node:fs'; fs.readFileSync(0,'utf8'); console.log('{"type":"item.completed","item":'); await new Promise(resolve => setTimeout(resolve, 5000));`, { mode: 0o755 });
-    const { runCli, writeConfig } = await import("./helpers/write-side-runtime.js");
+    const { writeConfig } = await import("./helpers/write-side-runtime.js");
     const config = writeConfig(workspace, `[agents.worker]\nadapter = "codex-cli"\ncommand = ${JSON.stringify(script)}\nargs = []\nmodel = "fixture"\ncapabilities = ["plan"]\n`);
-    const result = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hello", "--timeout-secs", "1", "--output-file", output, "--json"]);
+    const result = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hello", "--timeout-secs", "1", "--output-file", output, "--json"]);
     assert.notEqual(result.status, 0);
     const payload = JSON.parse(result.stdout);
     assert.equal(payload.status, "timeout");

@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 import { makeWorkspace, runCli, writeConfig, writeExecutable } from "./helpers/write-side-runtime.js";
 
-test("call accepts three context levels, records the effective level, and rejects unsupported adapters", () => {
+test("call accepts three context levels, records the effective level, and rejects unsupported adapters", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const marker = path.join(workspace, "spawned"), provider = path.join(workspace, "agent.sh");
@@ -13,20 +14,20 @@ test("call accepts three context levels, records the effective level, and reject
   writeExecutable(commandProvider, `#!/usr/bin/env bash\necho spawned >> ${JSON.stringify(commandMarker)}\ncat >/dev/null\nprintf 'answer'\n`);
   const config = writeConfig(workspace, `[agents.worker]\nadapter = "codex-cli"\ncommand = ${JSON.stringify(provider)}\nargs = []\nmodel = "fixture"\ncapabilities = ["plan"]\n\n[agents.command_worker]\nadapter = "command"\ncommand = ${JSON.stringify(commandProvider)}\nargs = []\nstdin = true\ncapabilities = ["plan"]\n`);
   for (const level of ["full", "skills", "lean"] as const) {
-    const result = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--context", level, "--json"]);
+    const result = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--context", level, "--json"]);
     assert.equal(result.status, 0, result.stderr);
     const output = JSON.parse(result.stdout);
     assert.equal(output.context_level, level);
     assert.equal(output.output, "answer");
   }
-  const rejected = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--context", "minimal", "--json"]);
+  const rejected = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--context", "minimal", "--json"]);
   assert.equal(rejected.status, 2);
   assert.match(rejected.stderr, /--context must be one of: full, skills, lean/);
-  const unsupported = runCli(workspace, ["--config", config, "call", "--agent", "command_worker", "--prompt", "hi", "--context", "skills", "--json"]);
+  const unsupported = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "command_worker", "--prompt", "hi", "--context", "skills", "--json"]);
   assert.notEqual(unsupported.status, 0);
   assert.match(unsupported.stderr, /CONTEXT_LEVEL_UNSUPPORTED/);
   assert.throws(() => readFileSync(commandMarker), /ENOENT/);
-  const invalid = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--context", "tiny"]);
+  const invalid = await captureSideRuntimeCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--context", "tiny"]);
   assert.equal(invalid.status, 2);
   assert.match(invalid.stderr, /must be one of: full, skills, lean/);
   const purpose = runCli(workspace, ["--config", config, "call", "--agent", "worker", "--prompt", "hi", "--purpose", "review"]);

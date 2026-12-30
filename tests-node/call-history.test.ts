@@ -24,11 +24,8 @@ import {
   readCallRecord,
 } from "../packages/runtime/src/calls/history.js";
 import { listRegisteredWorkspaces } from "../packages/runtime/src/workspaces/registry.js";
-import { cliPath, runCli } from "./helpers/write-side-runtime.js";
-
-function makeWorkspace(): string {
-  return mkdtempSync(path.join(tmpdir(), "agentmesh-call-history-"));
-}
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
+import { cliPath, makeWorkspace, writeConfig, writeExecutable } from "./helpers/write-side-runtime.js";
 
 function writeCommandAgentConfig(
   workspace: string,
@@ -36,29 +33,18 @@ function writeCommandAgentConfig(
   command: string,
   extraLines: string[] = [],
 ): string {
-  const configPath = path.join(workspace, ".home", ".config", "agentmesh", "config.toml");
   mkdirSync(path.join(workspace, ".agentmesh"), { recursive: true });
-  mkdirSync(path.dirname(configPath), { recursive: true });
-  writeFileSync(
-    configPath,
-    [
-      "schema_version = 1",
-      "",
-      `[agents.${agentId}]`,
-      `label = ${JSON.stringify(agentId)}`,
-      'adapter = "command"',
-      `command = ${JSON.stringify(command)}`,
-      "args = []",
-      'capabilities = ["plan"]',
-      ...extraLines,
-      "",
-    ].join("\n"),
-  );
-  return configPath;
-}
-
-function writeExecutable(filePath: string, content: string): void {
-  writeFileSync(filePath, content, { encoding: "utf-8", mode: 0o755 });
+  writeConfig(workspace, [
+    `[agents.${agentId}]`,
+    `label = ${JSON.stringify(agentId)}`,
+    'adapter = "command"',
+    `command = ${JSON.stringify(command)}`,
+    "args = []",
+    'capabilities = ["plan"]',
+    ...extraLines,
+    "",
+  ].join("\n"));
+  return path.join(workspace, ".home", ".config", "agentmesh", "config.toml");
 }
 
 function onlyCallDir(workspace: string): string {
@@ -111,7 +97,7 @@ test("direct call ids use local second precision without ISO separators", () => 
   }
 });
 
-test("agentmesh call records successful direct call evidence in the workspace", () => {
+test("agentmesh call records successful direct call evidence in the workspace", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const agent = path.join(workspace, "echo-agent.sh");
@@ -127,7 +113,7 @@ test("agentmesh call records successful direct call evidence in the workspace", 
   );
   writeCommandAgentConfig(workspace, "caller", agent, ["stdin = true"]);
 
-  const result = runCli(workspace, [
+  const result = await captureSideRuntimeCli(workspace, [
     "call",
     "--agent",
     "caller",
@@ -170,7 +156,7 @@ test("agentmesh call records successful direct call evidence in the workspace", 
   );
 });
 
-test("agentmesh call json returns the recorded call id for caller-owned result decisions", () => {
+test("agentmesh call json returns the recorded call id for caller-owned result decisions", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const agent = path.join(workspace, "json-agent.sh");
@@ -187,7 +173,7 @@ test("agentmesh call json returns the recorded call id for caller-owned result d
   );
   writeCommandAgentConfig(workspace, "caller", agent, ["stdin = true"]);
 
-  const result = runCli(workspace, [
+  const result = await captureSideRuntimeCli(workspace, [
     "call",
     "--agent",
     "caller",
@@ -220,14 +206,14 @@ test("agentmesh call json returns the recorded call id for caller-owned result d
   assert.equal(readFileSync(path.join(onlyCallDir(workspace), "stderr.txt"), "utf-8"), "provider note\n");
   assert.equal(readCallRecord(onlyCallDir(workspace)).id, payload.call_id);
 
-  const full = runCli(workspace, ["call", "--agent", "caller", "--prompt", "again", "--json", "--stderr", "full"]);
+  const full = await captureSideRuntimeCli(workspace, ["call", "--agent", "caller", "--prompt", "again", "--json", "--stderr", "full"]);
   assert.equal(full.status, 0, full.stderr);
   const fullPayload = JSON.parse(full.stdout) as { stderr: string; stderr_truncated: boolean };
   assert.equal(fullPayload.stderr, "provider note\n");
   assert.equal(fullPayload.stderr_truncated, false);
 });
 
-test("agentmesh call prints a stderr summary on success and the last lines on failure", () => {
+test("agentmesh call prints a stderr summary on success and the last lines on failure", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const noisy = path.join(workspace, "noisy-agent.sh");
@@ -241,19 +227,19 @@ test("agentmesh call prints a stderr summary on success and the last lines on fa
   ].join("\n"));
   writeCommandAgentConfig(workspace, "noisy", noisy, ["stdin = true"]);
 
-  const ok = runCli(workspace, ["call", "--agent", "noisy", "--prompt", "go"]);
+  const ok = await captureSideRuntimeCli(workspace, ["call", "--agent", "noisy", "--prompt", "go"]);
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(ok.stdout, "answer\n");
   assert.doesNotMatch(ok.stderr, /progress/);
   assert.match(ok.stderr, /provider stderr: \d+ bytes omitted; full text is in call record call-/);
 
-  const failed = runCli(workspace, ["call", "--agent", "noisy", "--prompt", "go"], { NOISY_EXIT: "3" });
+  const failed = await captureSideRuntimeCli(workspace, ["call", "--agent", "noisy", "--prompt", "go"], { NOISY_EXIT: "3" });
   assert.equal(failed.status, 3);
   assert.doesNotMatch(failed.stderr, /progress 60\n/);
   assert.match(failed.stderr, /progress 61\nprogress 62\n[\s\S]*progress 100\n\[agentmesh\] provider stderr: \d+ bytes, last lines above/);
 });
 
-test("agentmesh call default id uses call timestamp prefix", () => {
+test("agentmesh call default id uses call timestamp prefix", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const agent = path.join(workspace, "echo-agent.sh");
@@ -269,7 +255,7 @@ test("agentmesh call default id uses call timestamp prefix", () => {
   );
   writeCommandAgentConfig(workspace, "caller", agent, ["stdin = true"]);
 
-  const result = runCli(workspace, [
+  const result = await captureSideRuntimeCli(workspace, [
     "call",
     "--agent",
     "caller",
@@ -283,7 +269,7 @@ test("agentmesh call default id uses call timestamp prefix", () => {
   assert.equal(call.title, `${path.basename(workspace)}-hello generated call id`);
 });
 
-test("agentmesh call records prompt-file evidence while adapters receive file content", () => {
+test("agentmesh call records prompt-file evidence while adapters receive file content", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const promptFile = path.join(workspace, "review-prompt.md");
@@ -304,7 +290,7 @@ test("agentmesh call records prompt-file evidence while adapters receive file co
   );
   writeCommandAgentConfig(workspace, "prompt_file_reader", agent, ["stdin = true"]);
 
-  const result = runCli(workspace, [
+  const result = await captureSideRuntimeCli(workspace, [
     "call",
     "--agent",
     "prompt_file_reader",
@@ -377,7 +363,7 @@ test("managed call registers an ordinary directory without creating project pack
   assert.equal(existsSync(path.join(outside, ".agentmesh", "calls")), false);
 });
 
-test("agentmesh call records adapter failures and timeouts", () => {
+test("agentmesh call records adapter failures and timeouts", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const failing = path.join(workspace, "failing-agent.sh");
@@ -392,9 +378,15 @@ test("agentmesh call records adapter failures and timeouts", () => {
   );
   const slow = path.join(workspace, "slow-agent.sh");
   writeExecutable(slow, ["#!/usr/bin/env bash", "sleep 2", ""].join("\n"));
-  const configPath = writeCommandAgentConfig(workspace, "failing", failing, ["stdin = true"]);
-  const slowConfig = [
-    readFileSync(configPath, "utf-8"),
+  writeConfig(workspace, [
+    `[agents.failing]`,
+    'label = "failing"',
+    'adapter = "command"',
+    `command = ${JSON.stringify(failing)}`,
+    "args = []",
+    'capabilities = ["plan"]',
+    "stdin = true",
+    "",
     `[agents.slow]`,
     'label = "slow"',
     'adapter = "command"',
@@ -403,10 +395,10 @@ test("agentmesh call records adapter failures and timeouts", () => {
     'capabilities = ["plan"]',
     "stdin = true",
     "",
-  ].join("\n");
-  writeFileSync(configPath, slowConfig);
+  ].join("\n"));
+  mkdirSync(path.join(workspace, ".agentmesh"), { recursive: true });
 
-  const failed = runCli(workspace, [
+  const failed = await captureSideRuntimeCli(workspace, [
     "call",
     "--agent",
     "failing",
@@ -421,7 +413,7 @@ test("agentmesh call records adapter failures and timeouts", () => {
   assert.match(failedCall.error_summary ?? "", /adapter failed/);
   assert.match(readFileSync(path.join(workspace, ".agentmesh", "calls", failedCall.id, "stderr.txt"), "utf-8"), /adapter failed/);
 
-  const timedOut = runCli(workspace, [
+  const timedOut = await captureSideRuntimeCli(workspace, [
     "call",
     "--agent",
     "slow",
@@ -449,7 +441,7 @@ test("agentmesh call records adapter failures and timeouts", () => {
   assert.match(timeoutCall.error_summary ?? "", /timed out after 0.05s/);
 });
 
-test("agentmesh call records workspace-relative external output files and rejects path escapes", () => {
+test("agentmesh call records workspace-relative external output files and rejects path escapes", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const agent = path.join(workspace, "file-agent.sh");
@@ -473,7 +465,7 @@ test("agentmesh call records workspace-relative external output files and reject
 
   const outputFile = path.join(workspace, "outputs", "call.md");
   mkdirSync(path.dirname(outputFile), { recursive: true });
-  const result = runCli(workspace, [
+  const result = await captureSideRuntimeCli(workspace, [
     "call",
     "--agent",
     "file_agent",
@@ -489,7 +481,7 @@ test("agentmesh call records workspace-relative external output files and reject
   assert.equal(call.output_ref?.authoritative, true);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "calls", call.id, "output.md")), false);
 
-  const escape = runCli(workspace, [
+  const escape = await captureSideRuntimeCli(workspace, [
     "call",
     "--agent",
     "file_agent",
@@ -626,7 +618,7 @@ test("call adoption records a single append-only transition without changing art
   assert.equal(listCallResultEvents(created.callDir).length, 2);
 });
 
-test("calls mark CLI records result status through the runtime boundary", () => {
+test("calls mark CLI records result status through the runtime boundary", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeCommandAgentConfig(workspace, "caller", process.execPath);
@@ -639,7 +631,7 @@ test("calls mark CLI records result status through the runtime boundary", () => 
     promptContent: "review this output",
   });
 
-  const adopted = runCli(workspace, [
+  const adopted = await captureSideRuntimeCli(workspace, [
     "calls",
     "mark",
     created.record.id,
@@ -656,7 +648,7 @@ test("calls mark CLI records result status through the runtime boundary", () => 
   assert.equal(payload.result_events[0].reason, "used in implementation");
   assert.equal(readCallRecord(created.callDir).result_status, "accepted");
 
-  const changed = runCli(workspace, [
+  const changed = await captureSideRuntimeCli(workspace, [
     "calls",
     "mark",
     created.record.id,

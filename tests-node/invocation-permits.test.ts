@@ -270,6 +270,7 @@ test("a parent scope never hides the identity of an explicitly declared child th
 });
 
 for (const failedBinding of [false, true]) test(`an owner can retry real exit reconciliation after unknown stop (failed binding: ${failedBinding})`, async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = fixture(t);
   if (failedBinding) {
     const acquire = f.permits.acquire.bind(f.permits);
@@ -290,14 +291,17 @@ for (const failedBinding of [false, true]) test(`an owner can retry real exit re
   }) as typeof process.kill);
   const call = await startResourceInvocation({ command: process.execPath, args: ["-e", "setInterval(()=>{},1000)"], cwd: f.workspace, env: process.env, timeoutMs: 50, killGraceMs: 10, permits: f.permits });
   targetPid = call.pid;
+  t.mock.timers.tick(50);
+  t.mock.timers.tick(10);
+  t.mock.timers.tick(2010);
   try {
     const result = await call.result; assert.equal(result.processGroupGone, false);
     assert.equal(await call.release(), false);
-    mock.mock.restore(); kill(-call.pid!, "SIGKILL");
+    t.mock.timers.reset(); mock.mock.restore(); kill(-call.pid!, "SIGKILL");
     const deadline = Date.now() + 3000; let released = false;
     while (!released && Date.now() < deadline) { released = await call.release(); if (!released) await new Promise(r => setTimeout(r, 20)); }
     assert.equal(released, true);
-  } finally { mock.mock.restore(); try { kill(-call.pid!, "SIGKILL"); } catch {} }
+  } finally { t.mock.timers.reset(); mock.mock.restore(); try { kill(-call.pid!, "SIGKILL"); } catch {} }
 });
 
 test("ordinary async and synchronous calls share the same workspace permit", { timeout: 15000 }, async t => {

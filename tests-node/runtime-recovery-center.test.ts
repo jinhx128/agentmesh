@@ -15,7 +15,6 @@ function fixture(t:any) {
 const deadOwner={pid:2147483647,host:hostname(),start:"exited-fixture"};
 test("recovery observes without releasing and refuses live owners or unknown starting writers",async t=>{
   const f=fixture(t),p=await f.permits.acquire([f.workspace]);
-  assert.equal(typeof f.permits.inspectRecovery,"function");
   let view=await f.permits.inspectRecovery();assert.equal(view.claims[0].canRelease,false);
   const file=path.join(f.directory,"claims",p.id+".json"),claim=JSON.parse(readFileSync(file,"utf8"));
   writeFileSync(file,JSON.stringify({...claim,owner:deadOwner,phase:"starting"}));
@@ -24,7 +23,6 @@ test("recovery observes without releasing and refuses live owners or unknown sta
 });
 test("recovery archives confirmed unspawned records, rechecks fingerprints and replays its own receipt",async t=>{
   const f=fixture(t),p=await f.permits.acquire([f.workspace]);
-  assert.equal(typeof f.permits.inspectRecovery,"function");
   const file=path.join(f.directory,"claims",p.id+".json"),claim=JSON.parse(readFileSync(file,"utf8"));
   writeFileSync(file,JSON.stringify({...claim,owner:deadOwner}));
   const view=(await f.permits.inspectRecovery()).claims[0];assert.equal(view.canRelease,true);
@@ -70,7 +68,7 @@ test("stop refuses to signal the runtime's own process group",async t=>{
   await p.releaseExited().catch(()=>false);
 });
 test("moved resources are diagnosed, corrupt claims remain visible, and neither can hide a writer",async t=>{
-  const f=fixture(t),p=await f.permits.acquire([f.workspace]);assert.equal(typeof f.permits.inspectRecovery,"function");
+  const f=fixture(t),p=await f.permits.acquire([f.workspace]);
   renameSync(f.workspace,f.workspace+"-moved");
   let view=await f.permits.inspectRecovery();assert.equal(view.claims[0].resources[0].identityMatches,false);assert.equal(view.claims[0].canRelease,false);
   const invalid=randomUUID();writeFileSync(path.join(f.directory,"claims",invalid+".json"),"{invalid");

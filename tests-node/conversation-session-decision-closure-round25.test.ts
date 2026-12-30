@@ -10,6 +10,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { scheduleConversationTasks } from "../packages/runtime/src/conversations/delegation.js";
+import { setupClosure, type Setup, waitForCondition, waitUntil, workPauseSurvivesConversationCycle } from "./helpers/session-decision-closure.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -20,98 +21,17 @@ const timedToolSuccess = (text = "read", toolResults: unknown[] = [{ ok: true }]
 const billedFailure = (code = "PROVIDER_ERROR"): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
 const safeFailure = (code = "NATIVE_SESSION_UNAVAILABLE"): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString(), safeToRetry: true });
 
-interface Setup {
-  root: string; api: ReturnType<typeof createConversationApi>; client: ConversationClient; executor: ConversationExecutor;
-  workspaceId: string; conversationId: string; ids: string[]; read: () => ReturnType<ReturnType<typeof createConversationApi>["store"]["read"]>;
-  drain: (times?: number) => Promise<void>;
-  answer: (messageId: string, participantId: string, decision: "replace" | "cancel") => Promise<void>;
-  setRun: (run: (input: Parameters<ConversationTurnRunner["run"]>[0]) => Promise<ConversationTurnResult>) => void;
-}
-async function setup(names: string[], body: (f: Setup) => Promise<void>) {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-session-closure25-")));
-  mkdirSync(root + "/workspace");
-  const api = createConversationApi({ root: root + "/client-v1", validateProfile: async p => p });
-  const service = await runRuntimeService({ directory: root + "/runtime", handler: api.handle, onStart: api.start, onStop: api.stop });
-  let run: (input: Parameters<ConversationTurnRunner["run"]>[0]) => Promise<ConversationTurnResult> = async () => success("ok");
-  const executor = new ConversationExecutor(api, { run: input => run(input) });
-  try {
-    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const created = await createLegacyConversation(api, client, { workspaceId: ws.id, title: "closure25", primaryCoordination: false,
-      mode: names.length > 1 ? "team" : "single", primaryParticipantIndex: 0, participants: names.map(name => ({ profileId: "direct", name, profile })) });
-    const initial = api.store.read(ws.id, created.conversationId);
-    const ids = initial.participants.map(item => item.id);
-    const read = () => api.store.read(ws.id, created.conversationId);
-    const drain = async (times = 3) => { for (let i = 0; i < times; i++) { await executor.tick(); await executor.idle(); } };
-    const answer = async (messageId: string, participantId: string, decision: "replace" | "cancel") => {
-      const shown = await client.show(ws.id, created.conversationId);
-      const pending = shown.sessionDecisions?.find(item => item.messageId === messageId && item.participantId === participantId);
-      if (!pending) throw new Error("SESSION_DECISION_NOT_FOUND");
-      const value = read();
-      await client.command(ws.id, created.conversationId, { kind: "sessionDecision.answer", participantId, messageId,
-        attemptId: pending.attemptId, expectedEpoch: pending.epoch, decision }, randomUUID(), value.revision);
-      await drain();
-    };
-    const context: Setup = { root, api, client, executor, workspaceId: ws.id, conversationId: created.conversationId, ids, read, drain, answer, setRun: next => { run = next; } };
-    await body(context);
-  } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
-}
-async function until(f: Setup, predicate: () => boolean | undefined | Promise<boolean | undefined>, rounds = 45) {
-  for (let i = 0; i < rounds; i++) {
-    if (await predicate()) return;
-    await f.executor.tick(); await f.executor.idle();
-  }
-  if (await predicate()) return;
-  throw new Error("condition was not met before the round limit");
-}
-async function waitFor(f: Setup, predicate: () => boolean | undefined | Promise<boolean | undefined>, rounds = 60) {
-  for (let i = 0; i < rounds; i++) {
-    if (await predicate()) return;
-    await f.executor.tick();
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  if (await predicate()) return;
-  throw new Error("condition was not met before the wait limit");
-}
+type ClosurePredicate = () => boolean | undefined | Promise<boolean | undefined>;
+const setup = (names: string[], body: (f: Setup) => Promise<void>) => setupClosure(25, names, body);
+const until = (f: Setup, predicate: ClosurePredicate, rounds = 45) => waitUntil(f, predicate, rounds);
+const waitFor = (f: Setup, predicate: ClosurePredicate, rounds = 60) => waitForCondition(f, predicate, rounds);
 
 const reviewPass = (): ConversationTurnResult => ({ ...success("review pass"), workOutput: { text: "review pass", disposition: "done" as const, actions: [], review: "pass" as const } });
 
 const cancelled = (): ConversationTurnResult => ({ state: "cancelled", code: null, text: "", unspawned: false,
   startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
 
-test("work pause during an already paused conversation stays paused after conversation resume", () => setup(["A", "B"], async f => {
-  const [a, b] = f.ids;
-  let aCalls = 0, bCalls = 0;
-  f.setRun(async ({ turn }) => {
-    if (turn.participantId === a) {
-      aCalls++;
-      if (aCalls === 1) return timedSuccess("delegate", [
-        { kind: "task.delegate", id: "t1", ownerParticipantId: b, title: "T1", request: "do t1", dependsOn: [] },
-        { kind: "task.delegate", id: "t2", ownerParticipantId: b, title: "T2", request: "do t2", dependsOn: [] }]);
-      return timedSuccess("summary");
-    }
-    bCalls++; return timedSuccess(`done ${turn.taskId}`);
-  });
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.create", text: "do it", participantIds: [a] }, randomUUID(), f.read().revision);
-  await until(f, () => aCalls === 1 && f.read().work![0].tasks.filter(task => task.id === "t1" || task.id === "t2").every(task => task.state === "ready"), 25);
-  let value = f.read();
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "pause" }, randomUUID(), value.revision);
-  value = f.read();
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: value.work![0].goal.id, action: "pause",
-    expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
-  value = f.read();
-  assert.equal(value.work![0].goal.state, "paused");
-  assert.equal(value.work![0].workSuspendedState, "active");
-  assert.equal(value.work![0].conversationSuspendedState, undefined);
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "resume" }, randomUUID(), value.revision);
-  await f.drain(3);
-  value = f.read();
-  assert.equal(value.work![0].goal.state, "paused");
-  assert.equal(value.work![0].goal.budget.chargedCalls, 1);
-  assert.equal(bCalls, 0);
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: value.work![0].goal.id, action: "resume",
-    expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
-  await until(f, () => f.read().work![0].goal.state === "completed" && bCalls === 2, 40);
-}));
+test("work pause during an already paused conversation stays paused after conversation resume", () => setup(["A", "B"], workPauseSurvivesConversationCycle("conversation-first", { timedSuccess })));
 
 test("overlapping work and conversation pause keeps the work paused after conversation resume", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;

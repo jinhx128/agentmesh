@@ -75,6 +75,7 @@ test("a late abort during descendant cleanup still invalidates a successful fina
 });
 
 test("unconfirmed stop never emits a closed or exited claim", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const events:any[]=[];
   const call=start({timeoutMs:100,killGraceMs:10,args:["-e","setInterval(()=>{},1000)"],onEvent:(e:any)=>events.push(e)});
   const original=process.kill.bind(process);
@@ -83,10 +84,16 @@ test("unconfirmed stop never emits a closed or exited claim", async t => {
     return original(pid,signal);
   }) as typeof process.kill);
   try {
+    const startedDeadline = Date.now() + 1000;
+    while (!events.some(e => e.type === "started") && Date.now() < startedDeadline) await delay(5);
+    assert.ok(events.some(e => e.type === "started"), "process must spawn before timers advance");
+    t.mock.timers.tick(100);
+    t.mock.timers.tick(10);
+    t.mock.timers.tick(2010);
     const result=await call.result;
     assert.equal(result.closeConfirmed,false);assert.equal(result.processGroupGone,false);assert.equal(result.exitedAt,null);
     assert.equal(events.some(e=>e.type==="closed"),false);assert.equal(events.at(-1).type,"stop_unconfirmed");
-  } finally {mock.mock.restore();original(-call.pid,"SIGKILL");}
+  } finally {t.mock.timers.reset();mock.mock.restore();original(-call.pid,"SIGKILL");}
 });
 
 test("managed lifecycle supports inherited stdin and output without corrupting its result channel", async t => {

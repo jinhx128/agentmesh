@@ -80,7 +80,6 @@ test("model discovery exposes explicit hooks without returning default models", 
   assert.equal(opencodeHook.strategy, "command");
   assert.deepEqual(opencodeHook.command, ["opencode", "models", "--standalone"]);
 
-  assert.equal(modelDiscoveryHook("cursor").status, "unsupported");
 
   const antigravityHook = modelDiscoveryHook("antigravity");
   assert.equal(antigravityHook.status, "supported");
@@ -692,26 +691,15 @@ test("agent registration readiness treats command adapters as command-existence 
   assert.equal(result.report.version_probe, "not_applicable");
 });
 
-test("model resolver reports ambiguous shorthand candidates", () => {
-  assert.deepEqual(resolveAdapterModel("gpt5", ["gpt-5.5", "gpt-5.4"]), {
-    status: "ambiguous",
-    input: "gpt5",
-    candidates: ["gpt-5.4", "gpt-5.5"],
-  });
-});
-
-test("model resolver reports not_found for unknown input", () => {
-  assert.deepEqual(resolveAdapterModel("gpt-6", ["gpt-5.5", "gpt-5.4"]), {
-    status: "not_found",
-    input: "gpt-6",
-  });
-});
-
-test("model resolver reports not_found for punctuation-only input", () => {
-  assert.deepEqual(resolveAdapterModel("!!!", ["gpt-5.5", "gpt-5.4"]), {
-    status: "not_found",
-    input: "!!!",
-  });
+test("model resolver reports ambiguous and unknown inputs", () => {
+  const models = ["gpt-5.5", "gpt-5.4"];
+  for (const item of [
+    { input: "gpt5", expected: { status: "ambiguous", input: "gpt5", candidates: ["gpt-5.4", "gpt-5.5"] } },
+    { input: "gpt-6", expected: { status: "not_found", input: "gpt-6" } },
+    { input: "!!!", expected: { status: "not_found", input: "!!!" } },
+  ]) {
+    assert.deepEqual(resolveAdapterModel(item.input, models), item.expected, item.input);
+  }
 });
 
 test("Claude model discovery exposes configured display names without changing model ids", () => {

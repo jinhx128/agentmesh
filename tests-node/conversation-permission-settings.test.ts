@@ -10,7 +10,7 @@ import { freezeConversationTurn } from "../packages/runtime/src/conversations/li
 import { effectivePermissionMode, isPlanOnlyRequest } from "../packages/runtime/src/conversations/permission-settings.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { type ConversationCommand, AgentMeshClientError, ConversationClient } from "../packages/sdk/src/client.js";
-import { coordinationFixture } from "./fixtures/coordination.js";
+import { conversationFixture, coordinationFixture } from "./fixtures/coordination.js";
 
 test("new and invited members inherit only confirmed full access, overrides and revision fences survive disk reads", async t => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-permission-settings-")));
@@ -100,7 +100,8 @@ test("plan-only message in a legacy conversation pins the source for this turn a
   assert.equal(api.store.read(value.workspaceId, value.id).transport!.messages.find(m => m.id === intent.messageId)?.planOnly, true);
 }));
 
-test("plan restrictions follow nested execution retries, but do not leak through cited context", () => coordinationFixture(async ({ value }) => {
+test("plan restrictions follow nested execution retries, but do not leak through cited context", () => {
+  const value = conversationFixture();
   const messages = value.transport!.messages;
   const message = (id: string, fields: Partial<typeof messages[number]> = {}) => ({ id, sequence: messages.length + 1, text: id, addressedParticipantIds: ["a"], primaryRevision: 0, status: "queued" as const, ...fields });
   const root = message("root", { planOnly: true }), retry = message("retry", { retryOfExecutionId: "original" }), child = message("child", { executionId: "retry-execution" });
@@ -111,4 +112,4 @@ test("plan restrictions follow nested execution retries, but do not leak through
   assert.equal(isPlanOnlyRequest(value, child), true);
   assert.equal(isPlanOnlyRequest(value, message("execute", { inputMessageIds: ["root"] })), false);
   assert.equal(isPlanOnlyRequest(value, message("orphan", { retryOfExecutionId: "missing" })), true);
-}));
+});

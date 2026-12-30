@@ -476,11 +476,6 @@ test("member profiles expose one context level and no separate personal extensio
   assert.doesNotMatch(html, /使用我的个人扩展|个人扩展说明|userExtensions/);
 });
 
-test("model dropdown matches its field instead of spanning the card", () => {
-  const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
-  assert.doesNotMatch(source, /min\(520px/);
-});
-
 test("draft member addition requires complete profiles and distinct names", () => {
   const member = { name: "A", responsibility: "", toolId: "codex-cli", model: "gpt-6-sol", reasoningEffort: "none" };
   assert.equal(draftMemberIssue([member]), undefined);

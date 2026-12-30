@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -11,9 +10,9 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
 import { BUILTIN_WORKFLOW_IDS, validateWorkflowDocument } from "@agentmesh/core";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 import { parseTomlDocument } from "../packages/runtime/src/toml.js";
 import {
   getWorkflow,
@@ -836,17 +835,12 @@ test("rejects first or consecutive decide workflow nodes", () => {
   });
 });
 
-test("workflows list and show CLI support JSON output", () => {
+test("workflows list and show CLI support JSON output", async () => {
   const sandbox = makeSandbox();
   test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
   writeUserWorkflow(sandbox.home);
 
-  const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
-  const listResult = spawnSync(
-    process.execPath,
-    [cliPath, "workflows", "list", "--json"],
-    { cwd: sandbox.workspace, env: { ...process.env, HOME: sandbox.home }, encoding: "utf-8" },
-  );
+  const listResult = await captureSideRuntimeCli(sandbox.workspace, ["workflows", "list", "--json"], { HOME: sandbox.home });
 
   assert.equal(listResult.status, 0, listResult.stderr);
   const listPayload = JSON.parse(listResult.stdout);
@@ -857,19 +851,11 @@ test("workflows list and show CLI support JSON output", () => {
     ),
   );
 
-  const humanList = spawnSync(
-    process.execPath,
-    [cliPath, "workflows", "list"],
-    { cwd: sandbox.workspace, env: { ...process.env, HOME: sandbox.home }, encoding: "utf-8" },
-  );
+  const humanList = await captureSideRuntimeCli(sandbox.workspace, ["workflows", "list"], { HOME: sandbox.home });
   assert.equal(humanList.status, 0, humanList.stderr);
   assert.match(humanList.stdout, /docs-delivery\tuser/);
 
-  const showResult = spawnSync(
-    process.execPath,
-    [cliPath, "workflows", "show", "docs-delivery", "--json"],
-    { cwd: sandbox.workspace, env: { ...process.env, HOME: sandbox.home }, encoding: "utf-8" },
-  );
+  const showResult = await captureSideRuntimeCli(sandbox.workspace, ["workflows", "show", "docs-delivery", "--json"], { HOME: sandbox.home });
 
   assert.equal(showResult.status, 0, showResult.stderr);
   const showPayload = JSON.parse(showResult.stdout);
@@ -880,28 +866,16 @@ test("workflows list and show CLI support JSON output", () => {
     realpathSync(path.join(sandbox.home, ".config", "agentmesh", "workflows", "docs-delivery.toml")),
   );
 
-  const humanShow = spawnSync(
-    process.execPath,
-    [cliPath, "workflows", "show", "docs-delivery"],
-    { cwd: sandbox.workspace, env: { ...process.env, HOME: sandbox.home }, encoding: "utf-8" },
-  );
+  const humanShow = await captureSideRuntimeCli(sandbox.workspace, ["workflows", "show", "docs-delivery"], { HOME: sandbox.home });
   assert.equal(humanShow.status, 0, humanShow.stderr);
   assert.match(humanShow.stdout, /Source: user/);
 
-  const reviewGateShow = spawnSync(
-    process.execPath,
-    [cliPath, "workflows", "show", BUILTIN_WORKFLOW_IDS.REVIEW_GATE, "--json"],
-    { cwd: sandbox.workspace, env: { ...process.env, HOME: sandbox.home }, encoding: "utf-8" },
-  );
+  const reviewGateShow = await captureSideRuntimeCli(sandbox.workspace, ["workflows", "show", BUILTIN_WORKFLOW_IDS.REVIEW_GATE, "--json"], { HOME: sandbox.home });
   assert.equal(reviewGateShow.status, 0, reviewGateShow.stderr);
   const reviewGatePayload = JSON.parse(reviewGateShow.stdout);
   assert.equal(reviewGatePayload.recipeSource, "docs/workflows/review-gate.toml");
 
-  const humanReviewGate = spawnSync(
-    process.execPath,
-    [cliPath, "workflows", "show", BUILTIN_WORKFLOW_IDS.REVIEW_GATE],
-    { cwd: sandbox.workspace, env: { ...process.env, HOME: sandbox.home }, encoding: "utf-8" },
-  );
+  const humanReviewGate = await captureSideRuntimeCli(sandbox.workspace, ["workflows", "show", BUILTIN_WORKFLOW_IDS.REVIEW_GATE], { HOME: sandbox.home });
   assert.equal(humanReviewGate.status, 0, humanReviewGate.stderr);
   assert.match(
     humanReviewGate.stdout,

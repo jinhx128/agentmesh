@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -9,14 +8,13 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
 import {
   checkProjectSpec,
   parseProjectSpecToml,
 } from "../packages/runtime/src/spec/index.js";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 
-const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
 
 function makeWorkspace(): string {
   return mkdtempSync(path.join(tmpdir(), "agentmesh-project-spec-"));
@@ -29,13 +27,6 @@ function writeProjectSpec(workspace: string, content = validProjectSpec()): stri
   return specPath;
 }
 
-function runCli(workspace: string, args: string[]) {
-  return spawnSync(process.execPath, [cliPath, ...args], {
-    cwd: workspace,
-    encoding: "utf-8",
-  });
-}
-
 test("project spec parser loads valid project facts", () => {
   const spec = parseProjectSpecToml(validProjectSpec(), "project.toml");
 
@@ -45,7 +36,7 @@ test("project spec parser loads valid project facts", () => {
   assert.equal(spec.risks[0].status, "active");
 });
 
-test("spec check passes valid project.toml and reports summary JSON", () => {
+test("spec check passes valid project.toml and reports summary JSON", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const specPath = writeProjectSpec(workspace);
@@ -56,14 +47,14 @@ test("spec check passes valid project.toml and reports summary JSON", () => {
   assert.equal(report.project?.id, "agentmesh");
   assert.equal(report.project?.key_command_count, 1);
 
-  const cli = runCli(workspace, ["spec", "check", "--json"]);
+  const cli = await captureSideRuntimeCli(workspace, ["spec", "check", "--json"]);
   assert.equal(cli.status, 0, cli.stderr);
   const payload = JSON.parse(cli.stdout);
   assert.equal(payload.ok, true);
   assert.equal(payload.project.id, "agentmesh");
 });
 
-test("spec check reports stale project facts as actionable diagnostics", () => {
+test("spec check reports stale project facts as actionable diagnostics", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const specPath = writeProjectSpec(
@@ -75,12 +66,12 @@ test("spec check reports stale project facts as actionable diagnostics", () => {
   assert.equal(report.ok, false);
   assert.equal(report.diagnostics[0].classification, "stale_spec");
 
-  const cli = runCli(workspace, ["spec", "check"]);
+  const cli = await captureSideRuntimeCli(workspace, ["spec", "check"]);
   assert.equal(cli.status, 1);
   assert.match(cli.stderr, /stale_spec: project spec freshness is stale/);
 });
 
-test("spec check reports malformed TOML and missing required fields", () => {
+test("spec check reports malformed TOML and missing required fields", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const specPath = writeProjectSpec(workspace, "schema_version = 1\n[bad]\n");
@@ -94,7 +85,7 @@ test("spec check reports malformed TOML and missing required fields", () => {
     workspace,
     validProjectSpec().replace('id = "agentmesh"\n', ""),
   );
-  const missing = runCli(workspace, ["spec", "check", "--json"]);
+  const missing = await captureSideRuntimeCli(workspace, ["spec", "check", "--json"]);
   assert.equal(missing.status, 1);
   const payload = JSON.parse(missing.stdout);
   assert.equal(payload.ok, false);

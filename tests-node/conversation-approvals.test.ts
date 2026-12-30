@@ -6,7 +6,7 @@ import path from "node:path";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
 import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
 import { NativeConversationRunner } from "../packages/runtime/src/conversations/native-runner.js";
-import { APPROVAL_EXPIRE_MS, QUESTION_EXPIRE_MS } from "../packages/runtime/src/conversations/approvals.js";
+import { APPROVAL_EXPIRE_MS, QUESTION_EXPIRE_MS, approvalWaiting, awaitApproval, awaitQuestion, questionWaiting, type ApprovalDecision, type QuestionDecision } from "../packages/runtime/src/conversations/approvals.js";
 import { allowFixtureWrites } from "../packages/runtime/src/conversations/native/boundary.js";
 import { startInvocationProcess } from "../packages/runtime/src/invocations/process.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
@@ -15,9 +15,34 @@ import { installFakeNativeCli } from "./fixtures/fake-native-cli.js";
 // Fake CLIs record their calls in fixture directories under the system temporary directory.
 allowFixtureWrites(os.tmpdir());
 
-test("questions wait two hours for an answer, confirmations half an hour", () => {
-  assert.equal(QUESTION_EXPIRE_MS, 2 * 60 * 60 * 1000);
-  assert.equal(APPROVAL_EXPIRE_MS, 30 * 60 * 1000);
+test("confirmations expire after half an hour and questions after two hours", async (t) => {
+  const approvalWindowMs = 30 * 60 * 1000, questionWindowMs = 2 * 60 * 60 * 1000;
+  assert.equal(APPROVAL_EXPIRE_MS, approvalWindowMs);
+  assert.equal(QUESTION_EXPIRE_MS, questionWindowMs);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const approvalId = `expiry-approval-${process.pid}-${Date.now()}`;
+  let approval: ApprovalDecision | undefined;
+  const approvalDone = awaitApproval(approvalId, APPROVAL_EXPIRE_MS).then(decision => { approval = decision; });
+  t.mock.timers.tick(approvalWindowMs - 1);
+  await Promise.resolve();
+  assert.equal(approval, undefined);
+  assert.equal(approvalWaiting(approvalId), true);
+  t.mock.timers.tick(1);
+  await approvalDone;
+  assert.deepEqual(approval, { allow: false, scope: "once", reason: "expired" });
+  assert.equal(approvalWaiting(approvalId), false);
+
+  const questionId = `expiry-question-${process.pid}-${Date.now()}`;
+  let question: QuestionDecision | undefined;
+  const questionDone = awaitQuestion(questionId, QUESTION_EXPIRE_MS).then(answer => { question = answer; });
+  t.mock.timers.tick(questionWindowMs - 1);
+  await Promise.resolve();
+  assert.equal(question, undefined);
+  assert.equal(questionWaiting(questionId), true);
+  t.mock.timers.tick(1);
+  await questionDone;
+  assert.deepEqual(question, { action: "expire", answers: {} });
+  assert.equal(questionWaiting(questionId), false);
 });
 
 type Tool = "codex-cli" | "claude-code-cli" | "opencode-cli";

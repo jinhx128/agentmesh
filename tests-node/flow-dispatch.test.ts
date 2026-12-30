@@ -12,9 +12,9 @@ import {
   listRegisteredWorkspaces,
   recordWorkspaceActivity,
 } from "../packages/runtime/src/workspaces/registry.js";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 import {
   makeWorkspace,
-  runCli,
   writeConfig,
   writeExecutable,
   writeRunMutationLock,
@@ -75,12 +75,22 @@ function generatedRunText(runDir: string): string {
   return files.map((filePath) => readFileSync(filePath, "utf-8")).join("\n");
 }
 
-test("flow dispatch refreshes current workspace registry activity", () => {
+test("flow dispatch, attach, resume, and retry refresh current workspace registry activity", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const staleTimestamp = "2026-06-10T00:00:00.000Z";
   const planner = path.join(workspace, "planner.sh");
-  writeOutputAgent(planner, "printf '# Plan\\n\\nDispatched.\\n' > \"$output_file\"");
+  const modeFile = path.join(workspace, "retry-mode.txt");
+  writeOutputAgent(
+    planner,
+    [
+      `mode_file=${bashString(modeFile)}`,
+      "if [[ -f \"$mode_file\" ]] && grep -q fail \"$mode_file\"; then",
+      "  echo 'planned failure' >&2",
+      "  exit 7",
+      "fi",
+      "printf '# Plan\\n\\nDispatched.\\n' > \"$output_file\"",
+    ].join("\n"),
+  );
   const config = writeConfig(
     workspace,
     [
@@ -93,42 +103,57 @@ test("flow dispatch refreshes current workspace registry activity", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--plan",
-    "planner",
-    "--execute",
-    "current",
-    "--review",
-    "current",
-    "--decide",
-    "current",
-    "--task",
-    "dispatch records workspace",
-    "--run-id",
-    "dispatch-records-workspace",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-  resetRecordedAt(workspace, staleTimestamp);
 
-  const dispatch = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "dispatch",
-    "dispatch-records-workspace",
-    "--stage",
-    "plan",
+  const dispatchRun = await captureSideRuntimeCli(workspace, [
+    "--config", config, "flow", "run", "--plan", "planner", "--execute", "current", "--review", "current", "--decide", "current",
+    "--task", "dispatch records workspace", "--run-id", "dispatch-records-workspace",
   ]);
-
+  assert.equal(dispatchRun.status, 0, dispatchRun.stderr);
+  const dispatchStale = "2026-06-10T00:00:00.000Z";
+  resetRecordedAt(workspace, dispatchStale);
+  const dispatch = await captureSideRuntimeCli(workspace, ["--config", config, "flow", "dispatch", "dispatch-records-workspace", "--stage", "plan"]);
   assert.equal(dispatch.status, 0, dispatch.stderr);
-  assertWorkspaceRecordRefreshed(workspace, staleTimestamp);
+  assertWorkspaceRecordRefreshed(workspace, dispatchStale);
+
+  const attachRun = await captureSideRuntimeCli(workspace, [
+    "flow", "run", "--plan", "current", "--execute", "current", "--review", "current", "--decide", "current",
+    "--task", "attach records workspace", "--run-id", "attach-records-workspace",
+  ]);
+  assert.equal(attachRun.status, 0, attachRun.stderr);
+  const attachStale = "2026-06-10T00:01:00.000Z";
+  resetRecordedAt(workspace, attachStale);
+  const attach = await captureSideRuntimeCli(workspace, ["flow", "attach", "attach-records-workspace", "--stage", "plan", "--text", "# Plan\n\nAttached."]);
+  assert.equal(attach.status, 0, attach.stderr);
+  assertWorkspaceRecordRefreshed(workspace, attachStale);
+
+  const resumeRun = await captureSideRuntimeCli(workspace, [
+    "flow", "run", "--plan", "current", "--execute", "current", "--review", "current", "--decide", "current",
+    "--task", "resume records workspace", "--run-id", "resume-records-workspace",
+  ]);
+  assert.equal(resumeRun.status, 0, resumeRun.stderr);
+  const resumeStale = "2026-06-10T00:02:00.000Z";
+  resetRecordedAt(workspace, resumeStale);
+  const resume = await captureSideRuntimeCli(workspace, ["flow", "resume", "resume-records-workspace", "--stage", "plan"]);
+  assert.equal(resume.status, 0, resume.stderr);
+  assertWorkspaceRecordRefreshed(workspace, resumeStale);
+
+  writeFileSync(modeFile, "fail\n");
+  const retryRun = await captureSideRuntimeCli(workspace, [
+    "--config", config, "flow", "run", "--plan", "planner", "--execute", "current", "--review", "current", "--decide", "current",
+    "--task", "retry records workspace", "--run-id", "retry-records-workspace",
+  ]);
+  assert.equal(retryRun.status, 0, retryRun.stderr);
+  const failedDispatch = await captureSideRuntimeCli(workspace, ["--config", config, "flow", "dispatch", "retry-records-workspace", "--stage", "plan"]);
+  assert.equal(failedDispatch.status, 1);
+  writeFileSync(modeFile, "pass\n");
+  const retryStale = "2026-06-10T00:03:00.000Z";
+  resetRecordedAt(workspace, retryStale);
+  const retry = await captureSideRuntimeCli(workspace, ["--config", config, "flow", "retry", "retry-records-workspace", "--stage", "plan"]);
+  assert.equal(retry.status, 0, retry.stderr);
+  assertWorkspaceRecordRefreshed(workspace, retryStale);
 });
 
-test("continuous review dispatch writes safe provenance then resumes without leaking the provider ID", () => {
+test("continuous review dispatch writes safe provenance then resumes without leaking the provider ID", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reviewer = path.join(workspace, "reviewer-session.sh");
@@ -174,7 +199,7 @@ test("continuous review dispatch writes safe provenance then resumes without lea
   );
   const scope = "amscope_v1:11111111-1111-4111-8111-111111111111";
   for (const runId of ["session-first", "session-second"]) {
-    const run = runCli(workspace, [
+    const run = await captureSideRuntimeCli(workspace, [
       "--config", config,
       "flow", "run",
       "--workflow-file", workflow, "--review", "reviewer",
@@ -184,7 +209,7 @@ test("continuous review dispatch writes safe provenance then resumes without lea
       "--run-id", runId,
     ]);
     assert.equal(run.status, 0, run.stderr);
-    const dispatch = runCli(workspace, ["--config", config, "flow", "dispatch", runId, "--stage", "review"]);
+    const dispatch = await captureSideRuntimeCli(workspace, ["--config", config, "flow", "dispatch", runId, "--stage", "review"]);
     assert.equal(dispatch.status, 0, dispatch.stderr);
   }
   const first = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "session-first", "status.json"), "utf-8"));
@@ -211,7 +236,7 @@ test("continuous review dispatch writes safe provenance then resumes without lea
   assert.doesNotMatch(generatedRunText(secondDir), /session-test-123/);
 });
 
-test("correction impact controls real continuous dispatch resume without fingerprinting correction text", () => {
+test("correction impact controls real continuous dispatch resume without fingerprinting correction text", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reviewer = path.join(workspace, "correction-reviewer.sh");
@@ -235,37 +260,37 @@ test("correction impact controls real continuous dispatch resume without fingerp
     'model = "claude-sonnet-4-6"', 'reasoning_effort = "high"', 'capabilities = ["review"]', "",
   ].join("\n"));
   const scope = "amscope_v1:44444444-4444-4444-8444-444444444444";
-  const run = (id: string) => {
-    const created = runCli(workspace, ["--config", config, "flow", "run", "--workflow-file", workflow, "--review", "reviewer", "--task", "correction impact", "--review-session-mode", "interactive_continuous", "--host-kind", "codex", "--conversation-scope", scope, "--run-id", id]);
+  const run = async (id: string) => {
+    const created = await captureSideRuntimeCli(workspace, ["--config", config, "flow", "run", "--workflow-file", workflow, "--review", "reviewer", "--task", "correction impact", "--review-session-mode", "interactive_continuous", "--host-kind", "codex", "--conversation-scope", scope, "--run-id", id]);
     assert.equal(created.status, 0, created.stderr);
-    const dispatched = runCli(workspace, ["--config", config, "flow", "dispatch", id, "--stage", "review"]);
+    const dispatched = await captureSideRuntimeCli(workspace, ["--config", config, "flow", "dispatch", id, "--stage", "review"]);
     assert.equal(dispatched.status, 0, dispatched.stderr);
     return path.join(workspace, ".agentmesh", "runs", id);
   };
 
-  run("correction-first");
+  await run("correction-first");
   addCorrection({ id: "data", scope: "review", statement: "DATA_CORRECTION", sessionImpact: "data" }, workspace);
-  const dataRun = run("correction-data");
+  const dataRun = await run("correction-data");
   assert.equal(JSON.parse(readFileSync(path.join(dataRun, "status.json"), "utf-8")).stage_attempts.review[0].session_mode, "resumed");
   assert.match(readFileSync(path.join(dataRun, "prompts", "review.md"), "utf-8"), /DATA_CORRECTION/);
 
   addCorrection({ id: "persona", scope: "review", statement: "PERSONA_TEXT_MUST_NOT_FINGERPRINT", sessionImpact: "persona" }, workspace);
-  const personaRun = run("correction-persona");
+  const personaRun = await run("correction-persona");
   assert.equal(JSON.parse(readFileSync(path.join(personaRun, "status.json"), "utf-8")).stage_attempts.review[0].session_mode, "fresh");
   supersedeCorrection("persona", { id: "persona-v2", statement: "PERSONA_V2_TEXT", sessionImpact: "persona" }, workspace);
-  const supersededRun = run("correction-supersede");
+  const supersededRun = await run("correction-supersede");
   assert.equal(JSON.parse(readFileSync(path.join(supersededRun, "status.json"), "utf-8")).stage_attempts.review[0].session_mode, "fresh");
   supersedeCorrection("persona-v2", { id: "persona-removed", statement: "ordinary data replacement", sessionImpact: "data" }, workspace);
-  const removedRun = run("correction-removal");
+  const removedRun = await run("correction-removal");
   assert.equal(JSON.parse(readFileSync(path.join(removedRun, "status.json"), "utf-8")).stage_attempts.review[0].session_mode, "fresh");
   addCorrection({ id: "system", scope: "review", statement: "SYSTEM_TEXT_MUST_NOT_FINGERPRINT", sessionImpact: "system" }, workspace);
-  const systemRun = run("correction-system");
+  const systemRun = await run("correction-system");
   assert.equal(JSON.parse(readFileSync(path.join(systemRun, "status.json"), "utf-8")).stage_attempts.review[0].session_mode, "fresh");
   assert.equal(readFileSync(`${reviewer}.resume-marker`, "utf-8"), "resume\n");
   assert.doesNotMatch(generatedRunText(systemRun), /session-test-123/);
 });
 
-test("expired continuous reviewer resume recovers once before the existing lane can succeed", () => {
+test("expired continuous reviewer resume recovers once before the existing lane can succeed", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reviewer = path.join(workspace, "reviewer-expired-session.sh");
@@ -312,7 +337,7 @@ test("expired continuous reviewer resume recovers once before the existing lane 
   ].join("\n"));
   const scope = "amscope_v1:22222222-2222-4222-8222-222222222222";
   for (const runId of ["expired-first", "expired-second"]) {
-    const run = runCli(workspace, [
+    const run = await captureSideRuntimeCli(workspace, [
       "--config", config,
       "flow", "run",
       "--workflow-file", workflow, "--review", "reviewer",
@@ -322,7 +347,7 @@ test("expired continuous reviewer resume recovers once before the existing lane 
       "--run-id", runId,
     ]);
     assert.equal(run.status, 0, run.stderr);
-    const dispatch = runCli(workspace, ["--config", config, "flow", "dispatch", runId, "--stage", "review"]);
+    const dispatch = await captureSideRuntimeCli(workspace, ["--config", config, "flow", "dispatch", runId, "--stage", "review"]);
     assert.equal(dispatch.status, 0, dispatch.stderr);
   }
   const secondDir = path.join(workspace, ".agentmesh", "runs", "expired-second");
@@ -345,7 +370,7 @@ test("expired continuous reviewer resume recovers once before the existing lane 
   assert.doesNotMatch(generatedRunText(secondDir), /session-test-123/);
 });
 
-test("timed-out structured resume keeps timeout provenance and does not fresh recover", () => {
+test("timed-out structured resume keeps timeout provenance and does not fresh recover", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reviewer = path.join(workspace, "reviewer-timeout-session.sh");
@@ -369,13 +394,13 @@ test("timed-out structured resume keeps timeout provenance and does not fresh re
     'model = "claude-sonnet-4-6"', 'reasoning_effort = "high"', 'capabilities = ["review"]', "",
   ].join("\n"));
   const scope = "amscope_v1:33333333-3333-4333-8333-333333333333";
-  const run = (runId: string) => runCli(workspace, ["--config", config, "flow", "run", "--workflow-file", workflow, "--review", "reviewer", "--task", "timeout", "--review-session-mode", "interactive_continuous", "--host-kind", "codex", "--conversation-scope", scope, "--run-id", runId]);
-  const firstRun = run("timeout-first");
+  const run = async (runId: string) => await captureSideRuntimeCli(workspace, ["--config", config, "flow", "run", "--workflow-file", workflow, "--review", "reviewer", "--task", "timeout", "--review-session-mode", "interactive_continuous", "--host-kind", "codex", "--conversation-scope", scope, "--run-id", runId]);
+  const firstRun = await run("timeout-first");
   assert.equal(firstRun.status, 0, firstRun.stderr);
-  const firstDispatch = runCli(workspace, ["--config", config, "flow", "dispatch", "timeout-first", "--stage", "review", "--timeout-secs", "5"]);
+  const firstDispatch = await captureSideRuntimeCli(workspace, ["--config", config, "flow", "dispatch", "timeout-first", "--stage", "review", "--timeout-secs", "5"]);
   assert.equal(firstDispatch.status, 0, firstDispatch.stderr);
-  assert.equal(run("timeout-second").status, 0);
-  const dispatch = runCli(workspace, ["--config", config, "flow", "dispatch", "timeout-second", "--stage", "review", "--timeout-secs", "1"]);
+  assert.equal((await run("timeout-second")).status, 0);
+  const dispatch = await captureSideRuntimeCli(workspace, ["--config", config, "flow", "dispatch", "timeout-second", "--stage", "review", "--timeout-secs", "1"]);
   assert.notEqual(dispatch.status, 0);
   const status = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "timeout-second", "status.json"), "utf-8"));
   const attempt = status.stage_attempts.review[0];
@@ -383,154 +408,6 @@ test("timed-out structured resume keeps timeout provenance and does not fresh re
   assert.equal(attempt.error_kind, "timeout");
   assert.equal(attempt.session_mode, "resumed");
   assert.equal(attempt.registry_write, false);
-});
-
-test("flow attach refreshes current workspace registry activity", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const staleTimestamp = "2026-06-10T00:01:00.000Z";
-  const run = runCli(workspace, [
-    "flow",
-    "run",
-    "--plan",
-    "current",
-    "--execute",
-    "current",
-    "--review",
-    "current",
-    "--decide",
-    "current",
-    "--task",
-    "attach records workspace",
-    "--run-id",
-    "attach-records-workspace",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-  resetRecordedAt(workspace, staleTimestamp);
-
-  const attach = runCli(workspace, [
-    "flow",
-    "attach",
-    "attach-records-workspace",
-    "--stage",
-    "plan",
-    "--text",
-    "# Plan\n\nAttached.",
-  ]);
-
-  assert.equal(attach.status, 0, attach.stderr);
-  assertWorkspaceRecordRefreshed(workspace, staleTimestamp);
-});
-
-test("flow resume refreshes current workspace registry activity", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const staleTimestamp = "2026-06-10T00:02:00.000Z";
-  const run = runCli(workspace, [
-    "flow",
-    "run",
-    "--plan",
-    "current",
-    "--execute",
-    "current",
-    "--review",
-    "current",
-    "--decide",
-    "current",
-    "--task",
-    "resume records workspace",
-    "--run-id",
-    "resume-records-workspace",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-  resetRecordedAt(workspace, staleTimestamp);
-
-  const resume = runCli(workspace, [
-    "flow",
-    "resume",
-    "resume-records-workspace",
-    "--stage",
-    "plan",
-  ]);
-
-  assert.equal(resume.status, 0, resume.stderr);
-  assertWorkspaceRecordRefreshed(workspace, staleTimestamp);
-});
-
-test("flow retry refreshes current workspace registry activity", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const staleTimestamp = "2026-06-10T00:03:00.000Z";
-  const planner = path.join(workspace, "retry-planner.sh");
-  const modeFile = path.join(workspace, "retry-mode.txt");
-  writeFileSync(modeFile, "fail\n");
-  writeOutputAgent(
-    planner,
-    [
-      `mode_file=${bashString(modeFile)}`,
-      "if grep -q fail \"$mode_file\"; then",
-      "  echo 'planned failure' >&2",
-      "  exit 7",
-      "fi",
-      "printf '# Plan\\n\\nRetried.\\n' > \"$output_file\"",
-    ].join("\n"),
-  );
-  const config = writeConfig(
-    workspace,
-    [
-      "[agents.planner]",
-      'adapter = "command"',
-      `command = "${planner}"`,
-      "args = []",
-      'capabilities = ["plan"]',
-      'output_file_arg = "--output-file"',
-      "",
-    ].join("\n"),
-  );
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--plan",
-    "planner",
-    "--execute",
-    "current",
-    "--review",
-    "current",
-    "--decide",
-    "current",
-    "--task",
-    "retry records workspace",
-    "--run-id",
-    "retry-records-workspace",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-  const failedDispatch = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "dispatch",
-    "retry-records-workspace",
-    "--stage",
-    "plan",
-  ]);
-  assert.equal(failedDispatch.status, 1);
-  writeFileSync(modeFile, "pass\n");
-  resetRecordedAt(workspace, staleTimestamp);
-
-  const retry = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "retry",
-    "retry-records-workspace",
-    "--stage",
-    "plan",
-  ]);
-
-  assert.equal(retry.status, 0, retry.stderr);
-  assertWorkspaceRecordRefreshed(workspace, staleTimestamp);
 });
 
 test("plan fanout writes isolated outputs and synthesizes canonical plan", async () => {
@@ -587,7 +464,7 @@ test("plan fanout writes isolated outputs and synthesizes canonical plan", async
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -640,7 +517,7 @@ test("plan fanout writes isolated outputs and synthesizes canonical plan", async
   assert.equal(status.prompt_bytes.prompt_plan_synthesis.kind, "synthesis");
   assert.ok(status.prompt_bytes.prompt_plan_synthesis.bytes > status.prompt_bytes.prompt_plan_planner_a.bytes);
 
-  const statusJson = runCli(workspace, ["flow", "status", "plan-fanout-flow", "--json"]);
+  const statusJson = await captureSideRuntimeCli(workspace, ["flow", "status", "plan-fanout-flow", "--json"]);
   assert.equal(statusJson.status, 0, statusJson.stderr);
   assert.equal(JSON.parse(statusJson.stdout).prompt_bytes.prompt_plan_synthesis.bytes, status.prompt_bytes.prompt_plan_synthesis.bytes);
 
@@ -649,7 +526,7 @@ test("plan fanout writes isolated outputs and synthesizes canonical plan", async
   assert.ok(synthesisPrompt.indexOf("### planner_a") < synthesisPrompt.indexOf("### planner_b"));
 });
 
-test("plan fanout serializes potential writers in the same workspace", () => {
+test("plan fanout serializes potential writers in the same workspace", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "concurrent-planner.sh");
@@ -717,7 +594,7 @@ test("plan fanout serializes potential writers in the same workspace", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -739,7 +616,7 @@ test("plan fanout serializes potential writers in the same workspace", () => {
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -757,7 +634,7 @@ test("plan fanout serializes potential writers in the same workspace", () => {
   assert.deepEqual(admissions.map(event => event.event), ["stage.agent_started", "stage.agent_completed", "stage.agent_started", "stage.agent_completed"]);
 });
 
-test("plan fanout prompts reference context without replaying it", () => {
+test("plan fanout prompts reference context without replaying it", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "context-aware-planner.sh");
@@ -817,7 +694,7 @@ test("plan fanout prompts reference context without replaying it", () => {
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -841,7 +718,7 @@ test("plan fanout prompts reference context without replaying it", () => {
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -874,7 +751,7 @@ test("plan fanout prompts reference context without replaying it", () => {
   );
 });
 
-test("plan fanout synthesis prompt bounds long candidate outputs", () => {
+test("plan fanout synthesis prompt bounds long candidate outputs", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "long-output-planner.sh");
@@ -934,7 +811,7 @@ test("plan fanout synthesis prompt bounds long candidate outputs", () => {
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -968,7 +845,7 @@ test("plan fanout synthesis prompt bounds long candidate outputs", () => {
     ].join("\n"),
   );
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -991,7 +868,7 @@ test("plan fanout synthesis prompt bounds long candidate outputs", () => {
   assert.ok(status.prompt_bytes.prompt_plan_synthesis.bytes < 45_000);
 });
 
-test("fanout concurrency limit runs candidate agents without overlap", () => {
+test("fanout concurrency limit runs candidate agents without overlap", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "limited-planner.sh");
@@ -1049,7 +926,7 @@ test("fanout concurrency limit runs candidate agents without overlap", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1071,7 +948,7 @@ test("fanout concurrency limit runs candidate agents without overlap", () => {
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1086,7 +963,7 @@ test("fanout concurrency limit runs candidate agents without overlap", () => {
   assert.match(readFileSync(path.join(runDir, "plan.md"), "utf-8"), /Synthesized after limited fanout/);
 });
 
-test("dispatch records run, stage, and agent timing in status", () => {
+test("dispatch records run, stage, and agent timing in status", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "planner.sh");
@@ -1119,7 +996,7 @@ test("dispatch records run, stage, and agent timing in status", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1139,7 +1016,7 @@ test("dispatch records run, stage, and agent timing in status", () => {
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1173,14 +1050,14 @@ test("dispatch records run, stage, and agent timing in status", () => {
   assert.equal(typeof status.agent_timing.plan.planner.total_ms, "number");
   assert.equal(status.agent_timing.plan.planner.first_output_ms, undefined);
 
-  const statusJson = runCli(workspace, ["flow", "status", "timed-flow", "--json"]);
+  const statusJson = await captureSideRuntimeCli(workspace, ["flow", "status", "timed-flow", "--json"]);
   assert.equal(statusJson.status, 0, statusJson.stderr);
   const statusPayload = JSON.parse(statusJson.stdout);
   assert.equal(typeof statusPayload.runtime_timing.total_ms, "number");
   assert.equal(typeof statusPayload.agent_timing.plan.planner.adapter_spawn_ms, "number");
 });
 
-test("dispatch enforces resolved execution policy from packet status", () => {
+test("dispatch enforces resolved execution policy from packet status", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "planner.sh");
@@ -1216,7 +1093,7 @@ test("dispatch enforces resolved execution policy from packet status", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1236,7 +1113,7 @@ test("dispatch enforces resolved execution policy from packet status", () => {
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1251,7 +1128,7 @@ test("dispatch enforces resolved execution policy from packet status", () => {
   assert.match(dispatch.stderr, /execution_policy max_adapter_timeout_secs exceeded: 2 > 1/);
 });
 
-test("dispatch records timed out attempts without fallback on terminal policy", () => {
+test("dispatch records timed out attempts without fallback on terminal policy", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const sleepy = path.join(workspace, "sleepy.sh");
@@ -1294,7 +1171,7 @@ test("dispatch records timed out attempts without fallback on terminal policy", 
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1312,7 +1189,7 @@ test("dispatch records timed out attempts without fallback on terminal policy", 
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1337,7 +1214,7 @@ test("dispatch records timed out attempts without fallback on terminal policy", 
   assert.equal(status.stage_attempts.plan[0].error_kind, "timeout");
 });
 
-test("dispatch rejects automatic agent invocation when policy disallows it", () => {
+test("dispatch rejects automatic agent invocation when policy disallows it", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "planner.sh");
@@ -1366,7 +1243,7 @@ test("dispatch rejects automatic agent invocation when policy disallows it", () 
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1386,7 +1263,7 @@ test("dispatch rejects automatic agent invocation when policy disallows it", () 
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1403,7 +1280,7 @@ test("dispatch rejects automatic agent invocation when policy disallows it", () 
   );
 });
 
-test("retry enforces resolved max retry attempts from packet status", () => {
+test("retry enforces resolved max retry attempts from packet status", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "planner.sh");
@@ -1430,7 +1307,7 @@ test("retry enforces resolved max retry attempts from packet status", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1450,7 +1327,7 @@ test("retry enforces resolved max retry attempts from packet status", () => {
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1470,7 +1347,7 @@ test("retry enforces resolved max retry attempts from packet status", () => {
   assert.equal(typeof status.agent_timing.plan.planner.adapter_spawn_ms, "number");
   assert.equal(typeof status.agent_timing.plan.planner.agent_total_ms, "number");
 
-  const retry = runCli(workspace, [
+  const retry = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1481,7 +1358,7 @@ test("retry enforces resolved max retry attempts from packet status", () => {
   assert.match(retry.stderr, /execution_policy max_retry_attempts exceeded for stage plan: 0 >= 0/);
 });
 
-test("run creation rejects execute multi-agent fanout", () => {
+test("run creation rejects execute multi-agent fanout", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const worker = path.join(workspace, "worker.sh");
@@ -1522,7 +1399,7 @@ test("run creation rejects execute multi-agent fanout", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1547,7 +1424,7 @@ test("run creation rejects execute multi-agent fanout", () => {
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "deferred-execute-fanout-flow")), false);
 });
 
-test("decide fanout writes isolated outputs and synthesizes canonical decision", () => {
+test("decide fanout writes isolated outputs and synthesizes canonical decision", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const decider = path.join(workspace, "decider.sh");
@@ -1601,7 +1478,7 @@ test("decide fanout writes isolated outputs and synthesizes canonical decision",
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1621,7 +1498,7 @@ test("decide fanout writes isolated outputs and synthesizes canonical decision",
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const attachPlan = runCli(workspace, [
+  const attachPlan = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "decide-fanout-flow",
@@ -1632,7 +1509,7 @@ test("decide fanout writes isolated outputs and synthesizes canonical decision",
   ]);
   assert.equal(attachPlan.status, 0, attachPlan.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1660,7 +1537,7 @@ test("decide fanout writes isolated outputs and synthesizes canonical decision",
   assert.match(synthesisPrompt, /agentmesh-summary/);
 });
 
-test("final decide completion stores the trailing summary from decision_2.md", () => {
+test("final decide completion stores the trailing summary from decision_2.md", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeFileSync(
@@ -1677,7 +1554,7 @@ test("final decide completion stores the trailing summary from decision_2.md", (
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow", "run", "--workflow-file", "repeat-decide-summary.toml",
     "--plan", "current", "--execute", "current", "--review", "current", "--decide", "current",
     "--task", "summary repeated decide", "--run-id", "summary-repeated-decide",
@@ -1689,7 +1566,7 @@ test("final decide completion stores the trailing summary from decision_2.md", (
     ["review", "# Findings\n\nFirst review."],
     ["decide", "# Decision\n\nFirst checkpoint."],
   ] as const) {
-    const attached = runCli(workspace, [
+    const attached = await captureSideRuntimeCli(workspace, [
       "flow", "attach", "summary-repeated-decide", "--stage", stage, "--text", text,
     ]);
     assert.equal(attached.status, 0, attached.stderr);
@@ -1703,7 +1580,7 @@ test("final decide completion stores the trailing summary from decision_2.md", (
     ["execute_2", "# Handoff\n\nSecond execute."],
     ["review_2", "# Findings\n\nSecond review."],
   ] as const) {
-    const attached = runCli(workspace, [
+    const attached = await captureSideRuntimeCli(workspace, [
       "flow", "attach", "summary-repeated-decide", "--stage", stage, "--text", text,
     ]);
     assert.equal(attached.status, 0, attached.stderr);
@@ -1719,7 +1596,7 @@ test("final decide completion stores the trailing summary from decision_2.md", (
     "```",
     "",
   ].join("\n");
-  const final = runCli(workspace, [
+  const final = await captureSideRuntimeCli(workspace, [
     "flow", "attach", "summary-repeated-decide", "--stage", "decide_2", "--text", finalDecision,
   ]);
   assert.equal(final.status, 0, final.stderr);
@@ -1742,19 +1619,19 @@ test("final decide completion stores the trailing summary from decision_2.md", (
   assert.equal(Object.keys(artifacts).some((key) => /summary/i.test(key)), false, "summary is not registered as an artifact");
 });
 
-test("a decide artifact without a summary block completes with a warning", () => {
+test("a decide artifact without a summary block completes with a warning", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow", "run", "--workflow", "w-4963ede2",
     "--plan", "current", "--decide", "current",
     "--task", "summary missing block", "--run-id", "summary-missing-block",
   ]);
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(runCli(workspace, [
+  assert.equal((await captureSideRuntimeCli(workspace, [
     "flow", "attach", "summary-missing-block", "--stage", "plan", "--text", "# Plan\n\nReady.",
-  ]).status, 0);
-  const attach = runCli(workspace, [
+  ])).status, 0);
+  const attach = await captureSideRuntimeCli(workspace, [
     "flow", "attach", "summary-missing-block", "--stage", "decide", "--text", "# Decision\n\nShip without a summary block.",
   ]);
   assert.equal(attach.status, 0, attach.stderr);
@@ -1764,19 +1641,19 @@ test("a decide artifact without a summary block completes with a warning", () =>
   assert.match(status.summary_warning ?? "", /missing an `agentmesh-summary` block/);
 });
 
-test("attach extracts stage summaries for each node while decide keeps the run summary", () => {
+test("attach extracts stage summaries for each node while decide keeps the run summary", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow", "run", "--workflow", "w-4963ede2",
     "--plan", "current", "--decide", "current",
     "--task", "stage summary attach", "--run-id", "stage-summary-attach",
   ]);
   assert.equal(run.status, 0, run.stderr);
   const plan = "# Plan\n\nReady.\n\n```agentmesh-stage-summary\n{\"task\":\"制定计划\",\"outcome\":\"计划完成\",\"process\":\"核对范围\"}\n```\n";
-  assert.equal(runCli(workspace, ["flow", "attach", "stage-summary-attach", "--stage", "plan", "--text", plan]).status, 0);
+  assert.equal((await captureSideRuntimeCli(workspace, ["flow", "attach", "stage-summary-attach", "--stage", "plan", "--text", plan])).status, 0);
   const decision = "# Decision\n\nShip.\n\n```agentmesh-summary\n{\"task\":\"决定是否发布\",\"outcome\":\"可以发布\",\"process\":\"核对门禁\"}\n```\n";
-  assert.equal(runCli(workspace, ["flow", "attach", "stage-summary-attach", "--stage", "decide", "--text", decision]).status, 0);
+  assert.equal((await captureSideRuntimeCli(workspace, ["flow", "attach", "stage-summary-attach", "--stage", "decide", "--text", decision])).status, 0);
   const runDir = path.join(workspace, ".agentmesh", "runs", "stage-summary-attach");
   const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
   const planSummary = status.stage_summaries.plan[0];
@@ -1810,19 +1687,19 @@ test("attach extracts stage summaries for each node while decide keeps the run s
   assert.equal(status.stage_summary_warnings?.decide, undefined);
 });
 
-test("missing or invalid stage summary blocks complete nodes with warnings only", () => {
+test("missing or invalid stage summary blocks complete nodes with warnings only", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow", "run", "--workflow", "w-4963ede2",
     "--plan", "current", "--decide", "current",
     "--task", "stage summary warnings", "--run-id", "stage-summary-warnings",
   ]);
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(runCli(workspace, [
+  assert.equal((await captureSideRuntimeCli(workspace, [
     "flow", "attach", "stage-summary-warnings", "--stage", "plan", "--text", "# Plan\n\nReady.",
-  ]).status, 0);
-  const decide = runCli(workspace, [
+  ])).status, 0);
+  const decide = await captureSideRuntimeCli(workspace, [
     "flow", "attach", "stage-summary-warnings", "--stage", "decide", "--text",
     "# Decision\n\nShip.\n\n```agentmesh-summary\nnot json\n```\n",
   ]);
@@ -1836,7 +1713,7 @@ test("missing or invalid stage summary blocks complete nodes with warnings only"
   assert.match(status.stage_summary_warnings.decide, /not valid JSON/);
 });
 
-test("retrying a failed stage stores the final successful stage summary", () => {
+test("retrying a failed stage stores the final successful stage summary", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "summary-retry-planner.sh");
@@ -1873,14 +1750,14 @@ test("retrying a failed stage stores the final successful stage summary", () => 
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config", config,
     "flow", "run", "--workflow", "w-4963ede2",
     "--plan", "planner", "--decide", "current",
     "--task", "retry stage summary", "--run-id", "stage-summary-retry",
   ]);
   assert.equal(run.status, 0, run.stderr);
-  const failed = runCli(workspace, [
+  const failed = await captureSideRuntimeCli(workspace, [
     "--config", config, "flow", "dispatch", "stage-summary-retry", "--stage", "plan",
   ]);
   assert.equal(failed.status, 1);
@@ -1889,7 +1766,7 @@ test("retrying a failed stage stores the final successful stage summary", () => 
   assert.equal(between.stage_summaries?.plan, undefined);
   assert.equal(between.stage_summary_warnings?.plan, undefined);
   writeFileSync(modeFile, "pass\n");
-  const retry = runCli(workspace, [
+  const retry = await captureSideRuntimeCli(workspace, [
     "--config", config, "flow", "retry", "stage-summary-retry", "--stage", "plan",
   ]);
   assert.equal(retry.status, 0, retry.stderr);
@@ -1912,7 +1789,7 @@ test("retrying a failed stage stores the final successful stage summary", () => 
   assert.equal(status.stage_summary_warnings?.plan, undefined);
 });
 
-test("review fanout stores one stage summary per reviewer lane in assignment order", () => {
+test("review fanout stores one stage summary per reviewer lane in assignment order", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reviewer = path.join(workspace, "summary-reviewer.sh");
@@ -1954,7 +1831,7 @@ test("review fanout stores one stage summary per reviewer lane in assignment ord
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config", config,
     "flow", "run",
     "--plan", "current", "--execute", "current",
@@ -1963,9 +1840,9 @@ test("review fanout stores one stage summary per reviewer lane in assignment ord
     "--task", "review fanout stage summary", "--run-id", "review-fanout-stage-summary",
   ]);
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(runCli(workspace, ["flow", "attach", "review-fanout-stage-summary", "--stage", "plan", "--text", "# Plan\n\nReady."]).status, 0);
-  assert.equal(runCli(workspace, ["flow", "attach", "review-fanout-stage-summary", "--stage", "execute", "--text", "# Handoff\n\nReady."]).status, 0);
-  const dispatch = runCli(workspace, [
+  assert.equal((await captureSideRuntimeCli(workspace, ["flow", "attach", "review-fanout-stage-summary", "--stage", "plan", "--text", "# Plan\n\nReady."])).status, 0);
+  assert.equal((await captureSideRuntimeCli(workspace, ["flow", "attach", "review-fanout-stage-summary", "--stage", "execute", "--text", "# Handoff\n\nReady."])).status, 0);
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config", config, "flow", "dispatch", "review-fanout-stage-summary", "--stage", "review",
   ]);
   assert.equal(dispatch.status, 0, dispatch.stderr);
@@ -1993,7 +1870,7 @@ test("review fanout stores one stage summary per reviewer lane in assignment ord
   assert.match(prompt, /reviews\/reviewer_a\.md/);
 });
 
-test("verify fanout stores one stage summary per verifier lane", () => {
+test("verify fanout stores one stage summary per verifier lane", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const verifier = path.join(workspace, "summary-verifier.sh");
@@ -2049,14 +1926,14 @@ test("verify fanout stores one stage summary per verifier lane", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config", config,
     "flow", "run", "--workflow-file", "verify-summary.toml",
     "--verify", "verifier_a", "--verify", "verifier_b", "--decide", "current",
     "--task", "verify fanout stage summary", "--run-id", "verify-fanout-stage-summary",
   ]);
   assert.equal(run.status, 0, run.stderr);
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config", config, "flow", "dispatch", "verify-fanout-stage-summary", "--stage", "verify",
   ]);
   assert.equal(dispatch.status, 0, dispatch.stderr);
@@ -2082,7 +1959,7 @@ test("verify fanout stores one stage summary per verifier lane", () => {
   assert.match(prompt, /outputs\/verify\/verifier_a\.md/);
 });
 
-test("decide fanout serializes potential writers in the same workspace", () => {
+test("decide fanout serializes potential writers in the same workspace", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const decider = path.join(workspace, "concurrent-decider.sh");
@@ -2150,7 +2027,7 @@ test("decide fanout serializes potential writers in the same workspace", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -2169,7 +2046,7 @@ test("decide fanout serializes potential writers in the same workspace", () => {
     "concurrent-decide-fanout-flow",
   ]);
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(runCli(workspace, [
+  assert.equal((await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "concurrent-decide-fanout-flow",
@@ -2177,9 +2054,9 @@ test("decide fanout serializes potential writers in the same workspace", () => {
     "plan",
     "--text",
     "# Plan\n\nReady for concurrent decide fanout.",
-  ]).status, 0);
+  ])).status, 0);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -2194,7 +2071,7 @@ test("decide fanout serializes potential writers in the same workspace", () => {
   assert.match(readFileSync(path.join(runDir, "decision.md"), "utf-8"), /Synthesized concurrent recommendations/);
 });
 
-test("plan fanout retry preserves completed agent outputs", () => {
+test("plan fanout retry preserves completed agent outputs", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "retry-planner.sh");
@@ -2256,7 +2133,7 @@ test("plan fanout retry preserves completed agent outputs", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -2276,7 +2153,7 @@ test("plan fanout retry preserves completed agent outputs", () => {
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const firstDispatch = runCli(workspace, [
+  const firstDispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -2293,7 +2170,7 @@ test("plan fanout retry preserves completed agent outputs", () => {
   assert.equal(existsSync(path.join(runDir, "prompts", "plan", "synthesis.md")), false);
   assert.match(readFileSync(path.join(runDir, "outputs", "plan", "planner_a.md"), "utf-8"), /planner_a attempt 1/);
 
-  const retry = runCli(workspace, [
+  const retry = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -2311,89 +2188,7 @@ test("plan fanout retry preserves completed agent outputs", () => {
   assert.match(readFileSync(path.join(runDir, "plan.md"), "utf-8"), /Synthesized after retry/);
 });
 
-test("plan fanout synthesis failure marks stage failed", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const planner = path.join(workspace, "synthesis-fail-planner.sh");
-  writeExecutable(
-    planner,
-    [
-      "#!/usr/bin/env bash",
-      "set -euo pipefail",
-      "output_file=''",
-      "while [[ $# -gt 0 ]]; do",
-      "  case \"$1\" in",
-      "    --output-file) output_file=\"$2\"; shift 2 ;;",
-      "    *) shift ;;",
-      "  esac",
-      "done",
-      "agent_name=$(basename \"$output_file\" .md)",
-      "if [[ \"$output_file\" == */plan.md ]]; then",
-      "  exit 9",
-      "fi",
-      "printf '# Plan\\n\\n%s candidate.\\n' \"$agent_name\" > \"$output_file\"",
-      "",
-    ].join("\n"),
-  );
-  const config = writeConfig(
-    workspace,
-    [
-      "[agents.planner_a]",
-      'label = "Planner A"',
-      'adapter = "command"',
-      `command = "${planner}"`,
-      "args = []",
-      'capabilities = ["plan"]',
-      'output_file_arg = "--output-file"',
-      "",
-      "[agents.planner_b]",
-      'label = "Planner B"',
-      'adapter = "command"',
-      `command = "${planner}"`,
-      "args = []",
-      'capabilities = ["plan"]',
-      'output_file_arg = "--output-file"',
-      "",
-    ].join("\n"),
-  );
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--workflow",
-    "w-4963ede2",
-    "--plan",
-    "planner_a",
-    "--plan",
-    "planner_b",
-    "--decide",
-    "current",
-    "--task",
-    "synthesis failure",
-    "--run-id",
-    "synthesis-failure-flow",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-
-  const dispatch = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "dispatch",
-    "synthesis-failure-flow",
-    "--stage",
-    "plan",
-  ]);
-  assert.equal(dispatch.status, 1);
-  assert.match(dispatch.stderr, /stage 'plan' synthesis failed for agent 'planner_a' with exit code 9/);
-
-  const status = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "synthesis-failure-flow", "status.json"), "utf-8"));
-  assert.equal(status.current_stage, "plan");
-  assert.deepEqual(Object.entries(status.stage_status).filter(([, value]) => value === "completed").map(([stage]) => stage), []);
-});
-
-test("plan fanout synthesis retry reuses completed candidate outputs", () => {
+test("plan fanout synthesis retry reuses completed candidate outputs", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "retry-synthesis-planner.sh");
@@ -2455,7 +2250,7 @@ test("plan fanout synthesis retry reuses completed candidate outputs", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -2475,7 +2270,7 @@ test("plan fanout synthesis retry reuses completed candidate outputs", () => {
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const failed = runCli(workspace, [
+  const failed = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -2489,9 +2284,12 @@ test("plan fanout synthesis retry reuses completed candidate outputs", () => {
   assert.equal(readFileSync(path.join(stateDir, "planner_a.count"), "utf-8"), "1");
   assert.equal(readFileSync(path.join(stateDir, "planner_b.count"), "utf-8"), "1");
   assert.equal(readFileSync(path.join(stateDir, "synthesis.count"), "utf-8"), "1");
+  const failedStatus = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "retry-synthesis-flow", "status.json"), "utf-8"));
+  assert.equal(failedStatus.current_stage, "plan");
+  assert.deepEqual(Object.entries(failedStatus.stage_status).filter(([, value]) => value === "completed").map(([stage]) => stage), []);
 
   writeFileSync(path.join(stateDir, "allow-synthesis"), "true\n");
-  const retried = runCli(workspace, [
+  const retried = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -2509,10 +2307,10 @@ test("plan fanout synthesis retry reuses completed candidate outputs", () => {
   assert.match(readFileSync(path.join(runDir, "plan.md"), "utf-8"), /Synthesized on retry/);
 });
 
-test("dispatch rejects current stages while prompt and attach remain supported", () => {
+test("dispatch rejects current stages while prompt and attach remain supported", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -2530,7 +2328,7 @@ test("dispatch rejects current stages while prompt and attach remain supported",
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const attachPlan = runCli(workspace, [
+  const attachPlan = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "current-host-flow",
@@ -2541,7 +2339,7 @@ test("dispatch rejects current stages while prompt and attach remain supported",
   ]);
   assert.equal(attachPlan.status, 0, attachPlan.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "flow",
     "dispatch",
     "current-host-flow",
@@ -2553,11 +2351,11 @@ test("dispatch rejects current stages while prompt and attach remain supported",
   assert.match(dispatch.stderr, /flow prompt/);
   assert.match(dispatch.stderr, /flow attach/);
 
-  const prompt = runCli(workspace, ["flow", "prompt", "current-host-flow", "--stage", "execute"]);
+  const prompt = await captureSideRuntimeCli(workspace, ["flow", "prompt", "current-host-flow", "--stage", "execute"]);
   assert.equal(prompt.status, 0, prompt.stderr);
   assert.match(prompt.stdout, /host-only current/);
 
-  const attach = runCli(workspace, [
+  const attach = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "current-host-flow",
@@ -2576,10 +2374,10 @@ test("dispatch rejects current stages while prompt and attach remain supported",
   assert.deepEqual(status.stage_attempts.execute, []);
 });
 
-test("run mutation lock rejects dispatch attach and retry with an active lease", () => {
+test("run mutation lock rejects dispatch attach and retry with an active lease", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--workflow",
@@ -2597,7 +2395,7 @@ test("run mutation lock rejects dispatch attach and retry with an active lease",
   const runDir = path.join(workspace, ".agentmesh", "runs", "locked-flow");
   writeRunMutationLock(runDir, "external-test", new Date(Date.now() + 60_000));
 
-  const dispatch = runCli(workspace, ["flow", "dispatch", "locked-flow", "--stage", "plan"]);
+  const dispatch = await captureSideRuntimeCli(workspace, ["flow", "dispatch", "locked-flow", "--stage", "plan"]);
   assert.equal(dispatch.status, 1);
   assert.match(dispatch.stderr, /run is locked/);
   assert.match(dispatch.stderr, /external-test/);
@@ -2605,7 +2403,7 @@ test("run mutation lock rejects dispatch attach and retry with an active lease",
   assert.match(dispatch.stderr, /runtime unknown/);
   assert.match(dispatch.stderr, /operation_id unknown/);
 
-  const attach = runCli(workspace, [
+  const attach = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "locked-flow",
@@ -2617,7 +2415,7 @@ test("run mutation lock rejects dispatch attach and retry with an active lease",
   assert.equal(attach.status, 1);
   assert.match(attach.stderr, /run is locked/);
 
-  const retry = runCli(workspace, ["flow", "retry", "locked-flow", "--stage", "plan"]);
+  const retry = await captureSideRuntimeCli(workspace, ["flow", "retry", "locked-flow", "--stage", "plan"]);
   assert.equal(retry.status, 1);
   assert.match(retry.stderr, /run is locked/);
 });
@@ -2625,7 +2423,7 @@ test("run mutation lock rejects dispatch attach and retry with an active lease",
 test("run mutation lock writes owner metadata and refreshes heartbeat", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--workflow",
@@ -2661,7 +2459,7 @@ test("run mutation lock writes owner metadata and refreshes heartbeat", async ()
       assert.equal(firstLease.heartbeat_at, firstLease.created_at);
       assert.match(firstLease.expires_at, /^\d{4}-\d{2}-\d{2}T/);
 
-      const attach = runCli(workspace, [
+      const attach = await captureSideRuntimeCli(workspace, [
         "flow",
         "attach",
         "owner-lock-flow",
@@ -2693,10 +2491,10 @@ test("run mutation lock writes owner metadata and refreshes heartbeat", async ()
   assert.equal(existsSync(path.dirname(leasePath)), false);
 });
 
-test("run mutation lock reclaims expired leases", () => {
+test("run mutation lock reclaims expired leases", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--workflow",
@@ -2718,7 +2516,7 @@ test("run mutation lock reclaims expired leases", () => {
     new Date(Date.now() - 60_000),
   );
 
-  const attach = runCli(workspace, [
+  const attach = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "expired-lock-flow",
@@ -2736,7 +2534,7 @@ test("run mutation lock reclaims expired leases", () => {
 test("async run mutation lock releases after awaited success and failure", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--workflow",
@@ -2775,7 +2573,7 @@ test("async run mutation lock releases after awaited success and failure", async
   assert.equal(existsSync(lockDir), false);
 });
 
-test("run creation treats a compatible agent as eligible for every stage", () => {
+test("run creation treats a compatible agent as eligible for every stage", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const fake = path.join(workspace, "plan-only.sh");
@@ -2800,7 +2598,7 @@ test("run creation treats a compatible agent as eligible for every stage", () =>
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -2822,7 +2620,7 @@ test("run creation treats a compatible agent as eligible for every stage", () =>
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "capability-flow")), true);
 });
 
-test("verify dispatch writes canonical verification artifact and timing", () => {
+test("verify dispatch writes canonical verification artifact and timing", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const verifier = path.join(workspace, "verifier.sh");
@@ -2877,7 +2675,7 @@ test("verify dispatch writes canonical verification artifact and timing", () => 
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -2899,7 +2697,7 @@ test("verify dispatch writes canonical verification artifact and timing", () => 
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const attachPlan = runCli(workspace, [
+  const attachPlan = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "verify-dispatch-flow",
@@ -2910,7 +2708,7 @@ test("verify dispatch writes canonical verification artifact and timing", () => 
   ]);
   assert.equal(attachPlan.status, 0, attachPlan.stderr);
 
-  const attachExecute = runCli(workspace, [
+  const attachExecute = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "verify-dispatch-flow",
@@ -2921,7 +2719,7 @@ test("verify dispatch writes canonical verification artifact and timing", () => 
   ]);
   assert.equal(attachExecute.status, 0, attachExecute.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -2964,7 +2762,7 @@ test("verify dispatch writes canonical verification artifact and timing", () => 
   assert.match(status.agent_timing.verify.verifier.completed_at, /^\d{4}-\d{2}-\d{2}T/);
 });
 
-test("dispatch all writes repeated verify artifacts without collisions", () => {
+test("dispatch all writes repeated verify artifacts without collisions", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const verifier = path.join(workspace, "repeated-verifier.sh");
@@ -3025,7 +2823,7 @@ test("dispatch all writes repeated verify artifacts without collisions", () => {
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3047,7 +2845,7 @@ test("dispatch all writes repeated verify artifacts without collisions", () => {
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  assert.equal(runCli(workspace, [
+  assert.equal((await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "repeated-verify-flow",
@@ -3055,8 +2853,8 @@ test("dispatch all writes repeated verify artifacts without collisions", () => {
     "plan",
     "--text",
     "# Plan\n\nReady.",
-  ]).status, 0);
-  assert.equal(runCli(workspace, [
+  ])).status, 0);
+  assert.equal((await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "repeated-verify-flow",
@@ -3064,9 +2862,9 @@ test("dispatch all writes repeated verify artifacts without collisions", () => {
     "execute",
     "--text",
     "# Handoff\n\nReady.",
-  ]).status, 0);
+  ])).status, 0);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3093,7 +2891,7 @@ test("dispatch all writes repeated verify artifacts without collisions", () => {
   assert.equal(status.stage_timing.verify_2.attempt_count, 1);
 });
 
-test("run creation treats an agent as eligible for verify", () => {
+test("run creation treats an agent as eligible for verify", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const worker = path.join(workspace, "worker.sh");
@@ -3133,7 +2931,7 @@ test("run creation treats an agent as eligible for verify", () => {
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3153,7 +2951,7 @@ test("run creation treats an agent as eligible for verify", () => {
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "verify-capability-flow")), true);
 });
 
-test("verify fanout serializes potential writers and writes aggregate evidence", () => {
+test("verify fanout serializes potential writers and writes aggregate evidence", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const verifier = path.join(workspace, "verifier.sh");
@@ -3229,7 +3027,7 @@ test("verify fanout serializes potential writers and writes aggregate evidence",
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3249,7 +3047,7 @@ test("verify fanout serializes potential writers and writes aggregate evidence",
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3286,7 +3084,7 @@ test("verify fanout serializes potential writers and writes aggregate evidence",
   assert.equal(status.agent_timing.verify.verifier_b.attempt_count, 1);
 });
 
-test("verify fanout preserves partial evidence and retry reuses completed outputs", () => {
+test("verify fanout preserves partial evidence and retry reuses completed outputs", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const verifier = path.join(workspace, "partial-verifier.sh");
@@ -3354,7 +3152,7 @@ test("verify fanout preserves partial evidence and retry reuses completed output
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3374,7 +3172,7 @@ test("verify fanout preserves partial evidence and retry reuses completed output
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const failed = runCli(workspace, [
+  const failed = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3397,7 +3195,7 @@ test("verify fanout preserves partial evidence and retry reuses completed output
   assert.equal(readFileSync(path.join(stateDir, "verifier_a.count"), "utf-8"), "1");
 
   writeFileSync(path.join(stateDir, "allow-b"), "true\n");
-  const retried = runCli(workspace, [
+  const retried = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3434,7 +3232,7 @@ test("verify fanout preserves partial evidence and retry reuses completed output
   assert.equal(status.run_status, "awaiting_current");
 });
 
-test("dispatch all runs repeated workflow nodes in order without artifact collisions", () => {
+test("dispatch all runs repeated workflow nodes in order without artifact collisions", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const runner = path.join(workspace, "runner.sh");
@@ -3509,7 +3307,7 @@ test("dispatch all runs repeated workflow nodes in order without artifact collis
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3531,14 +3329,14 @@ test("dispatch all runs repeated workflow nodes in order without artifact collis
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const humanStatus = runCli(workspace, ["flow", "status", "repeated-dispatch-flow"]);
+  const humanStatus = await captureSideRuntimeCli(workspace, ["flow", "status", "repeated-dispatch-flow"]);
   assert.equal(humanStatus.status, 0, humanStatus.stderr);
   assert.match(
     humanStatus.stdout,
     /Nodes: plan, execute, review, decide, execute_2, review_2, decide_2/,
   );
 
-  const outOfOrder = runCli(workspace, [
+  const outOfOrder = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3550,7 +3348,7 @@ test("dispatch all runs repeated workflow nodes in order without artifact collis
   assert.equal(outOfOrder.status, 1);
   assert.match(outOfOrder.stderr, /cannot dispatch execute_2 before predecessor stage 'plan' is completed/);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3600,7 +3398,7 @@ test("dispatch all runs repeated workflow nodes in order without artifact collis
   assert.match(events, /"stage_type":"execute"/);
 });
 
-test("flow attach rejects repeated successor nodes until predecessors complete", () => {
+test("flow attach rejects repeated successor nodes until predecessors complete", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeFileSync(
@@ -3618,7 +3416,7 @@ test("flow attach rejects repeated successor nodes until predecessors complete",
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--workflow-file",
@@ -3638,7 +3436,7 @@ test("flow attach rejects repeated successor nodes until predecessors complete",
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const attach = runCli(workspace, [
+  const attach = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "attach-repeated-successor-flow",
@@ -3659,7 +3457,7 @@ test("flow attach rejects repeated successor nodes until predecessors complete",
   assert.equal(existsSync(path.join(runDir, "handoff_2.md")), false);
 });
 
-test("review fanout writes all prompts then serializes potential writers", () => {
+test("review fanout writes all prompts then serializes potential writers", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reviewer = path.join(workspace, "concurrent-reviewer.sh");
@@ -3721,7 +3519,7 @@ test("review fanout writes all prompts then serializes potential writers", () =>
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3743,7 +3541,7 @@ test("review fanout writes all prompts then serializes potential writers", () =>
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  assert.equal(runCli(workspace, [
+  assert.equal((await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "concurrent-review-fanout-flow",
@@ -3751,8 +3549,8 @@ test("review fanout writes all prompts then serializes potential writers", () =>
     "plan",
     "--text",
     "# Plan\n\nReady for concurrent review fanout.",
-  ]).status, 0);
-  assert.equal(runCli(workspace, [
+  ])).status, 0);
+  assert.equal((await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "concurrent-review-fanout-flow",
@@ -3760,9 +3558,9 @@ test("review fanout writes all prompts then serializes potential writers", () =>
     "execute",
     "--text",
     "# Handoff\n\nReady for concurrent review fanout.",
-  ]).status, 0);
+  ])).status, 0);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3779,9 +3577,16 @@ test("review fanout writes all prompts then serializes potential writers", () =>
   const findings = readFileSync(path.join(runDir, "findings.md"), "utf-8");
   assert.match(findings, /reviewer_a concurrent output/);
   assert.match(findings, /reviewer_b concurrent output/);
+  assert.match(findings, /### reviewer_a/);
+  assert.match(findings, /### reviewer_b/);
+  const artifacts = loadArtifacts(runDir);
+  assert.equal(artifacts.prompt_review_reviewer_a.path, "prompts/review/reviewer_a.md");
+  assert.equal(artifacts.prompt_review_reviewer_b.path, "prompts/review/reviewer_b.md");
+  assert.equal(artifacts.review_reviewer_a.path, "reviews/reviewer_a.md");
+  assert.equal(artifacts.review_reviewer_b.path, "reviews/reviewer_b.md");
 });
 
-test("fanout records per-agent events and logs without stream interleaving", () => {
+test("fanout records per-agent events and logs without stream interleaving", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reviewer = path.join(workspace, "logged-reviewer.sh");
@@ -3825,7 +3630,7 @@ test("fanout records per-agent events and logs without stream interleaving", () 
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3846,7 +3651,7 @@ test("fanout records per-agent events and logs without stream interleaving", () 
     "logged-review-fanout-flow",
   ]);
   assert.equal(run.status, 0, run.stderr);
-  assert.equal(runCli(workspace, [
+  assert.equal((await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "logged-review-fanout-flow",
@@ -3854,8 +3659,8 @@ test("fanout records per-agent events and logs without stream interleaving", () 
     "plan",
     "--text",
     "# Plan\n\nReady.",
-  ]).status, 0);
-  assert.equal(runCli(workspace, [
+  ])).status, 0);
+  assert.equal((await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "logged-review-fanout-flow",
@@ -3863,9 +3668,9 @@ test("fanout records per-agent events and logs without stream interleaving", () 
     "execute",
     "--text",
     "# Handoff\n\nReady.",
-  ]).status, 0);
+  ])).status, 0);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -3910,131 +3715,7 @@ test("fanout records per-agent events and logs without stream interleaving", () 
   assert.doesNotMatch(reviewerBStderr, /reviewer_a/);
 });
 
-test("review fanout writes isolated prompt and output slots per reviewer", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const reviewer = path.join(workspace, "reviewer.sh");
-  writeExecutable(
-    reviewer,
-    [
-      "#!/usr/bin/env bash",
-      "set -euo pipefail",
-      "prompt_file=''",
-      "output_file=''",
-      "while [[ $# -gt 0 ]]; do",
-      "  case \"$1\" in",
-      "    --prompt-file) prompt_file=\"$2\"; shift 2 ;;",
-      "    --output-file) output_file=\"$2\"; shift 2 ;;",
-      "    *) shift ;;",
-      "  esac",
-      "done",
-      "agent_name=$(basename \"$output_file\" .md)",
-      "grep -q \"Agent: ${agent_name}\" \"$prompt_file\"",
-      "printf '# Review\\n\\n%s output.\\n' \"$agent_name\" > \"$output_file\"",
-      "",
-    ].join("\n"),
-  );
-  const config = writeConfig(
-    workspace,
-    [
-      "[agents.reviewer_a]",
-      'label = "Reviewer A"',
-      'adapter = "command"',
-      `command = "${reviewer}"`,
-      "args = []",
-      'capabilities = ["review"]',
-      'prompt_file_arg = "--prompt-file"',
-      'output_file_arg = "--output-file"',
-      "",
-      "[agents.reviewer_b]",
-      'label = "Reviewer B"',
-      'adapter = "command"',
-      `command = "${reviewer}"`,
-      "args = []",
-      'capabilities = ["review"]',
-      'prompt_file_arg = "--prompt-file"',
-      'output_file_arg = "--output-file"',
-      "",
-    ].join("\n"),
-  );
-  const run = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "run",
-    "--plan",
-    "current",
-    "--execute",
-    "current",
-    "--review",
-    "reviewer_a",
-    "--review",
-    "reviewer_b",
-    "--decide",
-    "current",
-    "--task",
-    "exercise review fanout",
-    "--run-id",
-    "review-fanout-flow",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-
-  const attachPlan = runCli(workspace, [
-    "flow",
-    "attach",
-    "review-fanout-flow",
-    "--stage",
-    "plan",
-    "--text",
-    "# Plan\n\nReady for review fanout.",
-  ]);
-  assert.equal(attachPlan.status, 0, attachPlan.stderr);
-  const attachExecute = runCli(workspace, [
-    "flow",
-    "attach",
-    "review-fanout-flow",
-    "--stage",
-    "execute",
-    "--text",
-    "# Handoff\n\nReady for review fanout.",
-  ]);
-  assert.equal(attachExecute.status, 0, attachExecute.stderr);
-
-  const dispatch = runCli(workspace, [
-    "--config",
-    config,
-    "flow",
-    "dispatch",
-    "review-fanout-flow",
-    "--stage",
-    "review",
-  ]);
-  assert.equal(dispatch.status, 0, dispatch.stderr);
-
-  const runDir = path.join(workspace, ".agentmesh", "runs", "review-fanout-flow");
-  assert.match(
-    readFileSync(path.join(runDir, "prompts", "review", "reviewer_a.md"), "utf-8"),
-    /Agent: reviewer_a/,
-  );
-  assert.match(
-    readFileSync(path.join(runDir, "prompts", "review", "reviewer_b.md"), "utf-8"),
-    /Agent: reviewer_b/,
-  );
-  assert.match(readFileSync(path.join(runDir, "reviews", "reviewer_a.md"), "utf-8"), /reviewer_a output/);
-  assert.match(readFileSync(path.join(runDir, "reviews", "reviewer_b.md"), "utf-8"), /reviewer_b output/);
-
-  const findings = readFileSync(path.join(runDir, "findings.md"), "utf-8");
-  assert.match(findings, /### reviewer_a/);
-  assert.match(findings, /### reviewer_b/);
-
-  const artifacts = loadArtifacts(runDir);
-  assert.equal(artifacts.prompt_review_reviewer_a.path, "prompts/review/reviewer_a.md");
-  assert.equal(artifacts.prompt_review_reviewer_b.path, "prompts/review/reviewer_b.md");
-  assert.equal(artifacts.review_reviewer_a.path, "reviews/reviewer_a.md");
-  assert.equal(artifacts.review_reviewer_b.path, "reviews/reviewer_b.md");
-});
-
-test("review fanout failure preserves partial evidence for the decider", () => {
+test("review fanout failure preserves partial evidence for the decider", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const reviewer = path.join(workspace, "partial-reviewer.sh");
@@ -4085,7 +3766,7 @@ test("review fanout failure preserves partial evidence for the decider", () => {
       "",
     ].join("\n"),
   );
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -4107,7 +3788,7 @@ test("review fanout failure preserves partial evidence for the decider", () => {
   ]);
   assert.equal(run.status, 0, run.stderr);
 
-  const attachPlan = runCli(workspace, [
+  const attachPlan = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "partial-review-fanout-flow",
@@ -4117,7 +3798,7 @@ test("review fanout failure preserves partial evidence for the decider", () => {
     "# Plan\n\nReady for partial review fanout.",
   ]);
   assert.equal(attachPlan.status, 0, attachPlan.stderr);
-  const attachExecute = runCli(workspace, [
+  const attachExecute = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "partial-review-fanout-flow",
@@ -4128,7 +3809,7 @@ test("review fanout failure preserves partial evidence for the decider", () => {
   ]);
   assert.equal(attachExecute.status, 0, attachExecute.stderr);
 
-  const dispatch = runCli(workspace, [
+  const dispatch = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -4155,7 +3836,7 @@ test("review fanout failure preserves partial evidence for the decider", () => {
     /reviewer_b failed stderr/,
   );
 
-  const decidePrompt = runCli(workspace, [
+  const decidePrompt = await captureSideRuntimeCli(workspace, [
     "flow",
     "prompt",
     "partial-review-fanout-flow",
@@ -4183,7 +3864,7 @@ test("review fanout failure preserves partial evidence for the decider", () => {
   assert.equal(typeof failedEvent.duration_ms, "number");
 });
 
-test("decide fallback records the successful agent in run and stage summaries", () => {
+test("decide fallback records the successful agent in run and stage summaries", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const primary = path.join(workspace, "primary-fail.sh");
@@ -4238,15 +3919,15 @@ test("decide fallback records the successful agent in run and stage summaries", 
     'mode = "allow"',
     "",
   ].join("\n"));
-  const created = runCli(workspace, [
+  const created = await captureSideRuntimeCli(workspace, [
     "--config", config, "flow", "run", "--workflow-file", workflow,
     "--plan", "current", "--decide", "primary", "--task", "decide fallback", "--run-id", "fallback-decide-summary",
   ]);
   assert.equal(created.status, 0, created.stderr);
   const plan = "# Plan\n\nReady.\n\n```agentmesh-stage-summary\n{\"task\":\"计划\",\"outcome\":\"就绪\"}\n```\n";
-  const attached = runCli(workspace, ["--config", config, "flow", "attach", "fallback-decide-summary", "--stage", "plan", "--text", plan]);
+  const attached = await captureSideRuntimeCli(workspace, ["--config", config, "flow", "attach", "fallback-decide-summary", "--stage", "plan", "--text", plan]);
   assert.equal(attached.status, 0, attached.stderr);
-  const dispatched = runCli(workspace, ["--config", config, "flow", "dispatch", "fallback-decide-summary", "--stage", "decide"]);
+  const dispatched = await captureSideRuntimeCli(workspace, ["--config", config, "flow", "dispatch", "fallback-decide-summary", "--stage", "decide"]);
   assert.equal(dispatched.status, 0, dispatched.stderr);
   const status = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "fallback-decide-summary", "status.json"), "utf-8"));
   assert.deepEqual(status.stage_attempts.decide.map((attempt: { actual_agent?: string; status?: string }) => [attempt.actual_agent, attempt.status]), [

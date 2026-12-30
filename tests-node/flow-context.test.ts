@@ -1,18 +1,23 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import * as contextPackModule from "../packages/runtime/src/flow/context-pack.js";
+import { validatePacket } from "../packages/runtime/src/packet/validate.js";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 import {
   fakeServerPath,
   makeWorkspace,
@@ -21,7 +26,43 @@ import {
   writeExecutable,
 } from "./helpers/write-side-runtime.js";
 
-test("workflow run creates dynamic stage packets with context inputs", () => {
+const gitBaseRoot = mkdtempSync(path.join(os.tmpdir(), "agentmesh-flow-context-git-"));
+process.once("exit", () => rmSync(gitBaseRoot, { recursive: true, force: true }));
+const gitBases = new Map<string, string>();
+const gitAuthorEnv = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "Test",
+  GIT_AUTHOR_EMAIL: "test@example.com",
+  GIT_COMMITTER_NAME: "Test",
+  GIT_COMMITTER_EMAIL: "test@example.com",
+};
+
+function seedGitRepository(workspace: string, files: Record<string, string> = {}): void {
+  const names = Object.keys(files).sort();
+  const key = JSON.stringify(names.map(name => [name, files[name]]));
+  let base = gitBases.get(key);
+  if (!base) {
+    base = path.join(gitBaseRoot, `repo-${gitBases.size}`);
+    mkdirSync(base, { recursive: true });
+    const init = spawnSync("git", ["init"], { cwd: base, encoding: "utf-8", env: gitAuthorEnv });
+    assert.equal(init.status, 0, init.stderr);
+    for (const name of names) {
+      const target = path.join(base, name);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, files[name]);
+    }
+    if (names.length) {
+      const added = spawnSync("git", ["add", ...names], { cwd: base, encoding: "utf-8", env: gitAuthorEnv });
+      assert.equal(added.status, 0, added.stderr);
+    }
+    const commit = spawnSync("git", ["commit", ...(names.length ? ["-m", "base"] : ["--allow-empty", "-m", "base"])], { cwd: base, encoding: "utf-8", env: gitAuthorEnv });
+    assert.equal(commit.status, 0, commit.stderr);
+    gitBases.set(key, base);
+  }
+  cpSync(path.join(base, ".git"), path.join(workspace, ".git"), { recursive: true });
+}
+
+test("workflow run creates dynamic stage packets with context inputs", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -37,7 +78,7 @@ test("workflow run creates dynamic stage packets with context inputs", () => {
   writeFileSync(path.join(workspace, "diff.txt"), "diff --git a/a.ts b/a.ts\n+ok\n");
   writeFileSync(path.join(workspace, "verify.txt"), "npm test\n47 passed\n");
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "run",
     "--workflow",
     "w-4963ede2",
@@ -86,16 +127,16 @@ test("workflow run creates dynamic stage packets with context inputs", () => {
   assert.match(context, /ingestion_error = "server_start_failed: /);
   assert.match(context, /47 passed/);
 
-  const validate = runCli(workspace, ["packet", "validate", "context-flow", "--json"]);
+  const validate = await captureSideRuntimeCli(workspace, ["packet", "validate", "context-flow", "--json"]);
   assert.equal(validate.status, 0, validate.stderr);
   assert.equal(JSON.parse(validate.stdout).ok, true);
 
-  const flowStatus = runCli(workspace, ["flow", "status", "context-flow", "--json"]);
+  const flowStatus = await captureSideRuntimeCli(workspace, ["flow", "status", "context-flow", "--json"]);
   assert.equal(flowStatus.status, 0, flowStatus.stderr);
   assert.equal(JSON.parse(flowStatus.stdout).context_bytes, status.context_bytes);
 });
 
-test("workflow run captures MCP text resources into context", () => {
+test("workflow run captures MCP text resources into context", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -108,7 +149,7 @@ test("workflow run captures MCP text resources into context", () => {
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "run",
     "--workflow",
     "w-4963ede2",
@@ -145,12 +186,11 @@ test("workflow run captures MCP text resources into context", () => {
   assert.equal(status.runtime_timing.mcp_cache_misses, 1);
   assert.equal(typeof status.runtime_timing.total_ms, "number");
 
-  const validate = runCli(workspace, ["packet", "validate", "mcp-context-success", "--json"]);
-  assert.equal(validate.status, 0, validate.stderr);
-  assert.equal(JSON.parse(validate.stdout).ok, true);
+  const validate = validatePacket("mcp-context-success", workspace);
+  assert.equal(validate.ok, true);
 });
 
-test("workflow run preserves successful MCP resources when a sibling resource fails", () => {
+test("workflow run preserves successful MCP resources when a sibling resource fails", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -163,7 +203,7 @@ test("workflow run preserves successful MCP resources when a sibling resource fa
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -194,7 +234,7 @@ test("workflow run preserves successful MCP resources when a sibling resource fa
   assert.match(context, /source_uri = "memory:\/\/missing"[\s\S]*validation_state = "failed"/);
 });
 
-test("workflow run keeps failed MCP provenance when resource read fails", () => {
+test("workflow run keeps failed MCP provenance when resource read fails", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -207,7 +247,7 @@ test("workflow run keeps failed MCP provenance when resource read fails", () => 
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "run",
     "--workflow",
     "w-4963ede2",
@@ -234,17 +274,16 @@ test("workflow run keeps failed MCP provenance when resource read fails", () => 
   assert.match(context, /ingestion_error = "resource_not_found: /);
   assert.match(context, /\(mcp resource unavailable\)/);
 
-  const validate = runCli(workspace, ["packet", "validate", "mcp-context-failure", "--json"]);
-  assert.equal(validate.status, 0, validate.stderr);
-  assert.equal(JSON.parse(validate.stdout).ok, true);
+  const validate = validatePacket("mcp-context-failure", workspace);
+  assert.equal(validate.ok, true);
 });
 
-test("workflow run includes project spec facts with provenance", () => {
+test("workflow run includes project spec facts with provenance", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeProjectSpec(workspace);
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "run",
     "--workflow",
     "w-4963ede2",
@@ -274,16 +313,15 @@ test("workflow run includes project spec facts with provenance", () => {
   assert.match(context, /- test: `npm test`/);
   assert.match(context, /Run packets remain the source of truth/);
 
-  const validate = runCli(workspace, ["packet", "validate", "project-spec-context", "--json"]);
-  assert.equal(validate.status, 0, validate.stderr);
-  assert.equal(JSON.parse(validate.stdout).ok, true);
+  const validate = validatePacket("project-spec-context", workspace);
+  assert.equal(validate.ok, true);
 });
 
-test("workflow run keeps failed project spec provenance visible", () => {
+test("workflow run keeps failed project spec provenance visible", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "run",
     "--workflow",
     "w-4963ede2",
@@ -309,11 +347,11 @@ test("workflow run keeps failed project spec provenance visible", () => {
   assert.match(context, /\(project spec unavailable\)/);
 });
 
-test("workflow run includes active corrections with provenance and explicit exclusions", () => {
+test("workflow run includes active corrections with provenance and explicit exclusions", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const docsCorrection = runCli(workspace, [
+  const docsCorrection = await captureSideRuntimeCli(workspace, [
     "correction",
     "add",
     "--id",
@@ -326,7 +364,7 @@ test("workflow run includes active corrections with provenance and explicit excl
     "Docs team",
   ]);
   assert.equal(docsCorrection.status, 0, docsCorrection.stderr);
-  const runtimeCorrection = runCli(workspace, [
+  const runtimeCorrection = await captureSideRuntimeCli(workspace, [
     "correction",
     "add",
     "--id",
@@ -339,7 +377,7 @@ test("workflow run includes active corrections with provenance and explicit excl
     "Runtime team",
   ]);
   assert.equal(runtimeCorrection.status, 0, runtimeCorrection.stderr);
-  const supersede = runCli(workspace, [
+  const supersede = await captureSideRuntimeCli(workspace, [
     "correction",
     "supersede",
     "runtime-old",
@@ -350,7 +388,7 @@ test("workflow run includes active corrections with provenance and explicit excl
   ]);
   assert.equal(supersede.status, 0, supersede.stderr);
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "run",
     "--workflow",
     "w-4963ede2",
@@ -381,7 +419,7 @@ test("workflow run includes active corrections with provenance and explicit excl
   assert.doesNotMatch(context, /docs-active/);
   assert.doesNotMatch(context, /Old runtime correction/);
 
-  const invalidExclude = runCli(workspace, [
+  const invalidExclude = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -404,11 +442,11 @@ test("workflow run includes active corrections with provenance and explicit excl
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "bad-correction-exclude")), false);
 });
 
-test("workflow run rejects malformed MCP resource specs before packet creation", () => {
+test("workflow run rejects malformed MCP resource specs before packet creation", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -476,7 +514,7 @@ function writeProjectSpec(workspace: string): string {
   return specPath;
 }
 
-test("workflow run rejects unknown MCP resource server ids before packet creation", () => {
+test("workflow run rejects unknown MCP resource server ids before packet creation", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -489,7 +527,7 @@ test("workflow run rejects unknown MCP resource server ids before packet creatio
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -512,7 +550,7 @@ test("workflow run rejects unknown MCP resource server ids before packet creatio
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "unknown-mcp-server")), false);
 });
 
-test("workflow run rejects more than ten MCP resources before packet creation", () => {
+test("workflow run rejects more than ten MCP resources before packet creation", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -529,7 +567,7 @@ test("workflow run rejects more than ten MCP resources before packet creation", 
     "--mcp-resource",
     `docs:file:///repo/${index}.md`,
   ]).flat();
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -551,18 +589,13 @@ test("workflow run rejects more than ten MCP resources before packet creation", 
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "too-many-mcp-resources")), false);
 });
 
-test("workflow run records scoped git diff provenance", () => {
+test("workflow run records scoped git diff provenance", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  assert.equal(spawnSync("git", ["init"], { cwd: workspace }).status, 0);
-  assert.equal(spawnSync("git", ["config", "user.email", "agentmesh@example.test"], { cwd: workspace }).status, 0);
-  assert.equal(spawnSync("git", ["config", "user.name", "AgentMesh"], { cwd: workspace }).status, 0);
-  writeFileSync(path.join(workspace, "tracked.txt"), "before\n");
-  assert.equal(spawnSync("git", ["add", "tracked.txt"], { cwd: workspace }).status, 0);
-  assert.equal(spawnSync("git", ["commit", "-m", "seed"], { cwd: workspace }).status, 0);
+  seedGitRepository(workspace, { "tracked.txt": "before\n" });
   writeFileSync(path.join(workspace, "tracked.txt"), "after\n");
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -593,28 +626,16 @@ test("workflow run records scoped git diff provenance", () => {
   assert.match(context, /\+after/);
 });
 
-test("workflow run captures explicit and scoped diff evidence together", () => {
+test("workflow run captures explicit and scoped diff evidence together", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
   writeFileSync(path.join(workspace, "tracked.txt"), "before\n");
   writeFileSync(path.join(workspace, "diff.txt"), "EXPLICIT_DIFF_EVIDENCE\n");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["add", "tracked.txt"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace, { "tracked.txt": "before\n" });
   writeFileSync(path.join(workspace, "tracked.txt"), "after\n");
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -645,7 +666,7 @@ test("workflow run captures explicit and scoped diff evidence together", () => {
   assert.match(context, /\+after/);
 });
 
-test("workflow run truncates scoped git diff context when stdout exceeds byte budget", () => {
+test("workflow run truncates scoped git diff context when stdout exceeds byte budget", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -657,22 +678,10 @@ test("workflow run truncates scoped git diff context when stdout exceeds byte bu
     ].join("\n"),
   );
   writeFileSync(path.join(workspace, "tracked.txt"), "before\n");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["add", "tracked.txt"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace, { "tracked.txt": "before\n" });
   writeFileSync(path.join(workspace, "tracked.txt"), `${"x".repeat(120)}\n`);
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -701,7 +710,7 @@ test("workflow run truncates scoped git diff context when stdout exceeds byte bu
   assert.ok(status.context_bytes <= 180);
 });
 
-test("workflow run records resolved context policy and required sources", () => {
+test("workflow run records resolved context policy and required sources", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -717,7 +726,7 @@ test("workflow run records resolved context policy and required sources", () => 
   );
   writeFileSync(path.join(workspace, "required.md"), "Required facts\nAPI_KEY=abcdef\n");
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -753,7 +762,7 @@ test("workflow run records resolved context policy and required sources", () => 
   assert.match(context, /redaction_state = "redacted"/);
 });
 
-test("context policy marks old file-backed sources as stale", () => {
+test("context policy marks old file-backed sources as stale", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -769,7 +778,7 @@ test("context policy marks old file-backed sources as stale", () => {
   const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
   utimesSync(sourcePath, old, old);
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -795,7 +804,7 @@ test("context policy marks old file-backed sources as stale", () => {
   assert.match(context, /source = "old-context\.md"[\s\S]*freshness = "stale"/);
 });
 
-test("context policy max_files does not count generated scoped diff sources", () => {
+test("context policy max_files does not count generated scoped diff sources", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -809,22 +818,10 @@ test("context policy max_files does not count generated scoped diff sources", ()
   );
   writeFileSync(path.join(workspace, "required.md"), "Required evidence.\n");
   writeFileSync(path.join(workspace, "tracked.txt"), "before\n");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["add", "tracked.txt"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace, { "tracked.txt": "before\n" });
   writeFileSync(path.join(workspace, "tracked.txt"), "after\n");
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -845,7 +842,7 @@ test("context policy max_files does not count generated scoped diff sources", ()
   assert.equal(run.status, 0, run.stderr);
 });
 
-test("workflow run applies final byte budget to generated correction context", () => {
+test("workflow run applies final byte budget to generated correction context", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -856,7 +853,7 @@ test("workflow run applies final byte budget to generated correction context", (
       "",
     ].join("\n"),
   );
-  const correction = runCli(workspace, [
+  const correction = await captureSideRuntimeCli(workspace, [
     "correction",
     "add",
     "--id",
@@ -868,7 +865,7 @@ test("workflow run applies final byte budget to generated correction context", (
   ]);
   assert.equal(correction.status, 0, correction.stderr);
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -895,7 +892,7 @@ test("workflow run applies final byte budget to generated correction context", (
   assert.ok(status.context_bytes <= 512);
 });
 
-test("workflow run rejects denied and oversized context policy inputs before packet creation", () => {
+test("workflow run rejects denied and oversized context policy inputs before packet creation", async () => {
   const deniedWorkspace = makeWorkspace();
   test.after(() => rmSync(deniedWorkspace, { recursive: true, force: true }));
   writeConfig(
@@ -910,7 +907,7 @@ test("workflow run rejects denied and oversized context policy inputs before pac
   mkdirSync(path.join(deniedWorkspace, "secrets"), { recursive: true });
   writeFileSync(path.join(deniedWorkspace, "secrets", "token.txt"), "secret\n");
 
-  const deniedRun = runCli(deniedWorkspace, [
+  const deniedRun = await captureSideRuntimeCli(deniedWorkspace, [
     "flow",
     "run",
     "--plan",
@@ -943,7 +940,7 @@ test("workflow run rejects denied and oversized context policy inputs before pac
   );
   writeFileSync(path.join(oversizedWorkspace, "required.md"), "too large\n");
 
-  const oversizedRun = runCli(oversizedWorkspace, [
+  const oversizedRun = await captureSideRuntimeCli(oversizedWorkspace, [
     "flow",
     "run",
     "--plan",
@@ -964,7 +961,7 @@ test("workflow run rejects denied and oversized context policy inputs before pac
   assert.equal(existsSync(path.join(oversizedWorkspace, ".agentmesh", "runs", "oversized-policy-context")), false);
 });
 
-test("context policy rejects symlinked files that resolve into denied paths", () => {
+test("context policy rejects symlinked files that resolve into denied paths", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -980,7 +977,7 @@ test("context policy rejects symlinked files that resolve into denied paths", ()
   writeFileSync(path.join(workspace, "secrets", "token.txt"), "TOPSECRET\n");
   symlinkSync("../secrets/token.txt", path.join(workspace, "safe", "link.txt"));
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -1003,7 +1000,7 @@ test("context policy rejects symlinked files that resolve into denied paths", ()
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "denied-symlink-context")), false);
 });
 
-test("context policy rejects scopes that include denied descendants", () => {
+test("context policy rejects scopes that include denied descendants", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -1016,22 +1013,10 @@ test("context policy rejects scopes that include denied descendants", () => {
   );
   mkdirSync(path.join(workspace, "secrets"), { recursive: true });
   writeFileSync(path.join(workspace, "secrets", "token.txt"), "before\n");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["add", "secrets/token.txt"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace, { "secrets/token.txt": "before\n" });
   writeFileSync(path.join(workspace, "secrets", "token.txt"), "after-secret\n");
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -1054,7 +1039,7 @@ test("context policy rejects scopes that include denied descendants", () => {
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "denied-broad-scope")), false);
 });
 
-test("context policy applies denied paths to generated project spec sources", () => {
+test("context policy applies denied paths to generated project spec sources", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -1067,7 +1052,7 @@ test("context policy applies denied paths to generated project spec sources", ()
   );
   writeProjectSpec(workspace);
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -1089,72 +1074,15 @@ test("context policy applies denied paths to generated project spec sources", ()
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "denied-generated-spec")), false);
 });
 
-test("scoped context includes untracked files", () => {
+test("scoped context captures an untracked symlink without reading its target", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "--allow-empty", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
-  writeFileSync(path.join(workspace, "new-file.ts"), "export const added = true;\n");
-
-  const run = runCli(workspace, [
-    "flow",
-    "run",
-    "--plan",
-    "current",
-    "--execute",
-    "current",
-    "--review",
-    "current",
-    "--decide",
-    "current",
-    "--scope",
-    ".",
-    "--task",
-    "Capture untracked scoped context",
-    "--run-id",
-    "untracked-scoped-context",
-  ]);
-  assert.equal(run.status, 0, run.stderr);
-  const context = readFileSync(
-    path.join(workspace, ".agentmesh", "runs", "untracked-scoped-context", "context.md"),
-    "utf-8",
-  );
-  assert.match(context, /new-file\.ts/);
-  assert.match(context, /export const added = true;/);
-  assert.doesNotMatch(context, /\.agentmesh\/runs\/untracked-scoped-context/);
-});
-
-test("scoped context captures an untracked symlink without reading its target", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writeConfig(workspace, "");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "--allow-empty", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace);
   writeFileSync(path.join(workspace, "outside-target.txt"), "SYMLINK_TARGET_SECRET\n");
   symlinkSync("outside-target.txt", path.join(workspace, "new-link.txt"));
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -1182,25 +1110,14 @@ test("scoped context captures an untracked symlink without reading its target", 
   assert.doesNotMatch(context, /SYMLINK_TARGET_SECRET/);
 });
 
-test("scoped context omits oversized untracked file content before loading it", () => {
+test("scoped context omits oversized untracked file content before loading it", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "--allow-empty", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace);
   writeFileSync(path.join(workspace, "large.txt"), "L".repeat(300 * 1024));
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -1229,25 +1146,14 @@ test("scoped context omits oversized untracked file content before loading it", 
   assert.doesNotMatch(context, /L{1024}/);
 });
 
-test("scoped context marks binary untracked files without UTF-8 decoding them", () => {
+test("scoped context marks binary untracked files without UTF-8 decoding them", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "--allow-empty", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace);
   writeFileSync(path.join(workspace, "binary.dat"), Buffer.from([0x41, 0x00, 0x42, 0xff]));
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -1276,27 +1182,17 @@ test("scoped context marks binary untracked files without UTF-8 decoding them", 
   assert.doesNotMatch(context, /\u0000/);
 });
 
-test("scoped context renders accurate hunks for untracked text newline variants", () => {
+test("scoped context renders accurate hunks for untracked text newline variants", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "--allow-empty", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace);
   writeFileSync(path.join(workspace, "trailing.txt"), "one\ntwo\n");
   writeFileSync(path.join(workspace, "unterminated.txt"), "one\ntwo");
   writeFileSync(path.join(workspace, "empty.txt"), "");
+  writeFileSync(path.join(workspace, "new-file.ts"), "export const added = true;\n");
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -1331,35 +1227,23 @@ test("scoped context renders accurate hunks for untracked text newline variants"
   assert.ok(emptyDiff, "expected an empty-file diff entry");
   assert.doesNotMatch(emptyDiff, /@@ -0,0/);
   assert.doesNotMatch(emptyDiff, /^\+$/m);
+  assert.match(context, /new-file\.ts/);
+  assert.match(context, /export const added = true;/);
+  assert.doesNotMatch(context, /\.agentmesh\/runs\/untracked-newline-context/);
 });
 
-test("scoped context excludes tracked internal run artifacts", () => {
+test("scoped context excludes tracked internal run artifacts", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
   mkdirSync(path.join(workspace, ".agentmesh", "runs", "historic"), { recursive: true });
   writeFileSync(path.join(workspace, ".agentmesh", "runs", "historic", "result.md"), "before\n");
   writeFileSync(path.join(workspace, "tracked.txt"), "before\n");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["add", ".agentmesh/runs/historic/result.md", "tracked.txt"], {
-    cwd: workspace,
-    encoding: "utf-8",
-  });
-  spawnSync("git", ["commit", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace, { ".agentmesh/runs/historic/result.md": "before\n", "tracked.txt": "before\n" });
   writeFileSync(path.join(workspace, ".agentmesh", "runs", "historic", "result.md"), "INTERNAL_RUN_SECRET\n");
   writeFileSync(path.join(workspace, "tracked.txt"), "after\n");
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -1387,7 +1271,7 @@ test("scoped context excludes tracked internal run artifacts", () => {
   assert.doesNotMatch(context, /\.agentmesh\/runs\/historic\/result\.md/);
 });
 
-test("context policy ignores internal run artifacts that scoped capture excludes", () => {
+test("context policy ignores internal run artifacts that scoped capture excludes", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -1398,18 +1282,7 @@ test("context policy ignores internal run artifacts that scoped capture excludes
       "",
     ].join("\n"),
   );
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "--allow-empty", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace);
   mkdirSync(path.join(workspace, ".agentmesh", "runs", "historic"), { recursive: true });
   writeFileSync(
     path.join(workspace, ".agentmesh", "runs", "historic", "result.md"),
@@ -1417,7 +1290,7 @@ test("context policy ignores internal run artifacts that scoped capture excludes
   );
   writeFileSync(path.join(workspace, "visible.txt"), "visible\n");
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -1444,24 +1317,12 @@ test("context policy ignores internal run artifacts that scoped capture excludes
   assert.doesNotMatch(context, /INTERNAL_POLICY_SECRET/);
 });
 
-test("scoped context keeps tracked diff and failed provenance when untracked enumeration fails", () => {
+test("scoped context keeps tracked diff and failed provenance when untracked enumeration fails", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
   writeFileSync(path.join(workspace, "tracked.txt"), "before\n");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["add", "tracked.txt"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace, { "tracked.txt": "before\n" });
   writeFileSync(path.join(workspace, "tracked.txt"), "after\n");
 
   const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf-8" }).stdout.trim();
@@ -1481,7 +1342,7 @@ test("scoped context keeps tracked diff and failed provenance when untracked enu
     ].join("\n"),
   );
 
-  const run = runCli(
+  const run = await captureSideRuntimeCli(
     workspace,
     [
       "flow",
@@ -1541,22 +1402,11 @@ test("untracked regular-file capture fails closed without O_NOFOLLOW", () => {
   );
 });
 
-test("scoped context caps the number of untracked files captured", () => {
+test("scoped context caps the number of untracked files captured", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "--allow-empty", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace);
   mkdirSync(path.join(workspace, "untracked"));
   for (let index = 0; index < 129; index += 1) {
     writeFileSync(
@@ -1565,7 +1415,7 @@ test("scoped context caps the number of untracked files captured", () => {
     );
   }
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -1598,22 +1448,11 @@ test("scoped context caps the number of untracked files captured", () => {
   assert.doesNotMatch(context, /file-128\.txt/);
 });
 
-test("scoped context caps aggregate untracked bytes before final context assembly", () => {
+test("scoped context caps aggregate untracked bytes before final context assembly", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "--allow-empty", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace);
   mkdirSync(path.join(workspace, "untracked"));
   for (let index = 0; index < 5; index += 1) {
     writeFileSync(
@@ -1622,7 +1461,7 @@ test("scoped context caps aggregate untracked bytes before final context assembl
     );
   }
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -1656,7 +1495,7 @@ test("scoped context caps aggregate untracked bytes before final context assembl
   assert.doesNotMatch(context, /chunk-4\.txt/);
 });
 
-test("context policy max_bytes tightens aggregate untracked capture", () => {
+test("context policy max_bytes tightens aggregate untracked capture", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -1667,18 +1506,7 @@ test("context policy max_bytes tightens aggregate untracked capture", () => {
       "",
     ].join("\n"),
   );
-  spawnSync("git", ["init"], { cwd: workspace, encoding: "utf-8" });
-  spawnSync("git", ["commit", "--allow-empty", "-m", "base"], {
-    cwd: workspace,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: "Test",
-      GIT_AUTHOR_EMAIL: "test@example.com",
-      GIT_COMMITTER_NAME: "Test",
-      GIT_COMMITTER_EMAIL: "test@example.com",
-    },
-  });
+  seedGitRepository(workspace);
   mkdirSync(path.join(workspace, "untracked"));
   for (let index = 0; index < 3; index += 1) {
     writeFileSync(
@@ -1687,7 +1515,7 @@ test("context policy max_bytes tightens aggregate untracked capture", () => {
     );
   }
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",

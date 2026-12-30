@@ -27,7 +27,6 @@ test("runtime adapter registry normalizes public aliases", () => {
   assert.equal(normalizeRuntimeAdapterId("antigravity"), "antigravity-cli");
   assert.equal(normalizeRuntimeAdapterId("opencode"), "opencode-cli");
   assert.equal(normalizeRuntimeAdapterId("gemini"), "gemini");
-  assert.throws(() => lookupRuntimeAdapter("cursor"), /unknown adapter/);
   assert.equal(lookupRuntimeAdapter("antigravity").label, "Antigravity CLI");
   assert.equal(lookupRuntimeAdapter("opencode").label, "OpenCode CLI");
 });

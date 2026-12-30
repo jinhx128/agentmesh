@@ -43,6 +43,7 @@ fs.writeFileSync('leader',String(process.pid));setTimeout(()=>process.exit(9),30
   status.stage_failure_policies.plan = { mode: "allow" } as typeof status.stage_failure_policies.plan;
   status.stage_fallbacks.plan = { agents: [{ agent: "fallback", timeout_seconds: 4 }], max_attempts_per_agent: 1 } as typeof status.stage_fallbacks.plan;
   saveStatus(f.runDir, status);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const controller = new AbortController();
   const pending = dispatchFlowStage(f.runDir, "all", { ...f.options, signal: controller.signal }, f.cwd);
   const rejected = assert.rejects(pending, /abort|cancel/i);
@@ -50,7 +51,17 @@ fs.writeFileSync('leader',String(process.pid));setTimeout(()=>process.exit(9),30
   const permits = new InvocationResourcePermits();
   await assert.rejects(permits.acquire([f.cwd], { timeoutMs: 0 }), /busy/);
   controller.abort(new Error("private-cancel-reason"));
+  t.mock.timers.tick(1500);
+  let settled = false;
+  void rejected.then(() => { settled = true; }, () => { settled = true; });
+  const settleDeadline = Date.now() + 5000;
+  while (!settled && Date.now() < settleDeadline) {
+    await delay(20);
+    t.mock.timers.tick(20);
+  }
+  assert.equal(settled, true, "cancelled dispatch must settle");
   await rejected;
+  t.mock.timers.reset();
   for (const file of ["leader", "descendant"]) assert.throws(() => process.kill(Number(readFileSync(path.join(f.cwd, file), "utf8")), 0), (e: NodeJS.ErrnoException) => e.code === "ESRCH");
   const next = await permits.acquire([f.cwd], { timeoutMs: 0 }); await next.releaseUnspawned();
   assert.equal(readFileSync(path.join(f.cwd, "calls"), "utf8"), "writer\n");
@@ -78,7 +89,7 @@ if(prompt.endsWith('synthesis.md')) {fs.writeFileSync('synthesis','started');set
 
 test("cancelled fanout never starts the next lane and does not cancel an unrelated dispatch", { timeout: 10000 }, async t => {
   const first = await fixture(t, `import fs from 'node:fs';fs.appendFileSync('calls',process.argv[2]+'\\n');fs.writeFileSync('active','yes');setTimeout(()=>process.stdout.write('done'),1500);`, { plan: ["writer", "later"] });
-  const second = await fixture(t, `import fs from 'node:fs';fs.writeFileSync('active','yes');setTimeout(()=>process.stdout.write('done'),500);`, { plan: ["writer"] });
+  const second = await fixture(t, `import fs from 'node:fs';fs.writeFileSync('active','yes');setTimeout(()=>process.stdout.write('done'),200);`, { plan: ["writer"] });
   const controller = new AbortController();
   const cancelled = assert.rejects(dispatchFlowStage(first.runDir, "all", { ...first.options, signal: controller.signal }, first.cwd), /abort|cancel/i);
   const unrelated = dispatchFlowStage(second.runDir, "all", second.options, second.cwd);

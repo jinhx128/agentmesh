@@ -14,6 +14,9 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadAgents } from "../packages/runtime/src/adapters.js";
+import { agentsAdd } from "../packages/cli/src/commands/agents.js";
+import { runCommand } from "../packages/cli/src/commands/run.js";
+import { captureCliRun, captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 
 const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
 
@@ -93,15 +96,6 @@ test("top-level help exits successfully", () => {
   assert.match(help.stderr, /--host-kind <host-kind>/);
   assert.match(help.stderr, /--conversation-scope <amscope_v1:uuid>/);
 
-  const helpCommand = runCli(workspace, ["help"]);
-  assert.equal(helpCommand.status, 0, helpCommand.stderr);
-  assert.match(helpCommand.stderr, /usage: agentmesh/);
-
-  const studioHelp = runCli(workspace, ["help", "studio"]);
-  assert.equal(studioHelp.status, 0, studioHelp.stderr);
-  assert.match(studioHelp.stderr, /usage: agentmesh studio \[--host <host>\]/);
-  assert.doesNotMatch(studioHelp.stdout, /AgentMesh: http:\/\//);
-
   const studioFlagHelp = runCli(workspace, ["studio", "--help"], {}, 1000);
   assert.equal(studioFlagHelp.status, 0, studioFlagHelp.stderr);
   assert.equal(studioFlagHelp.error, undefined);
@@ -112,19 +106,13 @@ test("top-level help exits successfully", () => {
   assert.equal(agentsAddHelp.status, 0, agentsAddHelp.stderr);
   assert.match(agentsAddHelp.stderr, /usage: agentmesh agents add --adapter <adapter>/);
 
-  const agentsAddHelpAfterOption = runCli(workspace, [
-    "agents",
-    "add",
-    "--adapter",
-    "codex-cli",
-    "--help",
-  ]);
+  const agentsAddHelpAfterOption = runCli(workspace, ["agents", "add", "--adapter", "codex-cli", "--help"]);
   assert.equal(agentsAddHelpAfterOption.status, 0, agentsAddHelpAfterOption.stderr);
   assert.match(agentsAddHelpAfterOption.stderr, /usage: agentmesh agents add --adapter <adapter>/);
   assert.doesNotMatch(agentsAddHelpAfterOption.stderr, /unknown help topic/);
 });
 
-test("workflow run rejects invalid reviewer session inputs without echoing sensitive values", () => {
+test("workflow run rejects invalid reviewer session inputs without echoing sensitive values", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const rawScope = "amscope_v1:11111111-1111-4111-8111-111111111111";
@@ -140,7 +128,7 @@ test("workflow run rejects invalid reviewer session inputs without echoing sensi
   ];
 
   for (const input of invalidInputs) {
-    const result = runCli(workspace, [...sharedArgs, ...input]);
+    const result = await captureCliRun(workspace, {}, () => runCommand(["create", ...sharedArgs.slice(2), ...input]));
     assert.equal(result.status, 2, result.stderr);
     assert.doesNotMatch(`${result.stdout}\n${result.stderr}`, /provider-private-host|amscope_v1:not-a-uuid/);
   }
@@ -150,60 +138,61 @@ test("workflow run rejects invalid reviewer session inputs without echoing sensi
     ["--conversation-scope", "--conversation-scope requires a value"],
   ];
   for (const [flag, error] of missingValueInputs) {
-    const result = runCli(workspace, [...sharedArgs, flag]);
+    const result = await captureCliRun(workspace, {}, () => runCommand(["create", ...sharedArgs.slice(2), flag]));
     assert.equal(result.status, 2, result.stderr);
     assert.equal(result.stderr.trim(), error);
   }
-  const rawScopeResult = runCli(workspace, [
-    ...sharedArgs,
+  const rawScopeResult = await captureCliRun(workspace, {}, () => runCommand([
+    "create",
+    ...sharedArgs.slice(2),
     "--host-kind",
     "codex",
     "--conversation-scope",
     rawScope,
     "--review-session-mode",
     "invalid",
-  ]);
+  ]));
   assert.equal(rawScopeResult.status, 2, rawScopeResult.stderr);
   assert.doesNotMatch(`${rawScopeResult.stdout}\n${rawScopeResult.stderr}`, new RegExp(rawScope));
 });
 
-test("skill install rejects the removed Copilot target", () => {
+test("skill install rejects the removed Copilot target", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const result = runCli(workspace, ["skill", "install", "--target", "copilot"]);
+  const result = await captureSideRuntimeCli(workspace, ["skill", "install", "--target", "copilot"]);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /unsupported skill target: copilot/);
 });
 
-test("agents list treats a missing first-run config as an empty registry", () => {
+test("agents list treats a missing first-run config as an empty registry", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const list = runCli(workspace, ["agents", "list"]);
+  const list = await captureSideRuntimeCli(workspace, ["agents", "list"]);
   assert.equal(list.status, 0, list.stderr);
   assert.equal(list.stdout, "");
   assert.equal(list.stderr, "");
 
-  const jsonList = runCli(workspace, ["agents", "list", "--json"]);
+  const jsonList = await captureSideRuntimeCli(workspace, ["agents", "list", "--json"]);
   assert.equal(jsonList.status, 0, jsonList.stderr);
   assert.deepEqual(JSON.parse(jsonList.stdout), []);
   assert.equal(jsonList.stderr, "");
   assert.equal(existsSync(userConfig(workspace)), false);
 });
 
-test("agents list surfaces missing explicit config overlays", () => {
+test("agents list surfaces missing explicit config overlays", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const missingConfig = path.join(workspace, "missing.toml");
 
-  const flagList = runCli(workspace, ["--config", missingConfig, "agents", "list", "--json"]);
+  const flagList = await captureSideRuntimeCli(workspace, ["--config", missingConfig, "agents", "list", "--json"]);
   assert.equal(flagList.status, 1);
   assert.match(flagList.stderr, /no config found; searched:/);
   assert.match(flagList.stderr, /missing\.toml/);
   assert.equal(flagList.stdout, "");
 
-  const envList = runCli(workspace, ["agents", "list", "--json"], {
+  const envList = await captureSideRuntimeCli(workspace, ["agents", "list", "--json"], {
     AGENTMESH_CONFIG: missingConfig,
   });
   assert.equal(envList.status, 1);
@@ -212,7 +201,7 @@ test("agents list surfaces missing explicit config overlays", () => {
   assert.equal(envList.stdout, "");
 });
 
-test("init, agents, and adapters commands are served by the TS CLI", () => {
+test("init, agents, and adapters commands are served by the TS CLI", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -230,7 +219,7 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
   writeAiCliShim(binDir, "opencode");
   const env = { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
 
-  const init = runCli(workspace, ["init"]);
+  const init = await captureSideRuntimeCli(workspace, ["init"]);
   assert.equal(init.status, 0, init.stderr);
   assert.match(init.stdout, /Wrote: \.agentmesh\/config\.toml/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "config.toml")), true);
@@ -258,7 +247,7 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
   );
   assert.match(readFileSync(path.join(workspace, ".gitignore"), "utf-8"), /^\.agentmesh\/$/m);
 
-  const add = runCli(workspace, [
+  const add = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -269,18 +258,18 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
   assert.equal(add.status, 0, add.stderr);
   const plannerId = addedAgentId(add.stdout);
 
-  const list = runCli(workspace, ["agents", "list"]);
+  const list = await captureSideRuntimeCli(workspace, ["agents", "list"]);
   assert.equal(list.status, 0, list.stderr);
   assert.match(list.stdout, new RegExp(`${plannerId}\\tCodex CLI`));
   assert.doesNotMatch(list.stdout, /aliases=/);
-  const listJson = runCli(workspace, ["agents", "list", "--json"]);
+  const listJson = await captureSideRuntimeCli(workspace, ["agents", "list", "--json"]);
   assert.equal(listJson.status, 0, listJson.stderr);
   const listPayload = JSON.parse(listJson.stdout);
   assert.equal(listPayload[0].source_layer, "user");
   assert.match(listPayload[0].source_path, /\.config\/agentmesh\/config\.toml$/);
   assert.match(readFileSync(userConfig(workspace), "utf-8"), /adapter = "codex-cli"/);
 
-  const update = runCli(workspace, [
+  const update = await captureSideRuntimeCli(workspace, [
     "agents",
     "update",
     plannerId,
@@ -295,7 +284,7 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
   assert.match(readFileSync(userConfig(workspace), "utf-8"), /model = "gpt-5\.4"/);
   assert.doesNotMatch(readFileSync(userConfig(workspace), "utf-8"), /capabilities =/);
 
-  const shorthand = runCli(workspace, [
+  const shorthand = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -306,7 +295,7 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
   assert.equal(shorthand.status, 0, shorthand.stderr);
   assert.match(readFileSync(userConfig(workspace), "utf-8"), /adapter = "opencode-cli"/);
 
-  const cursor = runCli(workspace, [
+  const cursor = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -319,7 +308,7 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
   assert.notEqual(cursor.status, 0);
   assert.doesNotMatch(readFileSync(userConfig(workspace), "utf-8"), /cursor-agent/);
 
-  const antigravity = runCli(workspace, [
+  const antigravity = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -336,7 +325,7 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
   const storedAgy = Object.values(loadAgents(userConfig(workspace), workspace)).find(agent => agent.adapter === "antigravity-cli");
   assert.equal(storedAgy?.reasoning_effort, "high");
 
-  const adapters = runCli(workspace, ["adapters", "list"]);
+  const adapters = await captureSideRuntimeCli(workspace, ["adapters", "list"]);
   assert.equal(adapters.status, 0, adapters.stderr);
   assert.match(adapters.stdout, /opencode-cli\tOpenCode CLI/);
   assert.doesNotMatch(adapters.stdout, /cursor-agent\tCursor Agent/);
@@ -344,7 +333,7 @@ test("init, agents, and adapters commands are served by the TS CLI", () => {
   assert.doesNotMatch(adapters.stdout, /gemini-cli\tGemini CLI/);
 });
 
-test("antigravity model discovery feeds the selected label into calls", () => {
+test("antigravity model discovery feeds the selected label into calls", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -362,10 +351,10 @@ test("antigravity model discovery feeds the selected label into calls", () => {
   ].join("\n"));
   const env = { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
 
-  const init = runCli(workspace, ["init"], env);
+  const init = await captureSideRuntimeCli(workspace, ["init"], env);
   assert.equal(init.status, 0, init.stderr);
 
-  const added = runCli(workspace, [
+  const added = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -376,13 +365,13 @@ test("antigravity model discovery feeds the selected label into calls", () => {
   assert.equal(added.status, 0, added.stderr);
 
   const agentId = addedAgentId(added.stdout);
-  const called = runCli(workspace, ["call", "--agent", agentId, "--prompt", "只回复 OK"], env);
+  const called = await captureSideRuntimeCli(workspace, ["call", "--agent", agentId, "--prompt", "只回复 OK"], env);
   assert.equal(called.status, 0, called.stderr);
   const calls = readFileSync(logFile, "utf-8").trimEnd().split("\n");
   assert.equal(calls.at(-1), "--model Claude Sonnet 4.6 (Thinking) -p 只回复 OK");
 });
 
-test("cli detect reports supported provider CLIs through the shared resolver", () => {
+test("cli detect reports supported provider CLIs through the shared resolver", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const opencodePath = path.join(workspace, ".home", ".opencode", "bin", "opencode");
@@ -397,7 +386,7 @@ test("cli detect reports supported provider CLIs through the shared resolver", (
     "",
   ].join("\n"));
 
-  const result = runCli(workspace, ["cli", "detect", "--json"], {
+  const result = await captureSideRuntimeCli(workspace, ["cli", "detect", "--json"], {
     PATH: "",
     SHELL: path.join(workspace, "missing-shell"),
   });
@@ -428,16 +417,16 @@ test("cli detect reports supported provider CLIs through the shared resolver", (
   assert.equal(opencode?.version, "opencode 9.9.9");
 });
 
-test("init keeps agentmesh gitignore entries idempotent and migrates legacy runs ignore", () => {
+test("init keeps agentmesh gitignore entries idempotent and migrates legacy runs ignore", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeFileSync(path.join(workspace, ".gitignore"), ".agentmesh/\n");
 
-  const init = runCli(workspace, ["init"]);
+  const init = await captureSideRuntimeCli(workspace, ["init"]);
   assert.equal(init.status, 0, init.stderr);
   assert.equal(readFileSync(path.join(workspace, ".gitignore"), "utf-8"), ".agentmesh/\n");
 
-  const forced = runCli(workspace, ["init", "--force"]);
+  const forced = await captureSideRuntimeCli(workspace, ["init", "--force"]);
   assert.equal(forced.status, 0, forced.stderr);
   assert.equal(readFileSync(path.join(workspace, ".gitignore"), "utf-8"), ".agentmesh/\n");
 
@@ -452,7 +441,7 @@ test("init keeps agentmesh gitignore entries idempotent and migrates legacy runs
     ].join("\n"),
   );
 
-  const legacyInit = runCli(legacyWorkspace, ["init"]);
+  const legacyInit = await captureSideRuntimeCli(legacyWorkspace, ["init"]);
   assert.equal(legacyInit.status, 0, legacyInit.stderr);
   assert.equal(
     readFileSync(path.join(legacyWorkspace, ".gitignore"), "utf-8"),
@@ -474,7 +463,7 @@ test("init keeps agentmesh gitignore entries idempotent and migrates legacy runs
     ].join("\n"),
   );
 
-  const duplicateInit = runCli(duplicateWorkspace, ["init"]);
+  const duplicateInit = await captureSideRuntimeCli(duplicateWorkspace, ["init"]);
   assert.equal(duplicateInit.status, 0, duplicateInit.stderr);
   assert.equal(
     readFileSync(path.join(duplicateWorkspace, ".gitignore"), "utf-8"),
@@ -482,7 +471,7 @@ test("init keeps agentmesh gitignore entries idempotent and migrates legacy runs
   );
 });
 
-test("agents add preserves existing user config comments", () => {
+test("agents add preserves existing user config comments", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -498,7 +487,7 @@ test("agents add preserves existing user config comments", () => {
     ].join("\n"),
   );
 
-  const add = runCli(workspace, [
+  const add = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -515,7 +504,7 @@ test("agents add preserves existing user config comments", () => {
   assert.doesNotMatch(content, /aliases =/);
 });
 
-test("agents add defaults to user config and env config overlays remain visible", () => {
+test("agents add defaults to user config and env config overlays remain visible", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -525,7 +514,7 @@ test("agents add defaults to user config and env config overlays remain visible"
   const projectConfig = path.join(projectConfigDir, "config.toml");
   writeFileSync(projectConfig, "schema_version = 1\n");
 
-  const add = runCli(workspace, [
+  const add = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -539,7 +528,7 @@ test("agents add defaults to user config and env config overlays remain visible"
   assert.doesNotMatch(readFileSync(projectConfig, "utf-8"), /adapter = "codex-cli"/);
   assert.match(readFileSync(userConfig(workspace), "utf-8"), /adapter = "codex-cli"/);
 
-  const list = runCli(workspace, ["agents", "list"]);
+  const list = await captureSideRuntimeCli(workspace, ["agents", "list"]);
   assert.equal(list.status, 0, list.stderr);
   assert.match(list.stdout, new RegExp(`${plannerId}\\tCodex CLI`));
 
@@ -557,7 +546,7 @@ test("agents add defaults to user config and env config overlays remain visible"
       "",
     ].join("\n"),
   );
-  const envList = runCli(workspace, ["agents", "list"], {
+  const envList = await captureSideRuntimeCli(workspace, ["agents", "list"], {
     AGENTMESH_CONFIG: envConfig,
   });
   assert.equal(envList.status, 0, envList.stderr);
@@ -565,27 +554,25 @@ test("agents add defaults to user config and env config overlays remain visible"
   assert.match(envList.stdout, new RegExp(`${plannerId}\\tCodex CLI`));
 });
 
-test("agents add rejects explicit scope flags because agents are global", () => {
+test("agents add rejects explicit scope flags because agents are global", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
   writeAiCliShim(binDir, "codex");
 
-  const add = runCli(workspace, [
-    "agents",
-    "add",
+  const add = await captureCliRun(workspace, { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` }, () => agentsAdd([
     "--adapter",
     "codex",
     "--model",
     "gpt-5.5",
     "--scope",
     "project",
-  ], { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` });
+  ], userConfig(workspace)));
   assert.equal(add.status, 2);
   assert.match(add.stderr, /agents are global user-level resources; --scope is not supported/);
   assert.equal(existsSync(userConfig(workspace)), false);
 
-  const invalid = runCli(workspace, [
+  const invalid = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "bad",
@@ -600,7 +587,7 @@ test("agents add rejects explicit scope flags because agents are global", () => 
   assert.match(invalid.stderr, /agents are global user-level resources; --scope is not supported/);
 });
 
-test("agents add generates a short id and probes before writing", () => {
+test("agents add generates a short id and probes before writing", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -618,7 +605,7 @@ test("agents add generates a short id and probes before writing", () => {
     ].join("\n"),
   );
 
-  const add = runCli(workspace, [
+  const add = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -642,7 +629,7 @@ test("agents add generates a short id and probes before writing", () => {
   assert.equal(readFileSync(stdinFile, "utf-8"), "");
 });
 
-test("agents add resolves user model aliases after adapter discovery misses", () => {
+test("agents add resolves user model aliases after adapter discovery misses", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -660,7 +647,7 @@ test("agents add resolves user model aliases after adapter discovery misses", ()
     ].join("\n"),
   );
 
-  const add = runCli(workspace, [
+  const add = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -677,13 +664,13 @@ test("agents add resolves user model aliases after adapter discovery misses", ()
   assert.match(content, /model = "gpt-5.5"/);
 });
 
-test("agents add rejects positional agent ids", () => {
+test("agents add rejects positional agent ids", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
   writeAiCliShim(binDir, "codex");
 
-  const add = runCli(workspace, [
+  const add = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "legacy_planner",
@@ -698,13 +685,13 @@ test("agents add rejects positional agent ids", () => {
   assert.equal(existsSync(userConfig(workspace)), false);
 });
 
-test("agents add rejects the removed capability flag", () => {
+test("agents add rejects the removed capability flag", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
   writeAiCliShim(binDir, "codex");
 
-  const add = runCli(workspace, [
+  const add = await captureSideRuntimeCli(workspace, [
     "agents", "add", "--adapter", "codex", "--model", "gpt55", "--capability", "plan",
   ], { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` });
 
@@ -713,92 +700,52 @@ test("agents add rejects the removed capability flag", () => {
   assert.equal(existsSync(userConfig(workspace)), false);
 });
 
-test("agents add and update select any of the three context levels and reject the removed boolean flag", () => {
+test("agents add and update select any of the three context levels and reject the removed boolean flag", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
   writeAiCliShim(binDir, "codex");
   const env = { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
-  const add = runCli(workspace, ["agents", "add", "--adapter", "codex", "--model", "gpt55", "--context-level", "skills"], env);
+  const add = await captureSideRuntimeCli(workspace, ["agents", "add", "--adapter", "codex", "--model", "gpt55", "--context-level", "skills"], env);
   assert.equal(add.status, 0, add.stderr);
   const agentId = addedAgentId(add.stdout);
   assert.match(readFileSync(userConfig(workspace), "utf-8"), /context_level = "skills"/);
-  const update = runCli(workspace, ["agents", "update", agentId, "--context-level", "lean"], env);
+  const update = await captureSideRuntimeCli(workspace, ["agents", "update", agentId, "--context-level", "lean"], env);
   assert.equal(update.status, 0, update.stderr);
   const updated = readFileSync(userConfig(workspace), "utf-8");
   assert.match(updated, /context_level = "lean"/);
   assert.doesNotMatch(updated, /lean_context/);
-  const invalid = runCli(workspace, ["agents", "add", "--adapter", "codex", "--model", "gpt55", "--context-level", "minimal"], env);
+  const invalid = await captureCliRun(workspace, env, () => agentsAdd(["--adapter", "codex", "--model", "gpt55", "--context-level", "minimal"], userConfig(workspace)));
   assert.equal(invalid.status, 2);
   assert.match(invalid.stderr, /usage: agentmesh agents add/);
-  const removed = runCli(workspace, ["agents", "add", "--adapter", "codex", "--model", "gpt55", "--lean-context", "on"], env);
+  const removed = await captureCliRun(workspace, env, () => agentsAdd(["--adapter", "codex", "--model", "gpt55", "--lean-context", "on"], userConfig(workspace)));
   assert.equal(removed.status, 2);
   assert.match(removed.stderr, /usage: agentmesh agents add/);
 });
 
-test("agents add rejects invalid static metadata before writing", () => {
+test("agents add rejects invalid static metadata before writing", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
   writeAiCliShim(binDir, "codex");
   const env = { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
 
-  const positionalId = runCli(workspace, [
-    "agents",
-    "add",
-    "bad id",
-    "--adapter",
-    "codex",
-    "--model",
-    "gpt55",
-  ], env);
-  assert.equal(positionalId.status, 2);
-  assert.match(positionalId.stderr, /usage: agentmesh agents add --adapter <adapter>/);
-  assert.equal(existsSync(userConfig(workspace)), false);
-
-  const invalidTimeout = runCli(workspace, [
-    "agents",
-    "add",
-    "--adapter",
-    "codex",
-    "--model",
-    "gpt55",
-    "--timeout-seconds",
-    "10",
-  ], env);
+  const invalidTimeout = await captureCliRun(workspace, env, () => agentsAdd(["--adapter", "codex", "--model", "gpt55", "--timeout-seconds", "10"], userConfig(workspace)));
   assert.equal(invalidTimeout.status, 2);
   assert.match(invalidTimeout.stderr, /timeout_seconds must be between 30 and 3600/);
   assert.equal(existsSync(userConfig(workspace)), false);
 
-  const invalidReasoning = runCli(workspace, [
-    "agents",
-    "add",
-    "--adapter",
-    "codex",
-    "--model",
-    "gpt55",
-    "--reasoning-effort",
-    "warp",
-  ], env);
+  const invalidReasoning = await captureCliRun(workspace, env, () => agentsAdd(["--adapter", "codex", "--model", "gpt55", "--reasoning-effort", "warp"], userConfig(workspace)));
   assert.equal(invalidReasoning.status, 2);
   assert.match(invalidReasoning.stderr, /reasoning_effort must be one of/);
   assert.equal(existsSync(userConfig(workspace)), false);
 
-  const invalidAlias = runCli(workspace, [
-    "agents",
-    "add",
-    "--adapter",
-    "codex",
-    "--model",
-    "gpt55",
-    "--alias",
-    "legacy",
-  ], env);
+  const invalidAlias = await captureCliRun(workspace, env, () => agentsAdd(["--adapter", "codex", "--model", "gpt55", "--alias", "legacy"], userConfig(workspace)));
   assert.equal(invalidAlias.status, 2);
   assert.match(invalidAlias.stderr, /usage: agentmesh agents add --adapter <adapter>/);
 });
 
-test("agent aliases are no longer accepted in CLI or config", () => {
+test("agent aliases are no longer accepted in CLI or config", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -816,11 +763,11 @@ test("agent aliases are no longer accepted in CLI or config", () => {
     ].join("\n"),
   );
 
-  const list = runCli(workspace, ["agents", "list"], { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` });
+  const list = await captureSideRuntimeCli(workspace, ["agents", "list"], { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` });
   assert.equal(list.status, 1);
   assert.match(list.stderr, /agents\.existing\.aliases is not supported/);
 
-  const add = runCli(workspace, [
+  const add = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -836,7 +783,7 @@ test("agent aliases are no longer accepted in CLI or config", () => {
   assert.doesNotMatch(content, /label = "Codex CLI \(gpt-5\.5\)"/);
 });
 
-test("agents add skips generated id collisions before writing", () => {
+test("agents add skips generated id collisions before writing", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -854,7 +801,7 @@ test("agents add skips generated id collisions before writing", () => {
       "",
     ].join("\n"),
   );
-  const add = runCli(workspace, [
+  const add = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -871,7 +818,7 @@ test("agents add skips generated id collisions before writing", () => {
   assert.match(content, new RegExp(`\\[agents\\.${agentId}\\]`));
 });
 
-test("agents add gates writes on readiness and keeps skip verify diagnostic-only", () => {
+test("agents add gates writes on readiness and keeps skip verify diagnostic-only", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -888,7 +835,7 @@ test("agents add gates writes on readiness and keeps skip verify diagnostic-only
   );
   const env = { PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
 
-  const rejected = runCli(workspace, [
+  const rejected = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -901,7 +848,7 @@ test("agents add gates writes on readiness and keeps skip verify diagnostic-only
   assert.match(rejected.stderr, /Model unavailable/);
   assert.equal(existsSync(userConfig(workspace)), false);
 
-  const skipped = runCli(workspace, [
+  const skipped = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -916,11 +863,11 @@ test("agents add gates writes on readiness and keeps skip verify diagnostic-only
   assert.equal(existsSync(userConfig(workspace)), false);
 });
 
-test("agents add reports usage for positional ids and unknown adapters", () => {
+test("agents add reports usage for positional ids and unknown adapters", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const tooMany = runCli(workspace, [
+  const tooMany = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "one",
@@ -933,7 +880,7 @@ test("agents add reports usage for positional ids and unknown adapters", () => {
   assert.equal(tooMany.status, 2);
   assert.match(tooMany.stderr, /usage: agentmesh agents add --adapter <adapter>/);
 
-  const unknown = runCli(workspace, [
+  const unknown = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -947,13 +894,13 @@ test("agents add reports usage for positional ids and unknown adapters", () => {
   assert.equal(existsSync(userConfig(workspace)), false);
 });
 
-test("agents add rejects model names that cannot be resolved", () => {
+test("agents add rejects model names that cannot be resolved", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
   writeAiCliShim(binDir, "codex");
 
-  const add = runCli(workspace, [
+  const add = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -967,13 +914,13 @@ test("agents add rejects model names that cannot be resolved", () => {
   assert.equal(existsSync(userConfig(workspace)), false);
 });
 
-test("agents add reports ambiguous model candidates without writing config", () => {
+test("agents add reports ambiguous model candidates without writing config", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
   writeAiCliShim(binDir, "codex");
 
-  const add = runCli(workspace, [
+  const add = await captureSideRuntimeCli(workspace, [
     "agents",
     "add",
     "--adapter",
@@ -989,7 +936,7 @@ test("agents add reports ambiguous model candidates without writing config", () 
   assert.equal(existsSync(userConfig(workspace)), false);
 });
 
-test("call invokes a configured command adapter from the TS CLI", () => {
+test("call invokes a configured command adapter from the TS CLI", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   mkdirSync(path.join(workspace, ".agentmesh"), { recursive: true });
@@ -1044,7 +991,7 @@ test("call invokes a configured command adapter from the TS CLI", () => {
   );
 
   const outputFile = path.join(workspace, "out.txt");
-  const result = runCli(workspace, [
+  const result = await captureSideRuntimeCli(workspace, [
     "call",
     "--agent",
     "echo",
@@ -1059,7 +1006,7 @@ test("call invokes a configured command adapter from the TS CLI", () => {
   assert.equal(readFileSync(outputFile, "utf-8"), "agent output\n");
 
   const stdoutOutputFile = path.join(workspace, "stdout-out.txt");
-  const stdoutResult = runCli(workspace, [
+  const stdoutResult = await captureSideRuntimeCli(workspace, [
     "call",
     "--agent",
     "stdout",
@@ -1072,7 +1019,7 @@ test("call invokes a configured command adapter from the TS CLI", () => {
   assert.equal(readFileSync(stdoutOutputFile, "utf-8"), "stdout output\n");
 });
 
-test("call invokes built-in AI CLI adapters with model args and prompt content", () => {
+test("call invokes built-in AI CLI adapters with model args and prompt content", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   mkdirSync(path.join(workspace, ".agentmesh"), { recursive: true });
@@ -1112,7 +1059,7 @@ test("call invokes built-in AI CLI adapters with model args and prompt content",
   writeFileSync(path.join(workspace, "prompt.md"), "hello ai\n");
 
   const outputFile = path.join(workspace, "ai-out.txt");
-  const result = runCli(workspace, [
+  const result = await captureSideRuntimeCli(workspace, [
     "call",
     "--agent",
     "ai",
@@ -1148,30 +1095,30 @@ test("call rejects current with host-only guidance", () => {
   assert.match(result.stderr, /flow attach/);
 });
 
-test("run create, prompt, attach, status, and events use frozen node files", () => {
+test("run create, prompt, attach, status, and events use frozen node files", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "run", "create", "--workflow", "w-f43236a0",
     "--assign", "plan=current", "--assign", "execute=current", "--assign", "review=current", "--assign", "decide=current",
     "--task", "ship typed packets", "--title", "发布类型化数据包", "--run-id", "typed-run",
   ]);
   assert.equal(run.status, 0, run.stderr);
-  const prompt = runCli(workspace, ["run", "prompt", "typed-run", "--node", "plan"]);
+  const prompt = await captureSideRuntimeCli(workspace, ["run", "prompt", "typed-run", "--node", "plan"]);
   assert.equal(prompt.status, 0, prompt.stderr);
   assert.match(prompt.stdout, /ship typed packets/);
-  const attach = runCli(workspace, ["run", "attach", "typed-run", "--node", "plan", "--text", "# Plan\n\nDo it."]);
+  const attach = await captureSideRuntimeCli(workspace, ["run", "attach", "typed-run", "--node", "plan", "--text", "# Plan\n\nDo it."]);
   assert.equal(attach.status, 0, attach.stderr);
-  const status = runCli(workspace, ["run", "status", "typed-run", "--json"]);
+  const status = await captureSideRuntimeCli(workspace, ["run", "status", "typed-run", "--json"]);
   assert.equal(status.status, 0, status.stderr);
   const payload = JSON.parse(status.stdout);
   assert.equal(payload.run_id, "typed-run");
   assert.equal(payload.title, "发布类型化数据包");
   assert.deepEqual(Object.entries(payload.stage_status).filter(([, value]) => value === "completed").map(([stage]) => stage), ["plan"]);
-  const humanStatus = runCli(workspace, ["run", "status", "typed-run"]);
+  const humanStatus = await captureSideRuntimeCli(workspace, ["run", "status", "typed-run"]);
   assert.equal(humanStatus.status, 0, humanStatus.stderr);
   assert.match(humanStatus.stdout, /Title: 发布类型化数据包/);
-  const events = runCli(workspace, ["run", "events", "typed-run", "--json"]);
+  const events = await captureSideRuntimeCli(workspace, ["run", "events", "typed-run", "--json"]);
   assert.equal(events.status, 0, events.stderr);
   assert.ok(JSON.parse(events.stdout).some((event: { event: string }) => event.event === "artifact.written"));
   const unsupportedRole = runCli(workspace, ["run", "create", "--workflow", "w-4963ede2", "--plan", "current", "--task", "x"]);

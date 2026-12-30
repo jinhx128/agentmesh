@@ -9,6 +9,7 @@ import { ConversationExecutor, type ConversationTurnResult, type ConversationTur
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
+import { setupClosure, type Setup, waitForCondition, waitUntil } from "./helpers/session-decision-closure.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -18,58 +19,10 @@ const timedSuccess = (text: string, actions: any[] = []): ConversationTurnResult
 const billedFailure = (code = "PROVIDER_ERROR"): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
 const safeFailure = (code = "NATIVE_SESSION_UNAVAILABLE"): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString(), safeToRetry: true });
 
-interface Setup {
-  root: string; api: ReturnType<typeof createConversationApi>; client: ConversationClient; executor: ConversationExecutor;
-  workspaceId: string; conversationId: string; ids: string[]; read: () => ReturnType<ReturnType<typeof createConversationApi>["store"]["read"]>;
-  drain: (times?: number) => Promise<void>;
-  answer: (messageId: string, participantId: string, decision: "replace" | "cancel") => Promise<void>;
-  setRun: (run: (input: Parameters<ConversationTurnRunner["run"]>[0]) => Promise<ConversationTurnResult>) => void;
-}
-async function setup(names: string[], body: (f: Setup) => Promise<void>) {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-session-closure26-")));
-  mkdirSync(root + "/workspace");
-  const api = createConversationApi({ root: root + "/client-v1", validateProfile: async p => p });
-  const service = await runRuntimeService({ directory: root + "/runtime", handler: api.handle, onStart: api.start, onStop: api.stop });
-  let run: (input: Parameters<ConversationTurnRunner["run"]>[0]) => Promise<ConversationTurnResult> = async () => success("ok");
-  const executor = new ConversationExecutor(api, { run: input => run(input) });
-  try {
-    const client = new ConversationClient(service.endpoint), ws = await client.openWorkspace(root + "/workspace");
-    const created = await createLegacyConversation(api, client, { workspaceId: ws.id, title: "closure26", primaryCoordination: false,
-      mode: names.length > 1 ? "team" : "single", primaryParticipantIndex: 0, participants: names.map(name => ({ profileId: "direct", name, profile })) });
-    const initial = api.store.read(ws.id, created.conversationId);
-    const ids = initial.participants.map(item => item.id);
-    const read = () => api.store.read(ws.id, created.conversationId);
-    const drain = async (times = 3) => { for (let i = 0; i < times; i++) { await executor.tick(); await executor.idle(); } };
-    const answer = async (messageId: string, participantId: string, decision: "replace" | "cancel") => {
-      const shown = await client.show(ws.id, created.conversationId);
-      const pending = shown.sessionDecisions?.find(item => item.messageId === messageId && item.participantId === participantId);
-      if (!pending) throw new Error("SESSION_DECISION_NOT_FOUND");
-      const value = read();
-      await client.command(ws.id, created.conversationId, { kind: "sessionDecision.answer", participantId, messageId,
-        attemptId: pending.attemptId, expectedEpoch: pending.epoch, decision }, randomUUID(), value.revision);
-      await drain();
-    };
-    const context: Setup = { root, api, client, executor, workspaceId: ws.id, conversationId: created.conversationId, ids, read, drain, answer, setRun: next => { run = next; } };
-    await body(context);
-  } finally { await executor.stop(); await service.close(); rmSync(root, { recursive: true, force: true }); }
-}
-async function until(f: Setup, predicate: () => boolean | undefined | Promise<boolean | undefined>, rounds = 45) {
-  for (let i = 0; i < rounds; i++) {
-    if (await predicate()) return;
-    await f.executor.tick(); await f.executor.idle();
-  }
-  if (await predicate()) return;
-  throw new Error("condition was not met before the round limit");
-}
-async function waitFor(f: Setup, predicate: () => boolean | undefined | Promise<boolean | undefined>, rounds = 60) {
-  for (let i = 0; i < rounds; i++) {
-    if (await predicate()) return;
-    await f.executor.tick();
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  if (await predicate()) return;
-  throw new Error("condition was not met before the wait limit");
-}
+type ClosurePredicate = () => boolean | undefined | Promise<boolean | undefined>;
+const setup = (names: string[], body: (f: Setup) => Promise<void>) => setupClosure(26, names, body);
+const until = (f: Setup, predicate: ClosurePredicate, rounds = 45) => waitUntil(f, predicate, rounds);
+const waitFor = (f: Setup, predicate: ClosurePredicate, rounds = 60) => waitForCondition(f, predicate, rounds);
 
 const reviewPass = (): ConversationTurnResult => ({ ...success("review pass"), workOutput: { text: "review pass", disposition: "done" as const, actions: [], review: "pass" as const } });
 
@@ -158,63 +111,44 @@ test("resuming after a waiting step leaves the dependent step unstarted until ha
   assert.equal(value.work![0].goal.budget.chargedCalls, 7);
 }));
 
-test("a supplement submitted during pause counts the waiting step rerun for review admission", () => setup(["A", "B", "C"], async f => {
+const reviewRejectedAfterSupplements = (scenario: {
+  taskIds: string[]; waitingTask: string; initialCalls: number; pause: boolean; supplements: string[];
+}) => async (f: Setup) => {
   const [a, b, c] = f.ids;
-  const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
     if (turn.participantId === a) {
       aCalls++;
       if (turn.reviewTask) return reviewPass();
-      if (aCalls === 1) return timedSuccess("delegate", taskIds.map(id => ({ kind: "task.delegate", id, ownerParticipantId: b, title: id, request: `do ${id}`, dependsOn: [] })));
+      if (aCalls === 1) return timedSuccess("delegate", scenario.taskIds.map(id => ({ kind: "task.delegate", id, ownerParticipantId: b, title: id, request: `do ${id}`, dependsOn: [] })));
       return timedSuccess(`summary ${aCalls}`);
     }
-    if (turn.participantId === b) return turn.taskId === "t4" ? waitResult("need answer") : timedSuccess(`done ${turn.taskId}`);
+    if (turn.participantId === b) return turn.taskId === scenario.waitingTask ? waitResult("need answer") : timedSuccess(`done ${turn.taskId}`);
     cCalls++; return reviewPass();
   });
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.create", text: "do it", participantIds: [a], requireAcceptance: true }, randomUUID(), f.read().revision);
-  await until(f, () => f.read().work![0].goal.state === "waiting_user" && f.read().work![0].goal.budget.chargedCalls === 5, 45);
+  await until(f, () => f.read().work![0].goal.state === "waiting_user" && f.read().work![0].goal.budget.chargedCalls === scenario.initialCalls, 45);
   let value = f.read();
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: value.work![0].goal.id, action: "pause",
-    expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
-  value = f.read();
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.request", workItemId: value.work![0].goal.id, action: "supplement",
-    text: "PAUSED_SUPP", expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
-  value = f.read();
+  if (scenario.pause) {
+    await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: value.work![0].goal.id, action: "pause",
+      expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
+    value = f.read();
+  }
+  for (const text of scenario.supplements) {
+    await f.client.command(f.workspaceId, f.conversationId, { kind: "work.request", workItemId: value.work![0].goal.id, action: "supplement",
+      text, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
+    value = f.read();
+  }
   const t1 = value.work![0].tasks.find(task => task.id === "t1")!;
   await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "work.review", workItemId: value.work![0].goal.id, taskId: "t1",
     expectedTaskRevision: t1.revision, reviewerParticipantId: c }, randomUUID(), value.revision), /WORK_BUDGET_EXHAUSTED/);
   assert.equal(cCalls, 0);
-}));
+};
 
-test("two separately queued supplements are counted for review admission", () => setup(["A", "B", "C"], async f => {
-  const [a, b, c] = f.ids;
-  const taskIds = ["t1", "t2", "t3"];
-  let aCalls = 0, cCalls = 0;
-  f.setRun(async ({ turn }) => {
-    if (turn.participantId === a) {
-      aCalls++;
-      if (turn.reviewTask) return reviewPass();
-      if (aCalls === 1) return timedSuccess("delegate", taskIds.map(id => ({ kind: "task.delegate", id, ownerParticipantId: b, title: id, request: `do ${id}`, dependsOn: [] })));
-      return timedSuccess(`summary ${aCalls}`);
-    }
-    if (turn.participantId === b) return turn.taskId === "t3" ? waitResult("need answer") : timedSuccess(`done ${turn.taskId}`);
-    cCalls++; return reviewPass();
-  });
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.create", text: "do it", participantIds: [a], requireAcceptance: true }, randomUUID(), f.read().revision);
-  await until(f, () => f.read().work![0].goal.state === "waiting_user" && f.read().work![0].goal.budget.chargedCalls === 4, 45);
-  let value = f.read();
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.request", workItemId: value.work![0].goal.id, action: "supplement",
-    text: "FIRST_SUPP", expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
-  value = f.read();
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.request", workItemId: value.work![0].goal.id, action: "supplement",
-    text: "SECOND_SUPP", expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
-  value = f.read();
-  const t1 = value.work![0].tasks.find(task => task.id === "t1")!;
-  await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "work.review", workItemId: value.work![0].goal.id, taskId: "t1",
-    expectedTaskRevision: t1.revision, reviewerParticipantId: c }, randomUUID(), value.revision), /WORK_BUDGET_EXHAUSTED/);
-  assert.equal(cCalls, 0);
-}));
+test("a supplement submitted during pause counts the waiting step rerun for review admission", () => setup(["A", "B", "C"],
+  reviewRejectedAfterSupplements({ taskIds: ["t1", "t2", "t3", "t4"], waitingTask: "t4", initialCalls: 5, pause: true, supplements: ["PAUSED_SUPP"] })));
+test("two separately queued supplements are counted for review admission", () => setup(["A", "B", "C"],
+  reviewRejectedAfterSupplements({ taskIds: ["t1", "t2", "t3"], waitingTask: "t3", initialCalls: 4, pause: false, supplements: ["FIRST_SUPP", "SECOND_SUPP"] })));
 
 test("a supplement source yields to necessary execution and future review budget", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;

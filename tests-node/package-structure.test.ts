@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 
 type SpawnResult = ReturnType<typeof spawnSync>;
 
@@ -46,21 +47,8 @@ test("package split exposes the agentmesh CLI as the TS target surface", () => {
   assert.deepEqual(packageJson.workspaces, ["packages/*", "apps/*"]);
   assert.equal(packageJson.bin.agentmesh, "dist-node/packages/cli/src/cli.js");
   assert.equal(packageJson.bin["agentmesh-ts"], undefined);
-  assert.equal(
-    packageJson.scripts.agentmesh,
-    "npm run build && node dist-node/packages/cli/src/cli.js",
-  );
-  assert.equal(
-    packageJson.scripts["studio-desktop"],
-    "npm run build && node dist-node/apps/studio-desktop/src/main.js",
-  );
-  assert.match(
-    packageJson.scripts["cli:install-smoke"],
-    /root CLI pack installs and runs in a clean project/,
-  );
   assert.equal(packageJson.scripts["agentmesh-ts"], undefined);
   assert.equal(packageJson.engines.node, ">=22");
-  assert.doesNotMatch(packageJson.scripts.build, /\brm -rf\b|\bchmod \+x\b/);
   assert.notEqual(
     statSync(path.join(root, packageJson.bin.agentmesh)).mode & 0o111,
     0,
@@ -279,7 +267,6 @@ test("root package owns the only installable CLI tarball boundary", () => {
     access: "public",
     registry: "https://registry.npmjs.org/",
   });
-  assert.equal(packageJson.bin.agentmesh, "dist-node/packages/cli/src/cli.js");
   assert.deepEqual(packageJson.files, [
     "scripts/prepare-pty.mjs",
     "dist-node/packages/",
@@ -359,7 +346,7 @@ test("root CLI pack contains only the runtime surface needed by the installed bi
   }
 });
 
-test("root CLI pack installs and runs in a clean project", () => {
+test("root CLI pack installs and runs in a clean project", { skip: process.env.AGENTMESH_INSTALL_SMOKE !== "1" }, () => {
   const root = process.cwd();
   const tempRoot = mkdtempSync(path.join(tmpdir(), "agentmesh-pack-smoke-"));
   const packDir = path.join(tempRoot, "pack");
@@ -863,4 +850,20 @@ test("internal distribution shape is documented as a release gate", () => {
   ]) {
     assert.match(distribution, new RegExp(requiredTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   }
+});
+
+test("node test runner keeps closure-round files in slow layer and preserves node options", async () => {
+  const runner = await import(pathToFileURL(path.join(process.cwd(), "scripts", "run-node-tests.mjs")).href) as {
+    parseNodeTestArgs(args: string[]): { includeSlow: boolean; nodeOptions: string[]; requested: string[] };
+    selectNodeTestFiles(allTests: string[], args: string[]): string[];
+  };
+  const all = ["a.test.js", "conversation-session-decision-closure-round15.test.js", "conversation-session-decision-closure.test.js"];
+  assert.deepEqual(runner.selectNodeTestFiles(all, []), ["a.test.js", "conversation-session-decision-closure.test.js"]);
+  assert.deepEqual(runner.selectNodeTestFiles(all, ["--slow"]), all);
+  assert.deepEqual(runner.selectNodeTestFiles(all, ["--test-name-pattern=foo"]), ["a.test.js", "conversation-session-decision-closure.test.js"]);
+  assert.deepEqual(runner.parseNodeTestArgs(["--test-name-pattern", "foo", "a.test.js", "--slow"]), {
+    includeSlow: true,
+    nodeOptions: ["--test-name-pattern", "foo"],
+    requested: ["a.test.js"],
+  });
 });

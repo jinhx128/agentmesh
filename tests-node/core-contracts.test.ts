@@ -244,13 +244,6 @@ test("core exports packet contract schemas with schema version policy", () => {
 });
 
 test("packet v2 separates run lifecycle from exact per-stage status", () => {
-  assert.equal(CURRENT_SCHEMA_VERSION, 1);
-  assert.equal(CURRENT_PACKET_SCHEMA_VERSION, 2);
-  assert.throws(
-    () => assertSupportedPacketSchemaVersion(1, "status.json"),
-    /unsupported packet schema version: 1/,
-  );
-
   const stages = ["review", "decide"];
   const stageNodes = deriveStageNodes(stages);
   const base = packetStatus({

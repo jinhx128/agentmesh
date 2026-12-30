@@ -269,7 +269,7 @@ test("retrying a child supersedes a coordinated closing choice and runs one summ
   assert.equal(f.read().executions!.find(item => item.id === execution.id)!.state, "completed");
 }));
 
-test("manually closing a work blocks retrying its previously failed step", () => setup(["A", "B"], async f => {
+const closingBlocksRetry = (kind: "request.close" | "work.control") => async (f: Setup) => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -286,10 +286,15 @@ test("manually closing a work blocks retrying its previously failed step", () =>
   let value = f.read();
   const work = value.work![0];
   const bMessage = value.transport!.messages.find(message => message.id === work.taskInputs!["task-b"].dispatchMessageId)!;
-  assert.equal(bMessage.status, "failed");
+  if (kind === "request.close") assert.equal(bMessage.status, "failed");
   assert.equal((await f.client.messageEvidence(f.workspaceId, f.conversationId, bMessage.id)).canRetry, true);
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "request.close", workItemId: work.goal.id,
-    expectedRequestRevision: work.goal.revision }, randomUUID(), value.revision);
+  if (kind === "request.close") {
+    await f.client.command(f.workspaceId, f.conversationId, { kind: "request.close", workItemId: work.goal.id,
+      expectedRequestRevision: work.goal.revision }, randomUUID(), value.revision);
+  } else {
+    await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: work.goal.id, action: "cancel",
+      expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision }, randomUUID(), value.revision);
+  }
   value = f.read();
   assert.equal(value.work![0].goal.state, "cancelled");
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
@@ -299,38 +304,10 @@ test("manually closing a work blocks retrying its previously failed step", () =>
   value = f.read();
   assert.equal(value.transport!.messages.find(message => message.id === bMessage.id)!.status, "failed");
   assert.equal(bCalls, 1);
-}));
+};
 
-test("cancelling a work blocks retrying its previously failed step", () => setup(["A", "B"], async f => {
-  const [a, b] = f.ids;
-  let aCalls = 0, bCalls = 0;
-  f.setRun(async ({ turn }) => {
-    if (turn.participantId === a) {
-      aCalls++;
-      return aCalls === 1 ? timedSuccess("delegate", [{ kind: "task.delegate", id: "task-b", ownerParticipantId: b, title: "B", request: "do B", dependsOn: [] }]) : safeFailure();
-    }
-    bCalls++;
-    return unavailable();
-  });
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.create", text: "do it", participantIds: [a] }, randomUUID(), f.read().revision);
-  await f.executor.tick(); await f.executor.idle();
-  await until(f, async () => ((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0) === 1, 15);
-  let value = f.read();
-  const work = value.work![0];
-  const bMessage = value.transport!.messages.find(message => message.id === work.taskInputs!["task-b"].dispatchMessageId)!;
-  assert.equal((await f.client.messageEvidence(f.workspaceId, f.conversationId, bMessage.id)).canRetry, true);
-  await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: work.goal.id, action: "cancel",
-    expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision }, randomUUID(), value.revision);
-  value = f.read();
-  assert.equal(value.work![0].goal.state, "cancelled");
-  assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
-  assert.equal((await f.client.messageEvidence(f.workspaceId, f.conversationId, bMessage.id)).canRetry, false);
-  await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "retry", messageId: bMessage.id }, randomUUID(), value.revision), /RETRY_REQUIRES_UNSPAWNED/);
-  await f.drain(5);
-  value = f.read();
-  assert.equal(value.transport!.messages.find(message => message.id === bMessage.id)!.status, "failed");
-  assert.equal(bCalls, 1);
-}));
+test("manually closing a work blocks retrying its previously failed step", () => setup(["A", "B"], closingBlocksRetry("request.close")));
+test("cancelling a work blocks retrying its previously failed step", () => setup(["A", "B"], closingBlocksRetry("work.control")));
 
 test("manual close of a coordinated execution keeps evidence and retry in agreement", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;

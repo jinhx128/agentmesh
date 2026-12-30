@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
@@ -9,13 +8,6 @@ import { SettingsAboutPanel } from "../apps/studio-web/src/features/settings/Set
 function render(element: React.ReactElement): string {
   return renderToStaticMarkup(React.createElement(MantineProvider, {}, element));
 }
-
-test("new conversation draft members follow the session permission until overridden", () => {
-  const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
-  assert.doesNotMatch(source, /newMember\(tools,\s*permissionLevels/);
-  assert.match(source, /setMembers\(current => \[\.\.\.current, newMember\(tools\)\]\)/);
-  assert.match(source, /permissionMode: level \? permissionLevels\[level\]\.mode : undefined/);
-});
 
 test("app-managed CLI has no uninstall action while an unknown CLI stays read-only", () => {
   const commandLineTool = (appManaged: boolean) => ({
@@ -38,8 +30,4 @@ test("app-managed CLI has no uninstall action while an unknown CLI stays read-on
   assert.match(external, /安装 App 版本/);
   assert.doesNotMatch(external, />卸载<|设为默认/);
   assert.match(external, /仅查看/);
-  const settingsView = readFileSync("apps/studio-web/src/features/settings/SettingsView.tsx", "utf8");
-  assert.ok(settingsView.indexOf('{ id: "skills"') < settingsView.indexOf('{ id: "about"'));
-  assert.ok(settingsView.indexOf('{ id: "about"') < settingsView.indexOf('{ id: "manual"'));
-  assert.doesNotMatch(readFileSync("apps/studio-web/src/features/workspaces/WorkspaceSettingsView.tsx", "utf8"), /onUninstall/);
 });

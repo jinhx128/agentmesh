@@ -14,13 +14,14 @@ import {
   writeWorkspaceCompatibilityMetadata,
 } from "../packages/runtime/src/packet/compatibility.js";
 import { listRegisteredWorkspaces } from "../packages/runtime/src/workspaces/registry.js";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 import { makeWorkspace, runCli, workflowHash, writeConfig } from "./helpers/write-side-runtime.js";
 
 function workspaceRegistry(workspace: string): string {
   return path.join(workspace, ".home", ".config", "agentmesh", "workspaces.json");
 }
 
-test("workflow run accepts a temporary workflow file with packet provenance", () => {
+test("workflow run accepts a temporary workflow file with packet provenance", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const workflowPath = path.join(workspace, "one-off-release.toml");
@@ -40,7 +41,7 @@ test("workflow run accepts a temporary workflow file with packet provenance", ()
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--workflow-file",
@@ -85,7 +86,7 @@ test("workflow run accepts a temporary workflow file with packet provenance", ()
   saveStatus(runDir, reloadedStatus);
   assert.equal(loadStatus(runDir).title, status.title);
 
-  const list = runCli(workspace, ["workflows", "list", "--json"]);
+  const list = await captureSideRuntimeCli(workspace, ["workflows", "list", "--json"]);
   assert.equal(list.status, 0, list.stderr);
   assert.equal(
     JSON.parse(list.stdout).some((workflow: { workflowId: string }) => workflow.workflowId === "one-off-release"),
@@ -93,11 +94,11 @@ test("workflow run accepts a temporary workflow file with packet provenance", ()
   );
 });
 
-test("workflow run writes workspace compatibility metadata", () => {
+test("workflow run writes workspace compatibility metadata", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -128,14 +129,19 @@ test("workflow run writes workspace compatibility metadata", () => {
   assert.equal(diagnostics.decision, "read_write");
   assert.equal(diagnostics.current_runtime_version, PROJECT_VERSION);
   assert.equal(diagnostics.current_entrypoint, "cli");
+  const entries = listRegisteredWorkspaces({ registryPath: workspaceRegistry(workspace) });
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].path, realpathSync(workspace));
+  assert.equal(entries[0].enabled, true);
+  assert.match(entries[0].last_recorded_at ?? "", /^\d{4}-\d{2}-\d{2}T/);
 });
 
-test("workflow run freezes reviewer session policy and safe propagated host scope metadata", () => {
+test("workflow run freezes reviewer session policy and safe propagated host scope metadata", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const scopeToken = "amscope_v1:11111111-1111-4111-8111-111111111111";
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -266,11 +272,11 @@ test("flow creation never persists a native conversation identifier", async () =
   assert.doesNotMatch(`${statusText}\n${eventsText}`, /amscope_v1:11111111-1111-4111-8111-111111111111/);
 });
 
-test("workflow auto policy remains compatible without reviewer session flags", () => {
+test("workflow auto policy remains compatible without reviewer session flags", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--workflow",
@@ -298,11 +304,11 @@ test("workflow auto policy remains compatible without reviewer session flags", (
   assert.equal(status.host_scope_input, undefined);
 });
 
-test("workflow run records a missing scope for a non-Codex host kind", () => {
+test("workflow run records a missing scope for a non-Codex host kind", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -332,11 +338,11 @@ test("workflow run records a missing scope for a non-Codex host kind", () => {
   });
 });
 
-test("independent workflow policy cannot be weakened by a continuous CLI request", () => {
+test("independent workflow policy cannot be weakened by a continuous CLI request", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--workflow",
@@ -365,40 +371,11 @@ test("independent workflow policy cannot be weakened by a continuous CLI request
   });
 });
 
-test("workflow run records current workspace for Studio visibility", () => {
+test("workflow run default id uses workflow timestamp prefix", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const run = runCli(workspace, [
-    "flow",
-    "run",
-    "--plan",
-    "current",
-    "--execute",
-    "current",
-    "--review",
-    "current",
-    "--decide",
-    "current",
-    "--task",
-    "record workspace",
-    "--run-id",
-    "record-workspace-flow",
-  ]);
-
-  assert.equal(run.status, 0, run.stderr);
-  const entries = listRegisteredWorkspaces({ registryPath: workspaceRegistry(workspace) });
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].path, realpathSync(workspace));
-  assert.equal(entries[0].enabled, true);
-  assert.match(entries[0].last_recorded_at ?? "", /^\d{4}-\d{2}-\d{2}T/);
-});
-
-test("workflow run default id uses workflow timestamp prefix", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -419,10 +396,10 @@ test("workflow run default id uses workflow timestamp prefix", () => {
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", match[1])), true);
 });
 
-test("legacy workspace stays readable and first successful mutation backfills compatibility metadata", () => {
+test("legacy workspace stays readable and first successful mutation backfills compatibility metadata", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -441,11 +418,11 @@ test("legacy workspace stays readable and first successful mutation backfills co
   assert.equal(run.status, 0, run.stderr);
   rmSync(path.join(workspace, ".agentmesh", "compatibility.json"));
 
-  const readable = runCli(workspace, ["flow", "status", "legacy-flow", "--json"]);
+  const readable = await captureSideRuntimeCli(workspace, ["flow", "status", "legacy-flow", "--json"]);
   assert.equal(readable.status, 0, readable.stderr);
   assert.equal(workspaceCompatibilityDiagnostics(workspace).metadata_state, "missing_legacy");
 
-  const failed = runCli(workspace, [
+  const failed = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "legacy-flow",
@@ -457,7 +434,7 @@ test("legacy workspace stays readable and first successful mutation backfills co
   assert.equal(failed.status, 1);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "compatibility.json")), false);
 
-  const attached = runCli(workspace, [
+  const attached = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "legacy-flow",
@@ -472,10 +449,10 @@ test("legacy workspace stays readable and first successful mutation backfills co
   assert.equal(metadata.last_writer_runtime_version, PROJECT_VERSION);
 });
 
-test("workspace compatibility diagnostics refuse unsupported reads and newer write runtimes", () => {
+test("workspace compatibility diagnostics refuse unsupported reads and newer write runtimes", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -502,7 +479,7 @@ test("workspace compatibility diagnostics refuse unsupported reads and newer wri
     last_writer_entrypoint: "desktop",
     updated_at: "2026-05-17T00:00:00.000Z",
   });
-  const refused = runCli(workspace, ["flow", "status", "gated-flow", "--json"]);
+  const refused = await captureSideRuntimeCli(workspace, ["flow", "status", "gated-flow", "--json"]);
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /workspace compatibility refused read/);
   assert.equal(workspaceCompatibilityDiagnostics(workspace).decision, "refused");
@@ -520,7 +497,7 @@ test("workspace compatibility diagnostics refuse unsupported reads and newer wri
   assert.equal(readOnly.decision, "read_only");
   assert.match(readOnly.reasons.join("\n"), /min_write_runtime_version 99\.0\.0/);
 
-  const cliDiagnostics = runCli(workspace, ["run", "validate", "--workspace", "--json"]);
+  const cliDiagnostics = await captureSideRuntimeCli(workspace, ["run", "validate", "--workspace", "--json"]);
   assert.equal(cliDiagnostics.status, 0, cliDiagnostics.stderr);
   const cliCompatibility = JSON.parse(cliDiagnostics.stdout);
   assert.equal(cliCompatibility.decision, "read_only");
@@ -528,7 +505,7 @@ test("workspace compatibility diagnostics refuse unsupported reads and newer wri
   assert.equal(cliCompatibility.current_entrypoint, "cli");
   assert.equal(cliCompatibility.metadata.last_writer_entrypoint, "desktop");
 
-  const attach = runCli(workspace, [
+  const attach = await captureSideRuntimeCli(workspace, [
     "flow",
     "attach",
     "gated-flow",
@@ -542,12 +519,12 @@ test("workspace compatibility diagnostics refuse unsupported reads and newer wri
   assert.equal(readWorkspaceCompatibilityMetadata(workspace).last_writer_entrypoint, "desktop");
 });
 
-test("workflow run rejects inline task and task file together", () => {
+test("workflow run rejects inline task and task file together", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeFileSync(path.join(workspace, "task.md"), "task from file\n");
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--plan",
@@ -628,7 +605,7 @@ test("workflow run creation rejects incompatible workflow versions before writin
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "incompatible-workflow")), false);
 });
 
-test("workflow run expands CLI role flags across repeated stage node ids", () => {
+test("workflow run expands CLI role flags across repeated stage node ids", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeFileSync(
@@ -646,7 +623,7 @@ test("workflow run expands CLI role flags across repeated stage node ids", () =>
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--workflow-file",
@@ -679,7 +656,7 @@ test("workflow run expands CLI role flags across repeated stage node ids", () =>
   });
 });
 
-test("workflow run rejects required fallback on pure current nodes", () => {
+test("workflow run rejects required fallback on pure current nodes", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeFileSync(
@@ -700,7 +677,7 @@ test("workflow run rejects required fallback on pure current nodes", () => {
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--workflow-file",
@@ -720,7 +697,7 @@ test("workflow run rejects required fallback on pure current nodes", () => {
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "current-required-flow")), false);
 });
 
-test("workflow run resolves review policy profiles into reviewer assignments", () => {
+test("workflow run resolves review policy profiles into reviewer assignments", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -752,7 +729,7 @@ test("workflow run resolves review policy profiles into reviewer assignments", (
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -785,7 +762,7 @@ test("workflow run resolves review policy profiles into reviewer assignments", (
   assert.equal(status.resolved_review_release_policy.source_layers[0].source, "explicit");
 });
 
-test("workflow run resolves declared capability profile preferences", () => {
+test("workflow run resolves declared capability profile preferences", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -829,7 +806,7 @@ test("workflow run resolves declared capability profile preferences", () => {
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -854,7 +831,7 @@ test("workflow run resolves declared capability profile preferences", () => {
   ]);
 });
 
-test("an unpinned review profile is ambiguous when every configured agent is eligible", () => {
+test("an unpinned review profile is ambiguous when every configured agent is eligible", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -887,7 +864,7 @@ test("an unpinned review profile is ambiguous when every configured agent is eli
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -905,7 +882,7 @@ test("an unpinned review profile is ambiguous when every configured agent is eli
   assert.match(run.stderr, /reviewer\.long_context is ambiguous; candidates: decider, deep_reviewer/);
 });
 
-test("capability labels no longer exclude an otherwise configured reviewer", () => {
+test("capability labels no longer exclude an otherwise configured reviewer", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -930,7 +907,7 @@ test("capability labels no longer exclude an otherwise configured reviewer", () 
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -949,7 +926,7 @@ test("capability labels no longer exclude an otherwise configured reviewer", () 
   assert.deepEqual(status.stage_assignments.review, ["decider"]);
 });
 
-test("an undeclared review profile uses every enabled configured agent", () => {
+test("an undeclared review profile uses every enabled configured agent", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -969,7 +946,7 @@ test("an undeclared review profile uses every enabled configured agent", () => {
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -989,7 +966,7 @@ test("an undeclared review profile uses every enabled configured agent", () => {
   assert.deepEqual(status.stage_assignments.review, ["decider"]);
 });
 
-test("workflow run records resolved execution policy and config provenance", () => {
+test("workflow run records resolved execution policy and config provenance", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -1008,7 +985,7 @@ test("workflow run records resolved execution policy and config provenance", () 
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1043,7 +1020,7 @@ test("workflow run records resolved execution policy and config provenance", () 
   assert.match(status.config_provenance.layers[0].sha256, /^sha256:[a-f0-9]{64}$/);
 });
 
-test("workflow run writes resolved multi-agent stage assignments", () => {
+test("workflow run writes resolved multi-agent stage assignments", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -1114,7 +1091,7 @@ test("workflow run writes resolved multi-agent stage assignments", () => {
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1159,7 +1136,7 @@ test("workflow run writes resolved multi-agent stage assignments", () => {
   assert.match(assignment, /decide = \["decider_a", "decider_b"\]/);
 });
 
-test("workflow run records repeated stage nodes and node-id assignments", () => {
+test("workflow run records repeated stage nodes and node-id assignments", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -1214,7 +1191,7 @@ test("workflow run records repeated stage nodes and node-id assignments", () => 
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1278,7 +1255,7 @@ test("workflow run records repeated stage nodes and node-id assignments", () => 
   assert.match(assignment, /review_2 = \["reviewer"\]/);
 });
 
-test("workflow run accepts verify stage assignments without legacy verify status field", () => {
+test("workflow run accepts verify stage assignments without legacy verify status field", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -1310,7 +1287,7 @@ test("workflow run accepts verify stage assignments without legacy verify status
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",
@@ -1358,7 +1335,7 @@ test("workflow run accepts verify stage assignments without legacy verify status
   assert.match(assignment, /verify = \["verifier"\]/);
 });
 
-test("workflow file is mutually exclusive with registry workflow id", () => {
+test("workflow file is mutually exclusive with registry workflow id", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeFileSync(
@@ -1376,7 +1353,7 @@ test("workflow file is mutually exclusive with registry workflow id", () => {
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "flow",
     "run",
     "--workflow",
@@ -1394,7 +1371,7 @@ test("workflow file is mutually exclusive with registry workflow id", () => {
   assert.match(run.stderr, /--workflow and --workflow-file are mutually exclusive/);
 });
 
-test("temporary workflow run rejects unknown assigned agents before packet creation", () => {
+test("temporary workflow run rejects unknown assigned agents before packet creation", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -1425,7 +1402,7 @@ test("temporary workflow run rejects unknown assigned agents before packet creat
     ].join("\n"),
   );
 
-  const run = runCli(workspace, [
+  const run = await captureSideRuntimeCli(workspace, [
     "--config",
     config,
     "flow",

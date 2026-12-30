@@ -26,6 +26,11 @@ import { currentPacketStatus } from "./helpers/current-packet-status.js";
 
 const root = process.cwd();
 
+let sharedSidecarBundle: ReturnType<typeof bundleStudioDesktopSidecar> | undefined;
+function sidecarBundle() {
+  return (sharedSidecarBundle ??= bundleStudioDesktopSidecar({ cwd: root }));
+}
+
 test("canonical AgentMesh icon uses the approved Wedge M design", () => {
   const svg = readFileSync(
     path.join(root, "apps", "studio-desktop", "src-tauri", "icons", "agentmesh.svg"),
@@ -48,7 +53,7 @@ test("canonical AgentMesh icon uses the approved Wedge M design", () => {
 });
 
 test("studio desktop distribution wires the macOS DMG app identity and icons", () => {
-  bundleStudioDesktopSidecar({ cwd: root });
+  sidecarBundle();
   const summary = validateStudioDesktopDistribution({
     cwd: root,
     mode: "dev",
@@ -107,7 +112,7 @@ test("studio desktop distribution wires the macOS DMG app identity and icons", (
 });
 
 test("signed distribution smoke is gated by signing, notarization, and updater secrets", () => {
-  bundleStudioDesktopSidecar({ cwd: root });
+  sidecarBundle();
   const blocked = validateStudioDesktopDistribution({
     cwd: root,
     mode: "signed",
@@ -224,7 +229,7 @@ test("Tauri shell loads a bundled bootstrap page and owns only sidecar lifecycle
 });
 
 test("sidecar bundle launches with app-bundled Node and no PATH dependency", async () => {
-  const bundle = bundleStudioDesktopSidecar({ cwd: root });
+  const bundle = sidecarBundle();
   assert.equal(bundle.externalBin, "../../../dist-node/apps/studio-desktop/sidecar/agentmesh-studio-sidecar");
   assert.equal(bundle.targetTriple, "aarch64-apple-darwin");
   assert.equal(bundle.entrypointRelative, "../src/main.js");
@@ -360,7 +365,7 @@ test("sidecar bundle launches with app-bundled Node and no PATH dependency", asy
 });
 
 test("sidecar launcher resolves packaged app resources layout", () => {
-  const bundle = bundleStudioDesktopSidecar({ cwd: root });
+  const bundle = sidecarBundle();
   const workspace = mkdtempSync(path.join(tmpdir(), "agentmesh-packaged-sidecar-"));
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
@@ -409,7 +414,7 @@ test("sidecar launcher resolves packaged app resources layout", () => {
 });
 
 test("update metadata targets app-managed runtime without changing the npm CLI channel", () => {
-  bundleStudioDesktopSidecar({ cwd: root });
+  sidecarBundle();
   const summary = validateStudioDesktopDistribution({
     cwd: root,
     mode: "metadata",

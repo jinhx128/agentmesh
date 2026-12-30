@@ -282,7 +282,8 @@ test("a stop approved for an exited owner does not launch or stop any replacemen
   }
 });
 
-test("a failed stop keeps the visible client's heartbeat available for normal reconnection", async () => {
+test("a failed stop keeps the visible client's heartbeat available for normal reconnection", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
   const api = await load(), f = fixture(); let host: any, replacement: any;
   const runtime = await api.runRuntimeService({ directory: f.directory });
   try {
@@ -292,9 +293,10 @@ test("a failed stop keeps the visible client's heartbeat available for normal re
     await assert.rejects(host.stopRuntime(impact), /instance|identity|inspect/i);
     assert.equal((await api.statusRuntimeService({ directory: f.directory })).state, "absent");
     replacement = await api.runRuntimeService({ directory: f.directory });
-    await until(async () => (await api.statusRuntimeService({ directory: f.directory })).clients === 1, 25_000);
+    t.mock.timers.tick(20_000);
+    await until(async () => (await api.statusRuntimeService({ directory: f.directory })).clients === 1, 5000);
     assert.equal(host.runtimeInstanceId, replacement.endpoint.instanceId);
-  } finally { await host?.stop(); await runtime.close(); await replacement?.close(); f.cleanup(); }
+  } finally { t.mock.timers.reset(); await host?.stop(); await runtime.close(); await replacement?.close(); f.cleanup(); }
 });
 
 test("successful Desktop stop is terminal for that attachment and cannot start a heartbeat-less owner", async () => {

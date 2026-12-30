@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -10,7 +9,6 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 
 import {
   addCorrection,
@@ -19,18 +17,11 @@ import {
   loadCorrection,
   supersedeCorrection,
 } from "../packages/runtime/src/corrections/index.js";
+import { captureSideRuntimeCli } from "./helpers/cli-in-process.js";
 
-const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
 
 function makeWorkspace(): string {
   return mkdtempSync(path.join(tmpdir(), "agentmesh-corrections-"));
-}
-
-function runCli(workspace: string, args: string[]) {
-  return spawnSync(process.execPath, [cliPath, ...args], {
-    cwd: workspace,
-    encoding: "utf-8",
-  });
 }
 
 test("correction add writes a stable local record", () => {
@@ -121,11 +112,11 @@ test("correction add rejects unsafe ids and duplicate records", () => {
   );
 });
 
-test("correction add CLI writes JSON and rejects empty or unscoped corrections", () => {
+test("correction add CLI writes JSON and rejects empty or unscoped corrections", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
-  const added = runCli(workspace, [
+  const added = await captureSideRuntimeCli(workspace, [
     "correction",
     "add",
     "--id",
@@ -146,7 +137,7 @@ test("correction add CLI writes JSON and rejects empty or unscoped corrections",
   assert.equal(payload.record.scope, "docs");
   assert.match(payload.path, /\.agentmesh\/corrections\/cli-record\.toml$/);
 
-  const missingScope = runCli(workspace, [
+  const missingScope = await captureSideRuntimeCli(workspace, [
     "correction",
     "add",
     "--statement",
@@ -155,7 +146,7 @@ test("correction add CLI writes JSON and rejects empty or unscoped corrections",
   assert.equal(missingScope.status, 2);
   assert.match(missingScope.stderr, /usage: agentmesh correction add/);
 
-  const emptyStatement = runCli(workspace, [
+  const emptyStatement = await captureSideRuntimeCli(workspace, [
     "correction",
     "add",
     "--scope",
@@ -166,7 +157,7 @@ test("correction add CLI writes JSON and rejects empty or unscoped corrections",
   assert.equal(emptyStatement.status, 2);
   assert.match(emptyStatement.stderr, /usage: agentmesh correction add/);
 
-  const blankScope = runCli(workspace, [
+  const blankScope = await captureSideRuntimeCli(workspace, [
     "correction",
     "add",
     "--scope",
@@ -178,7 +169,7 @@ test("correction add CLI writes JSON and rejects empty or unscoped corrections",
   assert.match(blankScope.stderr, /scope is required and cannot be empty/);
 });
 
-test("correction list supports human and JSON output with filters", () => {
+test("correction list supports human and JSON output with filters", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
@@ -227,13 +218,13 @@ test("correction list supports human and JSON output with filters", () => {
   );
   assert.throws(() => listCorrections({ status: "archived" }, workspace));
 
-  const human = runCli(workspace, ["correction", "list", "--scope", "docs"]);
+  const human = await captureSideRuntimeCli(workspace, ["correction", "list", "--scope", "docs"]);
   assert.equal(human.status, 0, human.stderr);
   assert.match(human.stdout, /docs-active\tactive\tdocs\tDocs team\tDocs corrections are explicit\./);
   assert.match(human.stdout, /docs-old\tsuperseded\tdocs\tDocs team\tOld docs correction\./);
   assert.doesNotMatch(human.stdout, /runtime-active/);
 
-  const json = runCli(workspace, ["correction", "list", "--status", "active", "--json"]);
+  const json = await captureSideRuntimeCli(workspace, ["correction", "list", "--status", "active", "--json"]);
   assert.equal(json.status, 0, json.stderr);
   const payload = JSON.parse(json.stdout);
   assert.equal(payload.schema_version, 1);
@@ -245,7 +236,7 @@ test("correction list supports human and JSON output with filters", () => {
 
   const emptyWorkspace = makeWorkspace();
   test.after(() => rmSync(emptyWorkspace, { recursive: true, force: true }));
-  const empty = runCli(emptyWorkspace, ["correction", "list", "--json"]);
+  const empty = await captureSideRuntimeCli(emptyWorkspace, ["correction", "list", "--json"]);
   assert.equal(empty.status, 0, empty.stderr);
   assert.deepEqual(JSON.parse(empty.stdout).corrections, []);
 });
@@ -300,7 +291,7 @@ test("correction supersede keeps old records readable and prefers active records
   assert.equal(loadCorrection(old.path).statement, "Old runtime correction.");
 });
 
-test("correction supersede CLI writes replacement JSON and rejects invalid targets", () => {
+test("correction supersede CLI writes replacement JSON and rejects invalid targets", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
@@ -312,7 +303,7 @@ test("correction supersede CLI writes replacement JSON and rejects invalid targe
     },
     workspace,
   );
-  const supersede = runCli(workspace, [
+  const supersede = await captureSideRuntimeCli(workspace, [
     "correction",
     "supersede",
     "cli-old",
@@ -329,14 +320,14 @@ test("correction supersede CLI writes replacement JSON and rejects invalid targe
   assert.equal(payload.replacement.id, "cli-new");
   assert.deepEqual(payload.replacement.supersedes, ["cli-old"]);
 
-  const active = runCli(workspace, ["correction", "list", "--status", "active", "--json"]);
+  const active = await captureSideRuntimeCli(workspace, ["correction", "list", "--status", "active", "--json"]);
   assert.equal(active.status, 0, active.stderr);
   assert.deepEqual(
     JSON.parse(active.stdout).corrections.map((correction: { id: string }) => correction.id),
     ["cli-new"],
   );
 
-  const missing = runCli(workspace, [
+  const missing = await captureSideRuntimeCli(workspace, [
     "correction",
     "supersede",
     "missing",
@@ -346,7 +337,7 @@ test("correction supersede CLI writes replacement JSON and rejects invalid targe
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /correction not found: missing/);
 
-  const again = runCli(workspace, [
+  const again = await captureSideRuntimeCli(workspace, [
     "correction",
     "supersede",
     "cli-old",
