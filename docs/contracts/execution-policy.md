@@ -56,7 +56,8 @@ Config layer order is user -> project -> explicit overlay.
 
 ## Packet Fields
 
-Runs with defaults or policy record `status.json.resolved_execution_policy`:
+Every new run records `status.json.resolved_execution_policy` (defaulting
+`max_fanout_concurrency` to `2` when the config does not set it):
 
 - `source_layers`
 - `policy_hash`
@@ -83,9 +84,25 @@ Dispatch/retry/resume read `resolved_execution_policy` from packet status.
 
 - `allow_auto_dispatch = false` rejects automatic agent dispatch.
 - `max_adapter_timeout_secs` caps dispatch `--timeout-secs`.
-- `max_fanout_concurrency` limits concurrent fanout worker invocations. Fanout
-  stages with more assigned agents than the cap run pending agents in batches
-  rather than rejecting the assignment.
+- `max_fanout_concurrency` limits concurrent read-only fanout invocations.
+  New runs freeze the default (`2`) in the packet; an explicit `1` keeps fanout
+  strictly serial. Write lanes are always an exclusive barrier and do not gain
+  concurrency from this field. Legacy packets missing the resolved limit or
+  `stage_lane_modes` stay serial and write-only.
+- `stage_lane_modes` records each fanout lane as `read` or `write` at creation
+  from the configured agent's read-only profile. Uncertified adapters, `full`
+  context levels, and fallback chains with a non-read-only candidate remain
+  `write`. If dispatch resolves a lane differently at run time (for example a
+  configuration change downgrades it to `write`), it updates
+  `stage_lane_modes` and emits `stage.lane_modes_resolved`.
+- Permit wait time and adapter execution time are separate budgets: the default
+  permit wait is 300 seconds and does not consume the adapter timeout or the
+  reviewer session retry budget. Wait time is recorded as `permit_wait_ms` on
+  successful and failed attempts. A wait that exhausts its deadline is recorded
+  with `error_kind = permit_timeout`; nested or identity conflicts use
+  `resource_busy`, rather than being reported as an adapter timeout. A failed
+  post-settle output publication is recorded as `permit_timeout` /
+  `resource_busy` / `publish_failed` with its own attempt entry.
 - `max_retry_attempts` caps retries using packet `stage_timing` attempt counts.
 - `require_user_gate = true` makes run creation require `--decide current` and
   records `user_gate = true`.

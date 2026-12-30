@@ -78,6 +78,8 @@ export interface FlowRunInput {
   /** Internal resolver seam; production callers use the protected default key path. */
   hostScopeOptions?: { hmacKeyPath?: string };
   executionPolicy?: ResolvedExecutionPolicy;
+  /** Agents whose configured adapter/profile can enforce read-only fanout lanes. */
+  readOnlyCapableAgents?: ReadonlySet<string>;
   configProvenance?: ConfigProvenance;
   runtimeTiming?: RuntimeTimingInput;
   includeSpec?: boolean;

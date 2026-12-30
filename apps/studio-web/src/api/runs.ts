@@ -79,6 +79,7 @@ export interface StudioRunDetailSummary extends StudioRunSummary {
   stage_status: Record<string, StudioStageStatus>;
   stage_timing: StudioStageTimingSummary[];
   stage_assignments?: Record<string, string[]>;
+  stage_lane_modes?: Record<string, Record<string, "read" | "write">>;
   stage_invocations?: Record<string, StudioStageInvocationSummary[]>;
   stage_attempts?: Record<string, StudioStageAttemptSummary[]>;
   stage_summaries?: Record<string, StudioStageSummary[]>;
@@ -164,6 +165,8 @@ export interface StudioStageAttemptSummary {
   actual_agent?: string;
   status?: string;
   exit_code?: number | null;
+  error_kind?: string;
+  permit_wait_ms?: number;
   [key: string]: unknown;
 }
 

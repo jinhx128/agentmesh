@@ -38,6 +38,16 @@ test("unknown starting permit blocks overlapping workspace without changing evid
   await assert.rejects(api.assertNoLegacyWriters(options), /legacy|旧|reconcile/i);
   assert.deepEqual(readFileSync(file), before);
 });
+test("an active read-only claim still blocks legacy preflight because flags are not a sandbox", async t => {
+  const { api, options } = await fixture(t);
+  const value = { ...claim(options.workspace, "reserved"), mode: "read", owner: { ...processOwner(), pid: process.pid } };
+  put(path.join(options.permitDirectory, "claims", `${value.id}.json`), value);
+  const result = await api.inspectLegacyWriters(options);
+  assert.equal(result.blockers.length, 1);
+  assert.equal(result.blockers[0].source, "permit");
+  assert.equal(result.blockers[0].state, "active");
+  assert.match(result.blockers[0].reason, /只读/);
+});
 test("verified nonoverlapping permit does not prevent independent workspace use", async t => {
   const { api, root, options } = await fixture(t), other = path.join(root, "other"); mkdirSync(other);
   const value = claim(other); put(path.join(options.permitDirectory, "claims", `${value.id}.json`), value);

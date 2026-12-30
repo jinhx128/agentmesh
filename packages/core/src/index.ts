@@ -352,6 +352,7 @@ export const StageAttemptSchema = z
     completed_at: NonEmptyStringSchema.optional(),
     error: z.string().optional(),
     error_kind: z.string().optional(),
+    permit_wait_ms: z.number().int().nonnegative().optional(),
     session_mode: ReviewerSessionAttemptModeSchema.optional(),
     session_ref: NonEmptyStringSchema.optional(),
     conversation_scope_ref: NonEmptyStringSchema.optional(),
@@ -418,6 +419,7 @@ export const PacketStatusSchema = z
     summary_warning: z.string().optional(),
     stage_summaries: z.record(z.string(), z.array(StageSummarySchema)).optional(),
     stage_summary_warnings: z.record(z.string(), z.string()).optional(),
+    stage_lane_modes: z.record(z.string(), z.record(z.string(), z.enum(["read", "write"]))).optional(),
   })
   .passthrough()
   .superRefine((status, ctx) => {
@@ -451,6 +453,32 @@ export const PacketStatusSchema = z
     );
     validateExactStageRecordKeys("stage_fallbacks", status.stage_fallbacks, validStageIds, ctx);
     validateExactStageRecordKeys("stage_attempts", status.stage_attempts, validStageIds, ctx);
+    if (status.stage_lane_modes) {
+      validateExactStageRecordKeys("stage_lane_modes", status.stage_lane_modes, validStageIds, ctx);
+      for (const [stageId, lanes] of Object.entries(status.stage_lane_modes)) {
+        if (!validStageIds.has(stageId)) continue;
+        const assigned = status.stage_assignments[stageId] ?? [];
+        const assignedSet = new Set(assigned);
+        for (const lane of assigned) {
+          if (!(lane in lanes)) {
+            ctx.addIssue({
+              code: "custom",
+              message: `stage_lane_modes missing lane: ${stageId}/${lane}`,
+              path: ["stage_lane_modes", stageId, lane],
+            });
+          }
+        }
+        for (const lane of Object.keys(lanes)) {
+          if (!assignedSet.has(lane)) {
+            ctx.addIssue({
+              code: "custom",
+              message: `stage_lane_modes contains unassigned lane: ${stageId}/${lane}`,
+              path: ["stage_lane_modes", stageId, lane],
+            });
+          }
+        }
+      }
+    }
     for (const stageId of Object.keys(status.stage_summaries ?? {})) {
       if (!validStageIds.has(stageId)) {
         ctx.addIssue({

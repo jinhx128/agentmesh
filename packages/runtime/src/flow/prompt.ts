@@ -47,6 +47,7 @@ const REVIEWER_SESSION_DELTA_END = "<!-- agentmesh:reviewer-session-delta:end --
 export interface StagePromptOptions {
   reviewerSessionDelta?: boolean;
   outputPath?: string;
+  readOnly?: boolean;
 }
 
 export function buildStagePrompt(
@@ -192,7 +193,15 @@ export function buildStagePrompt(
     }
   } else if (!(node.type === "plan" && multiAgent)) {
     sections.push(
-      stageSummaryContractSection(stageSummaryArtifactFile(runDir, status, node, agentId, options.outputPath)),
+      stageSummaryContractSection(stageSummaryArtifactFile(runDir, status, node, agentId, options.outputPath), { readOnly: options.readOnly }),
+      "",
+    );
+  }
+  if (options.readOnly) {
+    sections.push(
+      "## Read-Only Lane Contract",
+      "",
+      "This lane has provider-enforced read-only workspace access and no output file. Do not modify workspace files or run write commands. Return the complete artifact content, including any required summary block at the very end, as your final response. The runtime saves that response to the assigned artifact path after this lane releases its read permit.",
       "",
     );
   }
@@ -231,7 +240,24 @@ export function withReviewerSessionDelta(prompt: string, context: string): strin
   ].join("\n");
 }
 
-export function stageSummaryContractSection(artifactFile: string): string {
+export function stageSummaryContractSection(artifactFile: string, options: { readOnly?: boolean } = {}): string {
+  if (options.readOnly) {
+    return [
+      "## Stage Summary Contract",
+      "",
+      `The runtime saves your final response as \`${artifactFile}\`. At the very end of your final response, after all stage content, append exactly one fenced JSON block with the info string \`agentmesh-stage-summary\`:`,
+      "",
+      "```agentmesh-stage-summary",
+      '{"task":"...","outcome":"...","process":"..."}',
+      "```",
+      "",
+      "- `task` (required, 1-100 characters): what this stage was asked to do.",
+      "- `outcome` (required, 1-300 characters): what this stage actually produced or concluded, not a raw excerpt.",
+      "- `process` (optional, 1-200 characters): key verification, review, or retry facts.",
+      "- Use the request's language. Include no extra fields and no text after the closing fence.",
+      "- The response must contain exactly one `agentmesh-stage-summary` block.",
+    ].join("\n");
+  }
   return [
     "## Stage Summary Contract",
     "",

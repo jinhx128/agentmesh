@@ -26,6 +26,7 @@ import {
   lookupRuntimeAdapter,
   runtimeAdapterSupportsStructuredSessions,
 } from "../packages/runtime/src/adapters/registry.js";
+import { certifyReadOnlyInvocation, isReadOnlyCapableAgent } from "../packages/runtime/src/adapters/read-only.js";
 import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 function makeWorkspace(): string {
@@ -1224,6 +1225,53 @@ function commandAgentToml(agentId: string, command: string, extraLines: string[]
     "",
   ].join("\n");
 }
+
+test("read-only invocation profiles are certified, deduplicated and never carry output files or sessions", () => {
+  const claude = prepareAdapterInvocation(builtInAgent("claude-code-cli", { context_level: "lean" }), { readOnly: true, prompt: "hi", outputFile: "/tmp/read-only-output.md" });
+  assert.equal(claude.command.filter(arg => arg === "--permission-mode").length, 1);
+  assert.equal(claude.command.filter(arg => arg === "--strict-mcp-config").length, 1);
+  assert.equal(claude.command.filter(arg => arg === "--tools").length, 1);
+  assert.deepEqual(claude.readOnlyCertificate?.tools, ["Read", "Grep", "Glob", "WebSearch", "WebFetch"]);
+  assert.equal(claude.outputFile, undefined);
+  assert.equal(claude.command.some(arg => arg.includes("read-only-output")), false);
+  const codex = prepareAdapterInvocation(
+    builtInAgent("codex-cli", { context_level: "lean", args: ["exec", "--skip-git-repo-check", "--sandbox", "workspace-write", "--full-auto"] }),
+    { readOnly: true, prompt: "hi", outputFile: "/tmp/read-only-output.md" },
+  );
+  assert.equal(codex.command.filter(arg => arg === "--sandbox").length, 1);
+  assert.equal(codex.command[codex.command.indexOf("--sandbox") + 1], "read-only");
+  assert.equal(codex.command.includes("--full-auto"), false);
+  assert.equal(codex.readOnlyCertificate?.adapter, "codex-cli");
+  const opencode = prepareAdapterInvocation(builtInAgent("opencode-cli", { context_level: "lean" }), { readOnly: true, prompt: "hi" });
+  assert.equal(opencode.command.filter(arg => arg === "--agent").length, 1);
+  assert.equal(opencode.command[opencode.command.indexOf("--agent") + 1], "plan");
+  assert.equal(opencode.readOnlyCertificate?.adapter, "opencode-cli");
+  assert.throws(
+    () => prepareAdapterSessionInvocation(builtInAgent("claude-code-cli", { context_level: "lean" }), { readOnly: true, prompt: "hi" }, { mode: "fresh" }),
+    /cannot resume provider sessions/,
+  );
+  assert.throws(
+    () => certifyReadOnlyInvocation("claude-code-cli", ["claude", "-p", "--permission-mode", "plan", "--permission-prompts", "none", "--strict-mcp-config", "--tools", "Read,Bash"], "lean"),
+    /Bash/,
+  );
+  assert.throws(
+    () => certifyReadOnlyInvocation("claude-code-cli", ["claude", "-p", "--permission-mode", "plan", "--permission-prompts", "none", "--tools", "Read"], "lean"),
+    /strict-mcp-config/,
+  );
+  assert.throws(
+    () => certifyReadOnlyInvocation("codex-cli", ["codex", "exec", "--sandbox", "workspace-write"], "lean"),
+    /sandbox read-only/,
+  );
+  assert.throws(
+    () => certifyReadOnlyInvocation("claude-code-cli", ["claude", "-p", "--permission-mode", "plan", "--permission-prompts", "none", "--strict-mcp-config", "--tools", "Read"], "full"),
+    /non-full/,
+  );
+  assert.equal(isReadOnlyCapableAgent(builtInAgent("claude-code-cli", { context_level: "full" })), false);
+  assert.equal(isReadOnlyCapableAgent(builtInAgent("claude-code-cli", {})), false);
+  assert.equal(isReadOnlyCapableAgent(builtInAgent("command", { context_level: "lean" })), false);
+  assert.equal(isReadOnlyCapableAgent(builtInAgent("antigravity-cli", { context_level: "lean" })), false);
+  assert.equal(isReadOnlyCapableAgent(builtInAgent("claude-code-cli", { context_level: "lean" })), true);
+});
 
 test("three context levels map to verified switches and unsupported adapters reject lower levels", t => {
   const home = realpathSync(makeWorkspace()); t.after(() => rmSync(home, { recursive: true, force: true }));

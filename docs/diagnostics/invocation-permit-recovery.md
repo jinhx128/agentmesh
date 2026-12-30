@@ -4,6 +4,16 @@
 它协调同一台机器上的 Room、Run、Call；不是文件系统沙箱。错误中的
 `claim`、`phase`、`owner` 和 `resources` 指明待核对记录。
 
+许可分为 `read` 和 `write` 两种模式：只读 claim 可与重叠的只读 claim 共存，
+写 claim 与任何重叠 claim 互斥；缺少 `mode` 的旧记录一律按 `write` 解释。
+只读 claim 不推进 `write-generations.json`，也不能调用
+`markWriteAttempt` 或写输出文件。多 Agent fanout 的只读 lane 可以并行持有
+各自独立的只读 claim，写 lane 仍独占工作区。只读约束来自 provider 参数而非
+沙箱，因此旧写者检查仍会把活动或结果未知的只读 claim 视为阻塞。
+许可等待默认预算为 300 秒，独立于 adapter 执行超时；等待耗时（成功与失败）
+记录为 `permit_wait_ms`。启动前的许可等待超时记录为 `permit_timeout`，
+资源冲突记录为 `resource_busy`，不会伪装成 adapter timeout。
+
 目录被移动后，旧进程仍可能通过原工作目录或已打开的句柄写入新位置。因此，
 无法回收的记录如果目录身份变化，会阻止整个登记中的新调用。不能仅凭目录
 不存在、时间已过或 owner 已退出就解除保护。`starting` 且 `process=null`
@@ -40,6 +50,10 @@ runner 为同一轮测试及其 Node 子进程提供共享的临时主目录，�
 ## 当前边界
 
 - 只对参与登记的调用及已声明的目录互斥；外部编辑器不受它管理。
+- Run 只读 lane 的工作区只读约束来自 provider 自身的只读参数与非 full 上下文档
+  （关闭 hooks/插件/MCP）；它不是 OS 沙箱，provider 仍可能写用户主目录下的
+  缓存、会话或临时文件。无受支持只读配置的 adapter、full 上下文或带 bypass
+  参数的 agent 仍按 write lane 串行。
 - Windows 保留旧 Run/Call 行为，尚未验证 POSIX 进程组能力。
 - 受管 provider 使用独立进程组。继承 stdin/stdout 已覆盖，但 `/dev/tty`、
   SIGWINCH、Ctrl-Z 等交互终端行为尚未完成真实 PTY 验证，不能承诺兼容。

@@ -1181,6 +1181,26 @@ test("contract TOML examples parse", () => {
   }
 });
 
+test("stage_lane_modes validates stage keys, assigned lanes and mode values", () => {
+  const stages = ["plan", "execute", "review", "decide"];
+  const modes = (lanes: Record<string, Record<string, string>> = {}) =>
+    Object.fromEntries(stages.map(stage => [stage, lanes[stage] ?? { current: "write" }]));
+  const valid = PacketStatusSchema.parse(packetStatus({ stage_lane_modes: modes() }));
+  assert.equal(valid.stage_lane_modes?.review.current, "write");
+  assert.throws(() => PacketStatusSchema.parse(packetStatus({
+    stage_lane_modes: { plan: { current: "write" } },
+  })), /stage_lane_modes missing stage/);
+  assert.throws(() => PacketStatusSchema.parse(packetStatus({
+    stage_lane_modes: modes({ review: { current: "write", ghost: "read" } }),
+  })), /stage_lane_modes contains unassigned lane/);
+  assert.throws(() => PacketStatusSchema.parse(packetStatus({
+    stage_lane_modes: modes({ review: {} }),
+  })), /stage_lane_modes missing lane/);
+  assert.throws(() => PacketStatusSchema.parse(packetStatus({
+    stage_lane_modes: modes({ review: { current: "admin" } }),
+  })));
+});
+
 test("README and landing page describe final workflow semantics", () => {
   const root = process.cwd();
   const readme = readFileSync(path.join(root, "README.md"), "utf-8");

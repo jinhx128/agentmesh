@@ -3,6 +3,7 @@ import { contextLevelOrDefault, isContextLevelSupported, type ContextLevel } fro
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { executeLegacyInvocationSync } from "./invocations/sync-call.js";
 import { executeLegacyInvocation, type LegacyInvocationRequest, type LegacyInvocationOutcome } from "./invocations/legacy-call.js";
+import { DEFAULT_PERMIT_WAIT_MS, InvocationPermitError, InvocationResourcePermits } from "./invocations/resource-permits.js";
 import { runWindowsCallAsync, runWindowsCallSync } from "./invocations/windows-call.js";
 import path from "node:path";
 
@@ -106,6 +107,8 @@ export interface AgentCallResult {
   timedOut?: boolean;
   structuredSessionResult?: AdapterStructuredResult;
   usage?: CallUsage;
+  /** Time spent waiting for an overlapping external permit before spawn. */
+  permitWaitMs?: number;
 }
 
 export class AgentCallError extends Error {
@@ -142,6 +145,30 @@ export function agentCallOutputFromError(
   return error instanceof AgentCallError
     ? { stdout: error.stdout, stderr: error.stderr, timedOut: error.timedOut, ...(error.usage ? { usage: error.usage } : {}) }
     : undefined;
+}
+
+/** Runtime output writes happen inside a short write permit and advance the
+ * write generation before the first side effect, even after the provider's
+ * own process permit has been released. */
+export async function writeProtectedRuntimeOutput(outputPath: string, content: string): Promise<void> {
+  const parent = path.dirname(path.resolve(outputPath));
+  const permits = new InvocationResourcePermits();
+  const permit = await permits.acquire([parent], { mode: "write", timeoutMs: DEFAULT_PERMIT_WAIT_MS });
+  try {
+    await permit.markWriteAttempt();
+    writeFileAtomic(outputPath, content);
+  } finally {
+    await permit.releaseUnspawned();
+  }
+}
+
+export function agentCallPermitError(error: unknown): InvocationPermitError | undefined {
+  let current: unknown = error;
+  for (let depth = 0; current && depth < 8; depth += 1) {
+    if (current instanceof InvocationPermitError) return current;
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return undefined;
 }
 
 export function listAdapters(): BuiltinAdapter[] {
@@ -304,9 +331,15 @@ export async function runAgentCallAsync(options: {
   attachments?: AdapterAttachment[];
   /** Opaque runtime metadata; never added to prompts, artifacts, or adapter argv. */
   idempotencyKey?: string;
+  /** Shared-read lane: provider must not receive an output file or write workspace. */
+  readOnly?: boolean;
+  /** Bound on waiting for an overlapping external permit; separate from adapter timeout. */
+  permitWaitMs?: number;
 }): Promise<AgentCallResult> {
   const signal = invocationSignal(options.signal);
   assertInvocationActive(signal);
+  if (options.readOnly && process.platform === "win32") throw new Error("read-only lane invocations are not supported on Windows");
+  if (options.readOnly && options.session) throw new Error("read-only lane invocations cannot resume provider sessions");
   if (signal && process.platform === "win32") throw new Error("cancellable agent invocations are not supported on Windows");
   if (options.agentName === "current") {
     throw new Error(
@@ -352,19 +385,25 @@ export async function runAgentCallAsync(options: {
   try {
     outcome = await executeLegacyInvocation({
       command: prepared.command, cwd, stdin: prepared.stdin, captureStdout: !options.session && prepared.captureStdout,
-      outputFile: options.session ? undefined : prepared.outputFile, deferCapturedOutput: Boolean(prepared.usageOutputFormat), timeoutMs: timeoutSecsToMs(options.timeoutSecs) ?? null,
+      outputFile: options.session || options.readOnly ? undefined : prepared.outputFile,
+      mode: options.readOnly ? "read" : "write",
+      waitTimeoutMs: options.permitWaitMs ?? DEFAULT_PERMIT_WAIT_MS,
+      deferCapturedOutput: Boolean(prepared.usageOutputFormat), timeoutMs: timeoutSecsToMs(options.timeoutSecs) ?? null,
       stdio: { stdin: prepared.stdin === undefined ? "inherit" : "pipe", stdout: "pipe", stderr: "pipe" },
     }, buildAgentProcessEnv({ ...prepared.env, ...(options.idempotencyKey ? { AGENTMESH_INTERNAL_IDEMPOTENCY_KEY: options.idempotencyKey } : {}) }, { adapterId: prepared.adapterId }), signal);
     assertInvocationActive(signal);
     if (outcome.process.cancelled) throw new Error("agent invocation cancelled");
     const { stdout, stderr, timedOut, exitCode } = outcome.process;
-    const normalized = normalizeProviderOutput({ stdout, stderr, timedOut, exitCode: exitCode ?? 1 }, prepared.usageOutputFormat, prepared.outputFile, exitCode === 0 && !timedOut && !outcome.error);
+    const normalized = normalizeProviderOutput({ stdout, stderr, timedOut, exitCode: exitCode ?? 1 }, prepared.usageOutputFormat, undefined, exitCode === 0 && !timedOut && !outcome.error);
     if (normalized.structuredOutputInvalid) throw new AgentCallError(new Error("provider produced invalid structured output"), timing(), normalized);
     if (normalized.timedOut || outcome.error) throw new AgentCallError(new Error(normalized.timedOut ? `agent invocation timed out after ${options.timeoutSecs}s` : outcome.error), timing(), normalized);
+    if (prepared.usageOutputFormat && !options.session && !options.readOnly && exitCode === 0 && !timedOut && !outcome.error && prepared.outputFile && normalized.stdout !== undefined) {
+      await writeProtectedRuntimeOutput(prepared.outputFile, normalized.stdout);
+    }
     const structuredSessionResult = options.session ? parseAdapterStructuredSessionResult(agent.adapter, { exitCode: exitCode ?? 1, stdout, stderr, timedOut }) : undefined;
     const sessionUsageFormat = adapterUsageFormat(agent.adapter);
     const sessionUsage = options.session && !normalized.usage && sessionUsageFormat ? parseUsageOutput(sessionUsageFormat, stdout ?? "").usage : undefined;
-    return { exitCode: exitCode ?? 1, timing: timing(), stdout: normalized.stdout, stderr, timedOut, ...(normalized.usage ?? sessionUsage ? { usage: normalized.usage ?? sessionUsage } : {}), ...(structuredSessionResult ? { structuredSessionResult } : {}) };
+    return { exitCode: exitCode ?? 1, timing: timing(), stdout: normalized.stdout, stderr, timedOut, ...(outcome.permitWaitMs === undefined ? {} : { permitWaitMs: outcome.permitWaitMs }), ...(normalized.usage ?? sessionUsage ? { usage: normalized.usage ?? sessionUsage } : {}), ...(structuredSessionResult ? { structuredSessionResult } : {}) };
   } catch (error) {
     // Permit preparation may throw signal.reason. Sanitize before any caller
     // can record the exception in stage attempts or logs.

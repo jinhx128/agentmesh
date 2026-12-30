@@ -45,6 +45,7 @@ import type {
   WorkflowCompatibilityInput,
 } from "./types.js";
 import { resolveDisplayTitle } from "../display-title.js";
+import { defaultExecutionPolicy, type ResolvedExecutionPolicy } from "./execution-policy.js";
 import { resolveHostScope } from "../reviewer-sessions/scope.js";
 
 type TimeoutProvenance = "cli" | "workflow_fallback" | "agent" | "system_default" | "current";
@@ -92,6 +93,13 @@ export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): P
   const assignmentResolution = resolveStageAssignments(input, stageNodes);
   const stageAssignments = assignmentResolution.assignments;
   const routingResolution = resolveExecutionRouting(input, stageNodes, stageAssignments);
+  const executionPolicy = input.executionPolicy ?? defaultExecutionPolicy();
+  const stageLaneModes = resolveStageLaneModes(
+    stageNodes,
+    stageAssignments,
+    routingResolution.fallbacks,
+    input.readOnlyCapableAgents,
+  );
   const firstStage = stageNodes[0];
   const runDir = path.join(runsDirectory(cwd), input.runId);
   const createdAt = new Date();
@@ -137,7 +145,7 @@ export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): P
     stage_nodes: stageNodes,
     ...(input.requirements?.length ? { workflow_requirements: [...input.requirements] } : {}),
     workflow_release_gate: Boolean(input.releaseGate),
-    user_gate: Boolean(input.userGate || input.executionPolicy?.require_user_gate),
+    user_gate: Boolean(input.userGate || executionPolicy.require_user_gate),
     workflow: input.workflow,
     ...(input.workflowSource ? { workflow_source: input.workflowSource } : {}),
     ...(input.contextPolicy && hasContextPolicy(input.contextPolicy)
@@ -155,9 +163,8 @@ export async function createFlowRun(input: FlowRunInput, cwd = process.cwd()): P
     ...(resolvedHostScope
       ? { resolved_host_scope: resolvedHostScope }
       : {}),
-    ...(input.executionPolicy
-      ? { resolved_execution_policy: input.executionPolicy }
-      : {}),
+    resolved_execution_policy: executionPolicy,
+    stage_lane_modes: stageLaneModes,
     ...(input.configProvenance ? { config_provenance: input.configProvenance } : {}),
     stage_status: Object.fromEntries(
       stageNodes.map((node) => [node.id, "planned" satisfies StageState]),
@@ -650,6 +657,31 @@ function assignmentToml(
   }
   lines.push("");
   return lines.join("\n");
+}
+
+function resolveStageLaneModes(
+  stageNodes: StageNode[],
+  stageAssignments: Record<string, string[]>,
+  fallbacks: Record<string, StageFallback>,
+  readOnlyCapableAgents: ReadonlySet<string> | undefined,
+): Record<string, Record<string, "read" | "write">> {
+  const modes: Record<string, Record<string, "read" | "write">> = {};
+  const eligibleTypes = new Set(["review", "plan", "decide"]);
+  for (const node of stageNodes) {
+    const agents = stageAssignments[node.id] ?? [];
+    const fallbackAgents = fallbacks[node.id]?.agents.map(candidate => candidate.agent) ?? [];
+    const laneModes: Record<string, "read" | "write"> = {};
+    for (const agent of agents) {
+      const readable = agents.length > 1
+        && eligibleTypes.has(node.type)
+        && agent !== "current"
+        && readOnlyCapableAgents?.has(agent) === true
+        && fallbackAgents.every(candidate => candidate !== "current" && readOnlyCapableAgents?.has(candidate) === true);
+      laneModes[agent] = readable ? "read" : "write";
+    }
+    modes[node.id] = laneModes;
+  }
+  return modes;
 }
 
 function resolveStageAssignments(

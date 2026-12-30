@@ -6,12 +6,12 @@ export class InvocationNotStartedError extends Error {}
  * process result alone never releases the directory for another writer. */
 export async function startResourceInvocation(options: InvocationProcessOptions & { resources?: string[];
   /** The exclusive resource this call holds; defaults to its working directory. */
-  permitResource?: string; permits?: InvocationResourcePermits; waitTimeoutMs?: number; beforePrepare?: (permit: InvocationResourcePermit) => Promise<void>; beforeSpawn?: () => void; onUnspawned?: () => void }) {
+  permitResource?: string; permitMode?: "read" | "write"; permits?: InvocationResourcePermits; waitTimeoutMs?: number; beforePrepare?: (permit: InvocationResourcePermit) => Promise<void>; beforeSpawn?: () => void; onUnspawned?: () => void }) {
   let permit: InvocationResourcePermit, cwd: string, before: { dev: number; ino: number };
   try {
     const permits = options.permits ?? new InvocationResourcePermits();
     cwd = realpathSync(options.cwd); before = lstatSync(cwd);
-    permit = await permits.acquire([options.permitResource ?? options.cwd, ...(options.resources ?? [])], { timeoutMs: options.waitTimeoutMs, signal: options.signal });
+    permit = await permits.acquire([options.permitResource ?? options.cwd, ...(options.resources ?? [])], { timeoutMs: options.waitTimeoutMs, signal: options.signal, mode: options.permitMode });
   }
   catch (error) { throw new InvocationNotStartedError(String(error), { cause: error }); }
   let process: ReturnType<typeof startInvocationProcess>;
@@ -47,7 +47,7 @@ export async function startResourceInvocation(options: InvocationProcessOptions 
   }
   const result = process.result.then(output => bindingError ? { ...output, diagnostics: { ...output.diagnostics, error: bindingError } } : output);
   return {
-    ...process, result, permit, permitId: permit.id, assertResources: () => permit.assertCurrent(),
+    ...process, result, permit, permitId: permit.id, permitWaitMs: permit.waitedMs, assertResources: () => permit.assertCurrent(),
     release: async () => {
       const result = await process.result;
       if (!bound) {

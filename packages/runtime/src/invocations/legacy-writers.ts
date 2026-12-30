@@ -9,7 +9,8 @@ import { invocationProcessGroupGone } from "./process.js";
 const Owner = z.object({ pid: z.number().int().positive(), host: z.string().min(1), start: z.string().nullable() });
 const Resource = z.object({ path: z.string().min(1), dev: z.number().int(), ino: z.number().int() });
 const Permit = z.object({ schemaVersion: z.literal(1), id: z.uuid(), owner: Owner,
-  resources: z.array(Resource).min(1).max(32), phase: z.enum(["reserved", "starting", "running", "releasing"]), process: Owner.nullable() });
+  resources: z.array(Resource).min(1).max(32), phase: z.enum(["reserved", "starting", "running", "releasing"]), process: Owner.nullable(),
+  mode: z.enum(["read", "write"]).optional() });
 const Server = z.object({ version: z.literal(1), id: z.uuid(), workspace: z.string().min(1), owner: Owner });
 export interface LegacyWriterOptions { workspace: string; permitDirectory?: string; roomServerDirectory?: string }
 export interface LegacyWriterBlocker { source: "permit" | "server" | "supervisor"; state: "active" | "unknown"; reason: string }
@@ -57,6 +58,10 @@ export async function inspectLegacyWriters(options: LegacyWriterOptions): Promis
     if (!file.endsWith(".json")) return;
     try {
       const claim = Permit.parse(readMetadata(file));
+      // A read-only claim is not an OS sandbox: it does not authorize writes,
+      // but its provider could still write outside the flags. Fail closed and
+      // treat active/unknown read claims like other unresolved executions.
+      const isReadClaim = claim.mode === "read";
       const resources: string[] = [];
       let gone = false;
       for (const resource of claim.resources) {
@@ -79,7 +84,10 @@ export async function inspectLegacyWriters(options: LegacyWriterOptions): Promis
       if (claim.phase === "reserved" && claim.process === null && owner === "dead") return;
       if (claim.process && claim.process.host === os.hostname() && process.platform !== "win32"
           && (owner === "dead" || claim.phase === "releasing") && invocationProcessGroupGone(claim.process.pid)) return;
-      add("permit", claim.phase === "starting" || owner === "unknown" ? "unknown" : "active", "旧写许可仍活动或执行结果未知，不能启用同目录新写者。");
+      add("permit", claim.phase === "starting" || owner === "unknown" ? "unknown" : "active",
+        isReadClaim
+          ? "只读执行许可仍活动或结果未知；只读约束不是沙箱，不能确认该执行不会写入。"
+          : "旧写许可仍活动或执行结果未知，不能启用同目录新写者。");
     } catch { add("permit", "unknown", "旧写许可格式、权限或目录身份无法验证。"); }
   });
   scan(options.roomServerDirectory ?? path.join(home, ".local/share/agentmesh/room-servers"), "server", file => {

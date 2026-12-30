@@ -15,6 +15,17 @@ export interface ResolvedExecutionPolicy
   policy_hash: string;
 }
 
+export const DEFAULT_FANOUT_CONCURRENCY = 2;
+export const LEGACY_FANOUT_CONCURRENCY = 1;
+
+export function defaultExecutionPolicy(): ResolvedExecutionPolicy {
+  const base = { source_layers: [] as ConfigSourceRef[], max_fanout_concurrency: DEFAULT_FANOUT_CONCURRENCY };
+  return {
+    ...base,
+    policy_hash: `sha256:${createHash("sha256").update(JSON.stringify(base)).digest("hex")}`,
+  };
+}
+
 export function resolveExecutionPolicyForRun(
   loadedConfig: LoadedAgentmeshConfig | undefined,
 ): ResolvedExecutionPolicy | undefined {
@@ -33,6 +44,7 @@ export function resolveExecutionPolicyForRun(
   ]);
   const base = {
     source_layers: sourceLayers,
+    max_fanout_concurrency: DEFAULT_FANOUT_CONCURRENCY,
     ...resolved,
   };
   return {

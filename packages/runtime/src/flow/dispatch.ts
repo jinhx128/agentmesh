@@ -17,15 +17,19 @@ import {
 import { withRunMutationLock, withRunMutationLockAsync } from "../packet/lock.js";
 import {
   agentCallOutputFromError,
+  agentCallPermitError,
   agentCallTimingFromError,
   loadAgents,
   resolveAgent,
   runAgentCallAsync,
+  writeProtectedRuntimeOutput,
   type AgentCallResult,
   type AgentCallRuntimeTiming,
 } from "../adapters.js";
 import { combineCallUsage, type CallUsage } from "../calls/usage.js";
 import { invocationAttachments } from "../attachments.js";
+import { isReadOnlyCapableAgent, type LaneAccessMode } from "../adapters/read-only.js";
+import { DEFAULT_PERMIT_WAIT_MS } from "../invocations/resource-permits.js";
 import { summarizeRunUsage } from "./usage-summary.js";
 import {
   lookupRuntimeAdapter,
@@ -49,6 +53,8 @@ import {
   adapterTimeoutSecsForDispatch,
   assertAutoDispatchAllowed,
   assertRetryAllowed,
+  fanoutConcurrencyLimit,
+  LEGACY_FANOUT_CONCURRENCY,
 } from "./execution-policy.js";
 import {
   recordReviewAgentFailure,
@@ -102,10 +108,14 @@ const FANOUT_OUTPUT_PROMPT_CONTENT_MAX_BYTES = 6_000;
 
 interface FanoutAgentResult {
   agent: string;
+  actualAgent?: string;
   outputPath: string;
   reused: boolean;
+  readOnly?: boolean;
   exitCode?: number;
   error?: unknown;
+  errorKind?: string;
+  permitWaitMs?: number;
   timing?: Partial<AgentCallRuntimeTiming>;
   usage?: CallUsage;
   stdout?: string;
@@ -118,6 +128,8 @@ interface StageAgentAttemptResult {
   actualAgent: string;
   exitCode?: number;
   error?: unknown;
+  errorKind?: string;
+  permitWaitMs?: number;
   timing?: Partial<AgentCallRuntimeTiming>;
   usage?: CallUsage;
   stdout?: string;
@@ -676,12 +688,29 @@ async function dispatchFanoutAgents(
   cwd: string,
 ): Promise<FanoutAgentResult[]> {
   const adapterTimeoutSecs = adapterTimeoutSecsForDispatch(status, options.timeoutSecs);
+  const configuredAgents = loadAgents(options.configPath, cwd);
+  const frozenModes = status.stage_lane_modes?.[stage];
+  const fallbackAgents = status.stage_fallbacks[stage]?.agents.map(candidate => candidate.agent) ?? [];
+  const canRunReadOnly = (agent: string) => {
+    const configured = configuredAgents[agent];
+    return Boolean(configured && isReadOnlyCapableAgent(configured));
+  };
+  const laneMode = (agent: string): LaneAccessMode => frozenModes?.[agent] === "read"
+    && canRunReadOnly(agent)
+    && fallbackAgents.every(canRunReadOnly)
+    ? "read"
+    : "write";
+  const concurrency = status.stage_lane_modes
+    ? (fanoutConcurrencyLimit(status) ?? LEGACY_FANOUT_CONCURRENCY)
+    : LEGACY_FANOUT_CONCURRENCY;
   const pending: Array<{
     agent: string;
     promptPath: string;
     outputPath: string;
+    mode: LaneAccessMode;
   }> = [];
   const results: FanoutAgentResult[] = [];
+  const deferredLogs: Array<{ agent: string; stdout?: string; stderr?: string }> = [];
 
   for (const agent of agents) {
     const outputPath = stageFanoutOutputPath(runDir, status, stage, agent);
@@ -706,28 +735,43 @@ async function dispatchFanoutAgents(
       });
       continue;
     }
-    const promptPath = writePrompt(runDir, stage, cwd, agent, { outputPath });
+    const mode = status.stage_lane_modes ? laneMode(agent) : "write";
+    const promptPath = writePrompt(runDir, stage, cwd, agent, { outputPath, readOnly: mode === "read" });
     protectCompletedArtifact(status, stage, outputPath);
     mkdirSync(path.dirname(outputPath), { recursive: true });
-    pending.push({ agent, promptPath, outputPath });
+    pending.push({ agent, promptPath, outputPath, mode });
   }
 
-  const settled = await mapWithConcurrency(
-    pending,
-    // These lanes all execute in cwd and are potential writers. Admit each
-    // only after the previous lane finishes, so its permit wait budget is not
-    // consumed by another lane's potentially long model invocation.
-    1,
-    async ({ agent, promptPath, outputPath }): Promise<FanoutAgentResult> => {
+  // Record the access mode actually resolved for this dispatch, so a lane
+  // downgraded to write (for example after its agent config changed) is not
+  // still advertised as read in status.json.
+  if (status.stage_lane_modes) {
+    const nextModes = { ...(status.stage_lane_modes[stage] ?? {}) };
+    let changed = false;
+    for (const item of pending) {
+      if (nextModes[item.agent] !== item.mode) { nextModes[item.agent] = item.mode; changed = true; }
+    }
+    if (changed) {
+      status.stage_lane_modes = { ...status.stage_lane_modes, [stage]: nextModes };
+      saveStatus(runDir, status);
+      appendEvent(runDir, "stage.lane_modes_resolved", {
+        stage, node_id: stage, stage_type: stageNodeForId(status, stage).type, modes: nextModes,
+      });
+    }
+  }
+
+  const runWorker = async ({ agent, promptPath, outputPath, mode }: typeof pending[number]): Promise<FanoutAgentResult> => {
+    const node = stageNodeForId(status, stage);
+    const relativeOutputPath = path.relative(runDir, outputPath).split(path.sep).join("/");
+    try {
       assertInvocationActive();
-      const node = stageNodeForId(status, stage);
-      const relativeOutputPath = path.relative(runDir, outputPath).split(path.sep).join("/");
       appendEvent(runDir, "stage.agent_started", {
         stage: node.id,
         node_id: node.id,
         stage_type: node.type,
         agent,
         path: relativeOutputPath,
+        access_mode: mode,
         exit_code: null,
         timed_out: false,
         duration_ms: null,
@@ -738,6 +782,9 @@ async function dispatchFanoutAgents(
         outputPath,
         primaryPromptPath: promptPath,
         requestedTimeoutSecs: adapterTimeoutSecs,
+        readOnly: mode === "read",
+        deferredLogs,
+        permitWaitMs: DEFAULT_PERMIT_WAIT_MS,
       });
       appendEvent(
         runDir,
@@ -749,25 +796,108 @@ async function dispatchFanoutAgents(
           agent,
           ...(attemptResult.actualAgent === agent ? {} : { actual_agent: attemptResult.actualAgent }),
           path: relativeOutputPath,
+          access_mode: mode,
           exit_code: attemptResult.exitCode ?? null,
           timed_out: attemptResult.timedOut ?? false,
+          ...(attemptResult.errorKind ? { error_kind: attemptResult.errorKind } : {}),
+          ...(attemptResult.permitWaitMs === undefined ? {} : { permit_wait_ms: attemptResult.permitWaitMs }),
           duration_ms: attemptResult.timing?.total_ms ?? null,
         },
       );
       return {
         agent,
+        actualAgent: attemptResult.actualAgent,
         outputPath,
         reused: false,
+        readOnly: mode === "read",
         exitCode: attemptResult.exitCode,
         error: attemptResult.success ? undefined : attemptResult.error,
+        errorKind: attemptResult.errorKind,
+        permitWaitMs: attemptResult.permitWaitMs,
         timing: attemptResult.timing,
         usage: attemptResult.usage,
         stdout: attemptResult.stdout,
         stderr: attemptResult.stderr,
         timedOut: attemptResult.timedOut ?? false,
       };
-    },
-  );
+    } catch (error) {
+      return {
+        agent,
+        outputPath,
+        reused: false,
+        readOnly: mode === "read",
+        error,
+        timing: agentCallTimingFromError(error),
+      };
+    }
+  };
+
+  // Read lanes run as a shared batch up to the frozen fanout limit. A write
+  // lane is an exclusive barrier: it runs alone after earlier read lanes
+  // settle, so no write permit waits behind a long model invocation.
+  const settled: FanoutAgentResult[] = [];
+  let cursor = 0;
+  while (cursor < pending.length) {
+    const item = pending[cursor]!;
+    if (item.mode === "write" || concurrency <= 1) {
+      settled.push(await runWorker(item));
+      cursor += 1;
+      continue;
+    }
+    const batch: typeof pending = [];
+    while (cursor < pending.length && pending[cursor]!.mode === "read") {
+      batch.push(pending[cursor]!);
+      cursor += 1;
+    }
+    settled.push(...await mapWithConcurrency(batch, concurrency, runWorker));
+  }
+
+  // Read-only providers cannot write final artifacts. Publish every successful
+  // in-memory answer only after all lanes settled, so no reviewer can observe
+  // another lane's partial output or raw log during the same isolated fanout
+  // stage. Read-only lane logs are buffered the same way and flushed here.
+  for (const log of deferredLogs) writeAgentLogs(runDir, stage, log.agent, log);
+  for (const result of settled) {
+    if (result.reused || !result.readOnly || result.error !== undefined || result.exitCode !== 0) continue;
+    try {
+      await writeProtectedRuntimeOutput(result.outputPath, result.stdout ?? "");
+    } catch (error) {
+      // Publication waits for a short exclusive write permit after the lane
+      // settled. Classify and record that failure instead of letting an
+      // unlabelled exception escape the stage.
+      const permitError = agentCallPermitError(error);
+      const errorKind = permitError?.code ?? "publish_failed";
+      const laneId = primaryInvocationForAgent(status, stage, result.agent)?.lane_id ?? `${stage}:${result.agent}`;
+      const prior = (loadStatus(runDir).stage_attempts[stage] ?? []).filter(attempt => attempt.lane_id === laneId).at(-1);
+      result.error = error;
+      result.errorKind = errorKind;
+      result.permitWaitMs = permitError?.waitMs;
+      result.exitCode = undefined;
+      appendEvent(runDir, "stage.agent_publish_failed", {
+        stage,
+        node_id: stage,
+        stage_type: stageNodeForId(status, stage).type,
+        agent: result.agent,
+        path: path.relative(runDir, result.outputPath).split(path.sep).join("/"),
+        error_kind: errorKind,
+        ...(permitError?.waitMs === undefined ? {} : { permit_wait_ms: permitError.waitMs }),
+      });
+      recordStageAttempt(runDir, stage, {
+        laneId,
+        primaryAgent: result.agent,
+        requestedAgent: result.agent,
+        actualAgent: prior?.actual_agent ?? result.actualAgent ?? result.agent,
+        ...(prior?.fallback_from ? { fallbackFrom: prior.fallback_from } : {}),
+        timeoutSeconds: prior?.timeout_seconds ?? null,
+        status: "failed",
+        startedAt: prior?.started_at ?? new Date().toISOString(),
+        completedAt: new Date().toISOString(),
+        errorKind,
+        error: errorMessage(error),
+        permitWaitMs: permitError?.waitMs,
+      });
+    }
+  }
 
   const settledByAgent = new Map(settled.map((result) => [result.agent, result]));
   return agents.map((agent) =>
@@ -929,6 +1059,9 @@ async function invokeStageAgentWithFallback(
     outputPath: string;
     primaryPromptPath: string;
     requestedTimeoutSecs?: number;
+    readOnly?: boolean;
+    deferredLogs?: Array<{ agent: string; stdout?: string; stderr?: string }>;
+    permitWaitMs?: number;
   },
 ): Promise<StageAgentAttemptResult> {
   const primaryInvocation = primaryInvocationForAgent(status, stage, primaryAgent);
@@ -942,6 +1075,9 @@ async function invokeStageAgentWithFallback(
     outputPath: options.outputPath,
     promptPath: options.primaryPromptPath,
     timeoutSecs: options.requestedTimeoutSecs ?? primaryInvocation?.timeout_seconds ?? undefined,
+    readOnly: options.readOnly,
+    deferredLogs: options.deferredLogs,
+    permitWaitMs: options.permitWaitMs,
   });
   assertInvocationActive();
   if (primaryResult.success) {
@@ -952,33 +1088,53 @@ async function invokeStageAgentWithFallback(
   if (policy?.mode === "terminal") {
     return primaryResult;
   }
-  const fallback = status.stage_fallbacks[stage];
-  const maxAttempts = Math.max(1, fallback?.max_attempts_per_agent ?? 1);
-  let lastResult = primaryResult;
-  for (const candidate of fallback?.agents ?? []) {
-    for (let index = 0; index < maxAttempts; index += 1) {
-      assertInvocationActive();
-      const promptPath = writePrompt(runDir, stage, options.cwd, candidate.agent, { outputPath: options.outputPath });
-      const fallbackResult = await invokeStageAgentAttempt(runDir, status, stage, {
-        configPath: options.configPath,
-        cwd: options.cwd,
-        agent: candidate.agent,
-        primaryAgent,
-        requestedAgent: candidate.agent,
-        fallbackFrom: primaryAgent,
-        laneId: `${stage}:${candidate.agent}`,
-        outputPath: options.outputPath,
-        promptPath,
-        timeoutSecs: options.requestedTimeoutSecs ?? candidate.timeout_seconds,
-      });
-      assertInvocationActive();
-      lastResult = fallbackResult;
-      if (fallbackResult.success) {
-        return fallbackResult;
+  // Failed lanes share the node-level fallback candidate list and logs. Run
+  // fallbacks one at a time after the primary batch settles or fails, even
+  // when the failed primaries were read-only lanes running in parallel.
+  return withStageFallbackLock(`${runDir}\0${stage}`, async () => {
+    const fallback = status.stage_fallbacks[stage];
+    const maxAttempts = Math.max(1, fallback?.max_attempts_per_agent ?? 1);
+    let lastResult = primaryResult;
+    for (const candidate of fallback?.agents ?? []) {
+      for (let index = 0; index < maxAttempts; index += 1) {
+        assertInvocationActive();
+        const promptPath = writePrompt(runDir, stage, options.cwd, candidate.agent, { outputPath: options.outputPath, readOnly: options.readOnly });
+        const fallbackResult = await invokeStageAgentAttempt(runDir, status, stage, {
+          configPath: options.configPath,
+          cwd: options.cwd,
+          agent: candidate.agent,
+          primaryAgent,
+          requestedAgent: candidate.agent,
+          fallbackFrom: primaryAgent,
+          laneId: `${stage}:${candidate.agent}`,
+          outputPath: options.outputPath,
+          promptPath,
+          timeoutSecs: options.requestedTimeoutSecs ?? candidate.timeout_seconds,
+          readOnly: options.readOnly,
+          deferredLogs: options.deferredLogs,
+          permitWaitMs: options.permitWaitMs,
+        });
+        assertInvocationActive();
+        lastResult = fallbackResult;
+        if (fallbackResult.success) {
+          return fallbackResult;
+        }
       }
     }
-  }
-  return lastResult;
+    return lastResult;
+  });
+}
+
+const stageFallbackLocks = new Map<string, Promise<void>>();
+async function withStageFallbackLock<T>(key: string, action: () => Promise<T>): Promise<T> {
+  const previous = stageFallbackLocks.get(key) ?? Promise.resolve();
+  const current = previous.then(action, action);
+  const barrier = current.then(() => undefined, () => undefined);
+  stageFallbackLocks.set(key, barrier);
+  void barrier.finally(() => {
+    if (stageFallbackLocks.get(key) === barrier) stageFallbackLocks.delete(key);
+  });
+  return current;
 }
 
 async function invokeStageAgentAttempt(
@@ -996,24 +1152,36 @@ async function invokeStageAgentAttempt(
     outputPath: string;
     promptPath: string;
     timeoutSecs?: number | null;
+    readOnly?: boolean;
+    deferredLogs?: Array<{ agent: string; stdout?: string; stderr?: string }>;
+    permitWaitMs?: number;
   },
 ): Promise<StageAgentAttemptResult> {
   assertInvocationActive();
   const startedAt = new Date().toISOString();
   const laneAttempt = nextLaneAttempt(runDir, stage, options.laneId);
   try {
-    const invocation = stageNodeForId(status, stage).type === "review"
-      ? await invokeReviewAgentWithSession(runDir, status, stage, { ...options, attempt: laneAttempt })
+    const nodeType = stageNodeForId(status, stage).type;
+    const invocation = nodeType === "review"
+      ? await invokeReviewAgentWithSession(runDir, status, stage, {
+        ...options,
+        attempt: laneAttempt,
+        readOnly: options.readOnly,
+        deferredLogs: options.deferredLogs,
+        permitWaitMs: options.permitWaitMs,
+      })
       : await invokeAgentForStageAsync(runDir, stage, options.agent, {
-      configPath: options.configPath,
-      cwd: options.cwd,
-      agentName: options.agent,
-      promptFile: options.promptPath,
-      outputFile: options.outputPath,
-      timeoutSecs: options.timeoutSecs ?? undefined,
+        configPath: options.configPath,
+        cwd: options.cwd,
+        agentName: options.agent,
+        promptFile: options.promptPath,
+        ...(options.readOnly ? { readOnly: true } : { outputFile: options.outputPath }),
+        timeoutSecs: options.timeoutSecs ?? undefined,
+        permitWaitMs: options.permitWaitMs ?? DEFAULT_PERMIT_WAIT_MS,
       });
-    if (stageNodeForId(status, stage).type !== "review") {
-      writeAgentLogs(runDir, stage, options.agent, invocation);
+    if (nodeType !== "review") {
+      if (options.readOnly) options.deferredLogs?.push({ agent: options.agent, stdout: invocation.stdout, stderr: invocation.stderr });
+      else writeAgentLogs(runDir, stage, options.agent, invocation);
     }
     const statusValue = invocation.exitCode === 0 ? "completed" : invocation.timedOut ? "timed_out" : "failed";
     recordStageAttempt(runDir, stage, {
@@ -1029,6 +1197,7 @@ async function invokeStageAgentAttempt(
       exitCode: invocation.exitCode,
       errorKind: invocation.exitCode === 0 ? undefined : invocation.timedOut ? "timeout" : "exit_code",
       error: invocation.exitCode === 0 ? undefined : `exit code ${invocation.exitCode}`,
+      permitWaitMs: invocation.permitWaitMs,
       usage: invocation.usage,
       session: "session" in invocation
         ? invocation.session as ReturnType<typeof reviewerSessionAttemptFields>
@@ -1040,6 +1209,7 @@ async function invokeStageAgentAttempt(
       exitCode: invocation.exitCode,
       timing: invocation.timing,
       usage: invocation.usage,
+      permitWaitMs: invocation.permitWaitMs,
       stdout: invocation.stdout,
       stderr: invocation.stderr,
       timedOut: invocation.timedOut ?? false,
@@ -1048,8 +1218,14 @@ async function invokeStageAgentAttempt(
   } catch (error) {
     const output = agentCallOutputFromError(error);
     const timing = agentCallTimingFromError(error);
-    writeAgentLogs(runDir, stage, options.agent, output);
+    const permitError = agentCallPermitError(error);
+    if (options.readOnly) {
+      options.deferredLogs?.push({ agent: options.agent, stdout: output?.stdout, stderr: output?.stderr });
+    } else {
+      writeAgentLogs(runDir, stage, options.agent, output);
+    }
     const timedOut = output?.timedOut ?? isTimeoutError(error);
+    const errorKind = permitError?.code ?? (timedOut ? "timeout" : "exception");
     recordStageAttempt(runDir, stage, {
       laneId: options.laneId,
       primaryAgent: options.primaryAgent,
@@ -1060,14 +1236,17 @@ async function invokeStageAgentAttempt(
       status: timedOut ? "timed_out" : "failed",
       startedAt,
       completedAt: new Date().toISOString(),
-      errorKind: timedOut ? "timeout" : "exception",
+      errorKind,
       error: errorMessage(error),
       usage: output?.usage,
+      permitWaitMs: permitError?.waitMs,
     });
     return {
       primaryAgent: options.primaryAgent,
       actualAgent: options.agent,
       error,
+      errorKind,
+      permitWaitMs: permitError?.waitMs,
       timing,
       usage: output?.usage,
       stdout: output?.stdout,
@@ -1091,6 +1270,9 @@ async function invokeReviewAgentWithSession(
     promptPath: string;
     timeoutSecs?: number | null;
     attempt: number;
+    readOnly?: boolean;
+    deferredLogs?: Array<{ agent: string; stdout?: string; stderr?: string }>;
+    permitWaitMs?: number;
   },
 ): Promise<AgentCallResult & { session: ReturnType<typeof reviewerSessionAttemptFields> }> {
   const agent = resolveAgent(loadAgents(options.configPath, options.cwd), options.agent);
@@ -1103,23 +1285,30 @@ async function invokeReviewAgentWithSession(
   const sessionBudgetMs = options.timeoutSecs === undefined || options.timeoutSecs === null
     ? undefined
     : Math.max(0, options.timeoutSecs * 1_000);
+  // Permit waiting is its own budget: it must not consume the adapter and
+  // reviewer-session retry budget.
+  let accumulatedPermitWaitMs = 0;
   const invokeFresh = async (context?: { timeoutSecs?: number; idempotencyKey?: string }) => {
     const result = await invokeAgentForStageAsync(runDir, stage, options.agent, {
       configPath: options.configPath,
       cwd: options.cwd,
       agentName: options.agent,
       promptFile: options.promptPath,
-      outputFile: options.outputPath,
+      ...(options.readOnly ? { readOnly: true } : { outputFile: options.outputPath }),
       timeoutSecs: context?.timeoutSecs ?? options.timeoutSecs ?? undefined,
+      permitWaitMs: options.permitWaitMs ?? DEFAULT_PERMIT_WAIT_MS,
       ...(context?.idempotencyKey ? { idempotencyKey: context.idempotencyKey } : {}),
     });
+    accumulatedPermitWaitMs += result.permitWaitMs ?? 0;
     return { exitCode: result.exitCode, outputText: result.stdout ?? "", call: result };
   };
   let lastCall: AgentCallResult | undefined;
   const reviewUsages: Array<CallUsage | null | undefined> = [];
   let usedStructuredSessionInvocation = false;
   const result = await invokeReviewerWithSession(runDir, {
-    effectiveMode: status.resolved_reviewer_session_policy?.effective_mode ?? "independent",
+    // Read-only lanes always start fresh and independent: resuming a provider
+    // session cannot be certified non-writing.
+    effectiveMode: options.readOnly ? "independent" : status.resolved_reviewer_session_policy?.effective_mode ?? "independent",
     attemptIdentity: { runId: status.run_id, laneId: options.laneId, attempt: options.attempt },
     prepareResumedPrompt: () => {
       assertInvocationActive();
@@ -1149,8 +1338,10 @@ async function invokeReviewAgentWithSession(
           agentName: options.agent,
           promptFile: options.promptPath,
           timeoutSecs: context?.timeoutSecs ?? options.timeoutSecs ?? undefined,
+          permitWaitMs: options.permitWaitMs ?? DEFAULT_PERMIT_WAIT_MS,
           session,
         });
+        accumulatedPermitWaitMs += call.permitWaitMs ?? 0;
         lastCall = call;
         reviewUsages.push(call.usage);
         const structured = call.structuredSessionResult;
@@ -1236,7 +1427,7 @@ async function invokeReviewAgentWithSession(
       jitter: (baseMs) => Math.max(1, Math.round(baseMs * (0.8 + Math.random() * 0.4))),
       remainingBudgetMs: () => sessionBudgetMs === undefined
         ? Number.POSITIVE_INFINITY
-        : Math.max(0, sessionBudgetMs - (Date.now() - sessionStartedAt)),
+        : Math.max(0, sessionBudgetMs - Math.max(0, Date.now() - sessionStartedAt - accumulatedPermitWaitMs)),
       normalizeInvocationException: (error) => {
         assertInvocationActive();
         const output = agentCallOutputFromError(error);
@@ -1250,12 +1441,15 @@ async function invokeReviewAgentWithSession(
   });
   assertInvocationActive();
   if (!usedStructuredSessionInvocation && lastCall) {
-    writeAgentLogs(runDir, stage, options.agent, lastCall);
+    if (options.readOnly) options.deferredLogs?.push({ agent: options.agent, stdout: lastCall.stdout, stderr: lastCall.stderr });
+    else writeAgentLogs(runDir, stage, options.agent, lastCall);
   }
-  if (result.outputText) writeFileAtomic(options.outputPath, result.outputText);
+  if (result.outputText && !options.readOnly) await writeProtectedRuntimeOutput(options.outputPath, result.outputText);
   const call = lastCall;
   return {
     exitCode: result.exitCode,
+    ...(options.readOnly ? { stdout: call?.stdout ?? result.outputText, ...(call?.stderr === undefined ? {} : { stderr: call.stderr }) } : {}),
+    ...(call?.permitWaitMs === undefined ? {} : { permitWaitMs: call.permitWaitMs }),
     timing: result.timing
       ? {
           config_load_ms: result.timing.config_load_ms ?? 0,
@@ -1361,6 +1555,7 @@ function recordStageAttempt(
     exitCode?: number;
     errorKind?: string;
     error?: string;
+    permitWaitMs?: number;
     session?: ReturnType<typeof reviewerSessionAttemptFields>;
     usage?: CallUsage;
   },
@@ -1387,6 +1582,7 @@ function recordStageAttempt(
         completed_at: input.completedAt,
         ...(input.exitCode === undefined ? {} : { exit_code: input.exitCode }),
         ...(input.errorKind ? { error_kind: input.errorKind } : {}),
+        ...(input.permitWaitMs === undefined ? {} : { permit_wait_ms: input.permitWaitMs }),
         ...(input.error ? { error: input.error } : {}),
         ...(input.usage ? { usage: input.usage } : {}),
         ...(input.session ? {
@@ -1455,16 +1651,24 @@ async function mapWithConcurrency<T, R>(
   const effectiveLimit = Math.max(1, Math.min(normalizedLimit || items.length, items.length));
   const results = new Array<R>(items.length);
   let nextIndex = 0;
+  let failure: unknown;
+  let failed = false;
 
   async function runNext(): Promise<void> {
-    while (nextIndex < items.length) {
+    while (!failed && nextIndex < items.length) {
       const index = nextIndex;
       nextIndex += 1;
-      results[index] = await worker(items[index]!);
+      try {
+        results[index] = await worker(items[index]!);
+      } catch (error) {
+        failed = true;
+        failure ??= error;
+      }
     }
   }
 
   await Promise.all(Array.from({ length: effectiveLimit }, () => runNext()));
+  if (failed) throw failure;
   return results;
 }
 

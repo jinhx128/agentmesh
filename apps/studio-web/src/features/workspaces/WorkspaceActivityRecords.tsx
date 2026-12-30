@@ -78,6 +78,7 @@ interface ModernStageTiming { duration_ms?: number; attempt_count?: number; star
 interface ModernStageAttempt {
   lane_id?: string; primary_agent?: string; actual_agent?: string; attempt?: number; lane_attempt?: number;
   status?: string; started_at?: string; completed_at?: string; exit_code?: number | null;
+  error_kind?: string; permit_wait_ms?: number;
   usage?: { input_total?: number | null; output_total?: number | null; cache_read?: number | null; source?: string };
 }
 interface ModernRunStatus {
@@ -85,6 +86,7 @@ interface ModernRunStatus {
   stages?: string[]; stage_nodes?: Array<{ id?: string; type?: string; occurrence?: number }>; stage_status?: Record<string, string>;
   stage_timing?: Record<string, ModernStageTiming>;
   stage_assignments?: Record<string, string[]>;
+  stage_lane_modes?: Record<string, Record<string, string>>;
   stage_attempts?: Record<string, ModernStageAttempt[]>; user_gate?: boolean;
   release_verdict?: { value?: string | null; diagnostic?: string | null } | null;
   usage_summary?: { recorded_attempts?: number; measured_attempts?: number; input_total?: number | null; output_total?: number | null; input_coverage?: string; output_coverage?: string };
@@ -985,9 +987,19 @@ function StageArtifactDrawer({ state, stageArtifacts, stageLabel, onSelect, onCl
 
 type StageAttemptFacts = {
   key: string; agent: string; attempt?: number; status?: string; durationText: string; exitCode?: number | null; usageText: string;
+  laneMode?: string; permitWaitMs?: number;
 };
 
-function stageAttemptFacts(attempt: ModernStageAttempt, index: number): StageAttemptFacts {
+function laneModeForAttempt(stageModes: Record<string, Record<string, string>> | undefined, stageId: string, attempt: ModernStageAttempt): string | undefined {
+  const lanes = stageModes?.[stageId];
+  if (!lanes) return undefined;
+  for (const agent of [attempt.actual_agent, attempt.primary_agent, attempt.lane_id]) {
+    if (agent && lanes[agent]) return lanes[agent];
+  }
+  return undefined;
+}
+
+function stageAttemptFacts(attempt: ModernStageAttempt, index: number, laneMode?: string): StageAttemptFacts {
   const agent = attempt.actual_agent || attempt.primary_agent || attempt.lane_id || "—";
   const startedAt = attempt.started_at ? Date.parse(attempt.started_at) : NaN;
   const completedAt = attempt.completed_at ? Date.parse(attempt.completed_at) : NaN;
@@ -1004,15 +1016,19 @@ function stageAttemptFacts(attempt: ModernStageAttempt, index: number): StageAtt
     usageText: typeof inputTotal === "number" && typeof outputTotal === "number"
       ? `输入 ${formatTokens(inputTotal)} Token\u00a0\u00a0输出 ${formatTokens(outputTotal)} Token`
       : "",
+    laneMode,
+    permitWaitMs: attempt.permit_wait_ms,
   };
 }
 
 function StageAttemptFactsLine({ facts, agentLabels, showAgent }: { facts: StageAttemptFacts; agentLabels: Record<string, string>; showAgent: boolean }) {
   return <div className="run-stage-attempt">
     {showAgent && <code className="run-stage-attempt-agent" title={facts.agent}>{formatAgentDisplayName(facts.agent, agentLabels)}</code>}
+    {facts.laneMode && <span className="run-stage-attempt-mode" data-mode={facts.laneMode} title={facts.laneMode === "read" ? "共享只读许可，可与其他只读 lane 并行" : "独占写入许可，与其他 lane 串行"}>{facts.laneMode === "read" ? "只读并行" : "独占写入"}</span>}
     {facts.status && <span className="run-stage-attempt-state" data-tone={statusTone(facts.status)}>{stageStatusLabel(facts.status)}</span>}
     {facts.attempt && facts.attempt > 1 && <span>第 {facts.attempt} 次尝试</span>}
     {facts.durationText && <span className="run-stage-attempt-time">耗时 {facts.durationText}</span>}
+    {facts.permitWaitMs !== undefined && facts.permitWaitMs > 0 && <span className="run-stage-attempt-time" title="启动前等待独占执行许可的耗时">等待许可 {formatDurationMs(facts.permitWaitMs)}</span>}
     {facts.exitCode !== null && facts.exitCode !== undefined && <span>退出码 {facts.exitCode}</span>}
     {facts.usageText && <span className="run-stage-attempt-usage">{facts.usageText}</span>}
   </div>;
@@ -1048,11 +1064,12 @@ function StageSummaryCard({ summary, facts, agentLabels }: { summary: ModernActi
   </div>;
 }
 
-function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stageAttempts, stageSummaries, artifacts, events, loadArtifact }: {
+function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stageLaneModes, stageAttempts, stageSummaries, artifacts, events, loadArtifact }: {
   nodes: Array<{ id: string; type: string }>;
   stageStatus?: Record<string, string>;
   stageTiming?: Record<string, ModernStageTiming>;
   stageAssignments?: Record<string, string[]>;
+  stageLaneModes?: Record<string, Record<string, string>>;
   stageAttempts?: Record<string, ModernStageAttempt[]>;
   stageSummaries?: Record<string, ModernActivitySummary[]>;
   artifacts?: RunArtifactItem[];
@@ -1216,7 +1233,7 @@ function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stage
           </div>
           {view.summaries.length > 0 ? <div className="wsc-stage-summary-list">
             {(() => {
-              const attempts = view.attempts.map((attempt, index) => stageAttemptFacts(attempt, index));
+              const attempts = view.attempts.map((attempt, index) => stageAttemptFacts(attempt, index, laneModeForAttempt(stageLaneModes, view.id, attempt)));
               const matched = new Set<number>();
               const cards = view.summaries.map((summary, summaryIndex) => {
                 let attemptIndex = -1;
@@ -1243,7 +1260,7 @@ function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stage
             {view.attempts.length > 0 && <div className="wsc-stage-summary-list">
               {view.attempts.map((attempt, attemptIndex) => <StageAttemptCard
                 key={attempt.lane_id ? `${attempt.lane_id}:${attempt.attempt ?? attemptIndex}` : String(attemptIndex)}
-                facts={stageAttemptFacts(attempt, attemptIndex)}
+                facts={stageAttemptFacts(attempt, attemptIndex, laneModeForAttempt(stageLaneModes, view.id, attempt))}
                 agentLabels={agentLabels}
               />)}
             </div>}
@@ -1850,6 +1867,7 @@ function LegacyRunDetail({ client, detail, action }: { client: StudioApiClient; 
         stageStatus={run.stage_status}
         stageTiming={timing}
         stageAssignments={run.stage_assignments}
+        stageLaneModes={run.stage_lane_modes}
         stageAttempts={stageAttempts}
         stageSummaries={run.stage_summaries}
         artifacts={legacyArtifacts}
@@ -2005,6 +2023,7 @@ function ModernRecordDetail({ client, record, detail, action }: { client: Studio
         stageStatus={status?.stage_status}
         stageTiming={status?.stage_timing}
         stageAssignments={status?.stage_assignments}
+        stageLaneModes={status?.stage_lane_modes}
         stageAttempts={status?.stage_attempts}
         stageSummaries={status?.stage_summaries}
         artifacts={artifacts}

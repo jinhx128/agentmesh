@@ -8,6 +8,7 @@ import {
   type ReviewSessionMode,
 } from "@agentmesh/core";
 import { normalizeAgents } from "@agentmesh/runtime/src/adapters.js";
+import { isReadOnlyCapableAgent } from "@agentmesh/runtime/src/adapters/read-only.js";
 import { configProvenanceForRun, loadConfig, loadConfigWithSources } from "@agentmesh/runtime/src/config.js";
 import { resolveExecutionPolicyForRun } from "@agentmesh/runtime/src/flow/execution-policy.js";
 import {
@@ -117,7 +118,7 @@ async function createRun(args: string[], configPath?: string): Promise<number> {
       workflowCompatibility: workflowSource ? workflowCompatibilityForRun(workflow) : undefined, stages: expanded.stages,
       workflowFailurePolicy: workflow.failurePolicy, workflowFallback: workflow.fallback,
       agentTimeoutSeconds: agentTimeoutsForConfig(resolvedConfig), timeoutSeconds: optionalInteger(args, "--timeout-seconds"),
-      configuredAgentIds: configuredAgentIdsForConfig(resolvedConfig), contextFiles: optionValues(args, "--context-file"),
+      configuredAgentIds: configuredAgentIdsForConfig(resolvedConfig), readOnlyCapableAgents: readOnlyCapableAgentsForConfig(resolvedConfig), contextFiles: optionValues(args, "--context-file"),
       attachmentFiles: optionValues(args, "--file"),
       attachmentIds: optionValues(args, "--attachment"),
       diffFile: optionValue(args, "--diff-file"), verificationFile: optionValue(args, "--verification-file"),
@@ -268,6 +269,13 @@ function resolveReviewerSessionRunInput(args: string[], workflowMode: ReviewSess
 
 function configuredAgentIdsForConfig(resolvedConfig: ReturnType<typeof loadConfigWithSources> | undefined): ReadonlySet<string> {
   return new Set(resolvedConfig ? Object.values(normalizeAgents(resolvedConfig.config)).map(agent => agent.id) : []);
+}
+
+function readOnlyCapableAgentsForConfig(resolvedConfig: ReturnType<typeof loadConfigWithSources> | undefined): ReadonlySet<string> {
+  if (!resolvedConfig) return new Set();
+  return new Set(Object.values(normalizeAgents(resolvedConfig.config))
+    .filter(agent => isReadOnlyCapableAgent(agent))
+    .map(agent => agent.id));
 }
 
 function agentTimeoutsForConfig(resolvedConfig: ReturnType<typeof loadConfigWithSources> | undefined): Record<string, number> {

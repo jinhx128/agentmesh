@@ -2,13 +2,15 @@ import { closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, 
 import path from "node:path";
 import { startResourceInvocation } from "./resource-invocation.js";
 import type { InvocationProcessResult } from "./process.js";
-import { InvocationResourcePermits } from "./resource-permits.js";
+import { DEFAULT_PERMIT_WAIT_MS, InvocationResourcePermits } from "./resource-permits.js";
 import { registerInvocationTermination } from "./termination.js";
 import { createTerminalBridge } from "./terminal-bridge.js";
 
 export interface LegacyInvocationRequest {
   command: string[]; cwd: string; stdin?: string; outputFile?: string;
   captureStdout: boolean; timeoutMs: number | null;
+  /** Read-only claims share the workspace; write claims are exclusive. */
+  mode?: "read" | "write";
   /** Leave stdout in memory for adapter text normalization after process exit. */
   deferCapturedOutput?: boolean;
   permitDirectory?: string;
@@ -20,6 +22,7 @@ export interface LegacyInvocationRequest {
 export interface LegacyInvocationOutcome {
   process: InvocationProcessResult;
   firstOutputMs?: number;
+  permitWaitMs?: number;
   error?: string;
 }
 
@@ -29,7 +32,7 @@ export interface LegacyInvocationOutcome {
 export async function executeLegacyInvocation(request: LegacyInvocationRequest, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<LegacyInvocationOutcome> {
   let output: string | undefined;
   const resources: string[] = [];
-  if (request.outputFile) {
+  if (request.outputFile && request.mode !== "read") {
     const source = path.resolve(request.outputFile), parent = realpathSync(path.dirname(source));
     assertOutputFile(source);
     output = path.join(parent, path.basename(source)); resources.push(parent);
@@ -46,7 +49,7 @@ export async function executeLegacyInvocation(request: LegacyInvocationRequest, 
     timeoutMs: request.timeoutMs, maxOutputBytes: 8 * 1024 * 1024, stdio: request.stdio,
     terminal: terminal?.terminal,
     signal: AbortSignal.any([termination.signal, ...(signal ? [signal] : []), ...(terminal ? [terminal.signal] : [])]),
-    resources, waitTimeoutMs: request.waitTimeoutMs ?? 300000, permits,
+    resources, waitTimeoutMs: request.waitTimeoutMs ?? DEFAULT_PERMIT_WAIT_MS, permits, permitMode: request.mode ?? "write",
     beforeSpawn: () => {
       if (request.outputFile && output) {
         if (realpathSync(path.dirname(path.resolve(request.outputFile))) !== path.dirname(output)) throw new Error("invocation output directory changed");
@@ -84,7 +87,7 @@ export async function executeLegacyInvocation(request: LegacyInvocationRequest, 
     catch (failure) { error ??= `terminal restoration failed: ${String(failure)}`; }
     finally { if (!(await call.release())) error ??= "agent invocation stop remains unconfirmed; resource permit retained"; }
   }
-  return { process: result, ...(firstOutputMs === undefined ? {} : { firstOutputMs }), ...(error ? { error } : {}) };
+  return { process: result, permitWaitMs: call.permitWaitMs, ...(firstOutputMs === undefined ? {} : { firstOutputMs }), ...(error ? { error } : {}) };
   } finally { try { terminal?.close(); } finally { termination.release(); } }
 }
 

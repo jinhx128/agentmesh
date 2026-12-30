@@ -165,11 +165,31 @@ Default fanout visibility is isolated:
   only for its own agent id and adapter-specific budget.
 - Agents do not see other agents' raw output during the same fanout stage.
 - Review, verify, plan, and decide fanout prompt snapshots are all written
-  before worker invocation starts, and the workers are then invoked
-  up to `status.json.resolved_execution_policy.max_fanout_concurrency` when it
-  is set. If the policy is absent, AgentMesh starts all pending fanout workers.
-  Plan and decide still run a single synthesis controller after candidate
-  workers settle.
+  before worker invocation starts. New runs freeze `stage_lane_modes` and
+  `resolved_execution_policy.max_fanout_concurrency` (default `2`).
+- Lanes whose configured adapter has a provider-enforced read-only profile
+  (non-`full` context level, no bypass flags, no output-file argument) in
+  review, plan, and decide run in shared batches
+  up to the frozen concurrency limit under shared read permits. They receive
+  provider read-only flags, no output file, and return their complete
+  artifact content in their final response; the runtime publishes every
+  successful response into its own output slot, and buffers each read-only
+  lane's stdout/stderr log, until all lanes settle, so one reviewer never sees
+  another lane's output or raw log before the stage completes. The final
+  provider command is re-certified right before launch (plan/read-only
+  permission flags, non-writing Claude tools, no MCP/plugin/bypass switches);
+  a command that fails certification is never spawned. Read-only review lanes
+  always run fresh and independent: they never resume a provider session or use
+  structured session output, and their attempts record `session_mode = fresh`.
+  A failed post-settle publication is classified (`permit_timeout`,
+  `resource_busy`, or `publish_failed`) and recorded as a failed attempt.
+- Write lanes are an exclusive barrier: they run one at a time after earlier
+  read lanes settle, so no write permit waits behind a long model call.
+  `execute` still rejects multi-agent fanout, and `verify` stays serial unless
+  its lanes are explicitly certified read-only (currently it is not).
+- Packets created before `stage_lane_modes` existed stay write-only and serial
+  even if they recorded a concurrency policy. Plan and decide still run a
+  single synthesis controller after candidate workers settle.
 
 A workflow may later opt into serial visibility only by making that policy
 explicit in the workflow contract and prompt.

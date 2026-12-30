@@ -13,6 +13,7 @@ import { lookupRuntimeAdapter } from "./registry.js";
 import type { AdapterSessionDirective, AdapterStructuredResult } from "./session.js";
 import type { UsageOutputFormat } from "../calls/usage.js";
 import { isNativeImageAttachment, type AdapterAttachment } from "../attachments.js";
+import { certifyReadOnlyInvocation, readOnlyInvocationArgs, sanitizeReadOnlyArgs, type ReadOnlyCertificate } from "./read-only.js";
 
 export interface AdapterInvocationAgent {
   id: string;
@@ -37,6 +38,7 @@ export interface AdapterInvocationOptions {
   outputFile?: string;
   workspace?: string;
   attachments?: AdapterAttachment[];
+  readOnly?: boolean;
 }
 
 export interface PreparedAdapterInvocation {
@@ -48,6 +50,8 @@ export interface PreparedAdapterInvocation {
   captureStdout: boolean;
   nonInteractive: boolean;
   usageOutputFormat?: UsageOutputFormat;
+  /** Present only for certified read-only lane invocations. */
+  readOnlyCertificate?: ReadOnlyCertificate;
 }
 
 export function prepareAdapterPluginSessionInvocation(
@@ -77,6 +81,7 @@ export function prepareAdapterSessionInvocation(
   options: AdapterInvocationOptions,
   session: AdapterSessionDirective,
 ): PreparedAdapterInvocation {
+  if (options.readOnly) throw new Error("read-only invocations cannot resume provider sessions");
   const adapter = lookupRuntimeAdapter(agent.adapter);
   if (
     adapter.capabilities.supports_resume !== true
@@ -144,26 +149,33 @@ export function prepareAdapterInvocation(
 ): PreparedAdapterInvocation {
   const metadata = lookupRuntimeAdapter(agent.adapter);
   const agentEnv = prepareAdapterEnvironment(agent);
-  const restriction = contextLevelInvocation(metadata.id, agent.context_level ?? "full", agent.args, agentEnv, options.workspace);
+  const effectiveOptions = options.readOnly ? { ...options, outputFile: undefined } : options;
+  const effectiveAgent = options.readOnly ? { ...agent, args: sanitizeReadOnlyArgs(metadata.id, agent.args) } : agent;
+  if (options.readOnly && metadata.id === "command") throw new Error("command adapter has no read-only invocation profile");
+  const restriction = contextLevelInvocation(metadata.id, effectiveAgent.context_level ?? "full", effectiveAgent.args, agentEnv, options.workspace);
   const prepared =
     metadata.id === "command"
-      ? prepareCommandInvocation(agent, options)
-      : prepareAiCliInvocation(agent, metadata.id, options, restriction.args, agent.context_level ?? "full");
-  if (agent.output_file_arg && options.outputFile) {
-    prepared.command.push(agent.output_file_arg, options.outputFile);
+      ? prepareCommandInvocation(effectiveAgent, effectiveOptions)
+      : prepareAiCliInvocation(effectiveAgent, metadata.id, effectiveOptions, restriction.args, effectiveAgent.context_level ?? "full");
+  if (effectiveAgent.output_file_arg && effectiveOptions.outputFile && !options.readOnly) {
+    prepared.command.push(effectiveAgent.output_file_arg, effectiveOptions.outputFile);
     // Custom file-output contracts cannot be reinterpreted as structured events.
     prepared.usageOutputFormat = undefined;
   }
   const env = Object.keys(restriction.env).length ? { ...agentEnv, ...restriction.env } : agentEnv;
+  const readOnlyCertificate = options.readOnly
+    ? certifyReadOnlyInvocation(metadata.id, prepared.command, effectiveAgent.context_level ?? "full")
+    : undefined;
   return {
     adapterId: metadata.id,
     command: prepared.command,
     env,
     stdin: prepared.stdin,
-    outputFile: options.outputFile,
+    outputFile: effectiveOptions.outputFile,
     captureStdout: Boolean(options.outputFile && !agent.output_file_arg),
     nonInteractive: metadata.capabilities.supports_non_interactive === true,
     ...(prepared.usageOutputFormat ? { usageOutputFormat: prepared.usageOutputFormat } : {}),
+    ...(readOnlyCertificate ? { readOnlyCertificate } : {}),
   };
 }
 
@@ -237,7 +249,7 @@ function prepareAiCliInvocation(
     throw new Error(`agent ${agent.id}: model is required for ${adapterId}`);
   }
   const command = [agent.command, ...agent.args, ...modelArgs(adapterId, agent), ...contextArgs];
-  if (adapterId === "claude-code-cli" && contextLevel !== "full") command.push(...claudeCallTools(agent.args, contextLevel));
+  if (adapterId === "claude-code-cli" && contextLevel !== "full" && !options.readOnly) command.push(...claudeCallTools(agent.args, contextLevel));
   let usageOutputFormat: UsageOutputFormat | undefined;
   if (options.collectUsage === false) {
     // Callers explicitly opting out keep the original plain-text contract.
@@ -251,6 +263,7 @@ function prepareAiCliInvocation(
     command.push("--format", "json");
     usageOutputFormat = "opencode-json";
   }
+  if (options.readOnly) command.push(...readOnlyInvocationArgs(adapterId, contextLevel));
   appendNativeAttachmentArgs(adapterId, command, options.attachments, true);
   const prompt = readPrompt(options.promptFile, options.prompt);
   if (adapterId === "antigravity-cli") {

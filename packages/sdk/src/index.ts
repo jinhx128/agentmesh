@@ -293,6 +293,7 @@ export interface AgentMeshRunSummary {
   stage_status: Record<string, StageState>;
   stage_timing: AgentMeshStageTimingSummary[];
   stage_assignments?: Record<string, string[]>;
+  stage_lane_modes?: Record<string, Record<string, "read" | "write">>;
   stage_invocations?: Record<string, Array<Record<string, unknown>>>;
   stage_failure_policies?: Record<string, Record<string, unknown>>;
   stage_fallbacks?: Record<string, Record<string, unknown>>;
@@ -1318,6 +1319,7 @@ function stageNodeSummaries(value: unknown): AgentMeshStageNodeSummary[] {
 function stageExecutionFacts(status: Record<string, unknown>): Partial<AgentMeshRunSummary> {
   return {
     ...recordIfPresent("stage_assignments", stringArrayRecord(status.stage_assignments)),
+    ...recordIfPresent("stage_lane_modes", stageLaneModes(status.stage_lane_modes)),
     ...recordIfPresent("stage_invocations", recordArrayMap(status.stage_invocations)),
     ...recordIfPresent("stage_failure_policies", recordMap(status.stage_failure_policies)),
     ...recordIfPresent("stage_fallbacks", recordMap(status.stage_fallbacks)),
@@ -1335,6 +1337,18 @@ function recordIfPresent<T extends Record<string, unknown>>(
   value: T,
 ): Partial<AgentMeshRunSummary> {
   return Object.keys(value).length > 0 ? { [key]: value } : {};
+}
+
+function stageLaneModes(value: unknown): Record<string, Record<string, "read" | "write">> {
+  const output: Record<string, Record<string, "read" | "write">> = {};
+  for (const [stage, lanes] of Object.entries(recordMap(value))) {
+    const modes: Record<string, "read" | "write"> = {};
+    for (const [agent, mode] of Object.entries(lanes)) {
+      if (mode === "read" || mode === "write") modes[agent] = mode;
+    }
+    if (Object.keys(modes).length > 0) output[stage] = modes;
+  }
+  return output;
 }
 
 function stringArrayRecord(value: unknown): Record<string, string[]> {

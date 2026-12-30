@@ -10,11 +10,29 @@ import { invocationProcessGroupGone } from "./process.js";
 
 const Owner = z.strictObject({ pid: z.number().int().positive(), host: z.string().min(1), start: z.string().nullable() });
 const Resource = z.strictObject({ path: z.string().min(1), dev: z.number().int(), ino: z.number().int() });
+export type PermitMode = "read" | "write";
+/** Default permit wait budget, independent of the adapter execution timeout. */
+export const DEFAULT_PERMIT_WAIT_MS = 300_000;
 const Claim = z.strictObject({
   schemaVersion: z.literal(1), id: z.uuid(), owner: Owner, resources: z.array(Resource).min(1).max(32),
   createdAt: z.iso.datetime(), phase: z.enum(["reserved", "starting", "running", "releasing"]), process: Owner.nullable(),
+  mode: z.enum(["read", "write"]).optional(),
 }).refine(c => (["running", "releasing"].includes(c.phase)) === (c.process !== null));
 type Claim = z.infer<typeof Claim>;
+const claimMode = (claim: Pick<Claim, "mode">): PermitMode => claim.mode ?? "write";
+
+/** A permit wait failed before the provider started. The runtime keeps this
+ * separate from adapter execution timeouts so callers can report the truth. */
+export class InvocationPermitError extends Error {
+  readonly code: "permit_timeout" | "resource_busy";
+  readonly waitMs: number;
+  constructor(code: "permit_timeout" | "resource_busy", message: string, waitMs: number) {
+    super(message);
+    this.name = "InvocationPermitError";
+    this.code = code;
+    this.waitMs = waitMs;
+  }
+}
 type Resource = z.infer<typeof Resource>;
 const Generations = z.strictObject({ schemaVersion: z.literal(1), epoch: z.uuid(), writes: z.array(z.strictObject({ id: z.uuid(), resources: z.array(Resource).min(1).max(32) })).max(4096) });
 export const PermitRecoveryInput = z.strictObject({ id: z.uuid(), expectedHash: z.string().regex(/^[a-f0-9]{64}$/), requestId: z.uuid(), evidence: z.string().trim().min(1).max(2000) });
@@ -44,6 +62,9 @@ function assertResources(resources: Resource[]) {
 }
 export interface InvocationResourcePermit {
   readonly id: string;
+  readonly mode: PermitMode;
+  /** Time spent waiting for overlapping claims before this permit was granted. */
+  readonly waitedMs: number;
   readonly resources: readonly string[];
   assertCurrent(): void;
   /** Only while no provider can still write: bind review evidence to this value. */
@@ -193,9 +214,11 @@ export class InvocationResourcePermits {
     return true;
   }
 
-  async acquire(resources: string[], options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<InvocationResourcePermit> {
+  async acquire(resources: string[], options: { timeoutMs?: number; signal?: AbortSignal; mode?: PermitMode } = {}): Promise<InvocationResourcePermit> {
     if (process.platform === "win32") throw new Error("invocation resource process groups are not verified on Windows");
     const timeoutMs = options.timeoutMs ?? 30000;
+    const mode = options.mode ?? "write";
+    const waitStartedAt = performance.now();
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || resources.length < 1 || resources.length > 32) throw new Error("invalid invocation resource permit request");
     const original = [...new Set(resources.map(p => path.resolve(p)))];
     const aliases = original.map(requested => ({ requested, resource: identity(realpathSync(requested)) }));
@@ -218,10 +241,11 @@ export class InvocationResourcePermits {
     }
     const touchesScope = (resource: Resource) => ancestorIdentities.has(`${resource.dev}:${resource.ino}`)
       || scope.some(entry => contains(resource.path, entry.path) || contains(entry.path, resource.path));
-    const claim: Claim = { schemaVersion: 1, id: randomUUID(), owner: processOwner(), resources: scope, phase: "reserved", process: null, createdAt: new Date().toISOString() };
+    const claim: Claim = { schemaVersion: 1, id: randomUUID(), owner: processOwner(), resources: scope, phase: "reserved", process: null, createdAt: new Date().toISOString(), ...(mode === "read" ? { mode: "read" as const } : {}) };
     const deadline = performance.now() + timeoutMs;
     let waitMs = 25;
-    const checkDeadline = () => { if (timeoutMs > 0 && performance.now() >= deadline) throw new Error("invocation resource is busy; acquisition deadline exceeded"); };
+    const waitElapsed = () => Math.max(0, Math.round(performance.now() - waitStartedAt));
+    const checkDeadline = () => { if (timeoutMs > 0 && performance.now() >= deadline) throw new InvocationPermitError("permit_timeout", "invocation resource is busy; acquisition deadline exceeded", waitElapsed()); };
     const checkResources = () => {
       assertResources(canonical);
       for (const { requested, resource } of aliases) {
@@ -245,11 +269,15 @@ export class InvocationResourcePermits {
           // these resources needs its identity checked and reconciled.
           if (!existing.resources.some(touchesScope)) continue;
           try { assertResources(existing.resources); }
-          catch (error) { throw new Error(`${String(error)}; claim=${existing.id}; phase=${existing.phase}; owner=${existing.owner.pid}; resources=${JSON.stringify(existing.resources.map(resource => resource.path))}; see docs/diagnostics/invocation-permit-recovery.md`); }
+          catch (error) { throw new InvocationPermitError("resource_busy", `${String(error)}; claim=${existing.id}; phase=${existing.phase}; owner=${existing.owner.pid}; resources=${JSON.stringify(existing.resources.map(resource => resource.path))}; see docs/diagnostics/invocation-permit-recovery.md`, waitElapsed()); }
           // A provider may call the CLI, but that cannot delegate its live
-          // write permit. Reject instead of waiting for the parent that waits
-          // for us. This hint only denies; it never grants or releases access.
-          if ((process.env.AGENTMESH_PARENT_RESOURCE_PERMIT ?? "").split(",").includes(existing.id)) throw new Error("nested invocation overlaps an ancestor resource; finish the parent before dispatching a child");
+          // permit. Reject instead of waiting for the parent that waits for
+          // us. This hint only denies; it never grants or releases access.
+          if ((process.env.AGENTMESH_PARENT_RESOURCE_PERMIT ?? "").split(",").includes(existing.id)) throw new InvocationPermitError("resource_busy", "nested invocation overlaps an ancestor resource; finish the parent before dispatching a child", waitElapsed());
+          // Read claims may coexist only with other read claims. A write request
+          // conflicts with every overlapping claim; an old claim without mode is
+          // a write claim.
+          if (mode === "read" && claimMode(existing) === "read") continue;
           blocked = true;
         }
         if (blocked) return false;
@@ -259,8 +287,8 @@ export class InvocationResourcePermits {
         if (!publishStorageFile(this.file(claim.id), JSON.stringify(claim))) throw new Error("invocation permit identity collision");
         return true;
       }, timeoutMs === 0 ? 5000 : Math.max(50, Math.min(5000, deadline - performance.now())));
-      if (acquired) return this.handle(claim, checkResources);
-      if (performance.now() >= deadline) throw new Error("invocation resource is busy; existing execution must finish or be reconciled");
+      if (acquired) return this.handle(claim, checkResources, waitElapsed());
+      if (performance.now() >= deadline) throw new InvocationPermitError("permit_timeout", "invocation resource is busy; existing execution must finish or be reconciled", waitElapsed());
       await delay(Math.min(waitMs, Math.max(1, deadline - performance.now())), undefined, { signal: options.signal });
       waitMs = Math.min(waitMs * 2, 1000);
     }
@@ -318,11 +346,13 @@ export class InvocationResourcePermits {
     try { replaceStorageFile(temporary, path.join(this.directory, "write-generations.json")); }
     catch (error) { try { unlinkSync(temporary); } catch {} throw error; }
   }
-  private handle(initial: Claim, checkResources: () => void): InvocationResourcePermit {
+  private handle(initial: Claim, checkResources: () => void, waitedMs: number): InvocationResourcePermit {
     let released = false;
     const owned = () => {
       const current = this.read(initial.id);
-      if (JSON.stringify(current.owner) !== JSON.stringify(initial.owner) || JSON.stringify(current.resources) !== JSON.stringify(initial.resources)) throw new Error("invocation permit ownership changed");
+      if (JSON.stringify(current.owner) !== JSON.stringify(initial.owner)
+        || JSON.stringify(current.resources) !== JSON.stringify(initial.resources)
+        || claimMode(current) !== claimMode(initial)) throw new Error("invocation permit ownership changed");
       return current;
     };
     const quiescent = () => {
@@ -333,19 +363,23 @@ export class InvocationResourcePermits {
       return current;
     };
     return {
-      id: initial.id, resources: Object.freeze(initial.resources.map(r => r.path)),
+      id: initial.id, mode: claimMode(initial), waitedMs, resources: Object.freeze(initial.resources.map(r => r.path)),
       assertCurrent: () => { this.assertRegistry(); if (released) throw new Error("invocation permit was released"); checkResources(); owned(); },
       checkpointToken: () => {
         const current = quiescent(), history = this.generations();
         const writes = history.writes.filter(write => write.resources.some(a => current.resources.some(b => overlap(a, b)))).map(write => write.id);
         return createHash("sha256").update(JSON.stringify({ epoch: history.epoch, resources: current.resources, writes })).digest("hex");
       },
-      markWriteAttempt: () => this.mutate(() => { const current = quiescent(); this.recordWrite(current.resources); }),
+      markWriteAttempt: () => this.mutate(() => {
+        const current = quiescent();
+        if (claimMode(current) === "read") throw new Error("read-only invocation permit cannot record a write attempt");
+        this.recordWrite(current.resources);
+      }),
       prepareSpawn: () => this.mutate(() => {
         if (released) throw new Error("invocation permit was released");
         checkResources(); const current = owned();
         if (current.phase !== "reserved") throw new Error("invocation permit already prepared for spawn");
-        this.recordWrite(current.resources);
+        if (claimMode(current) === "write") this.recordWrite(current.resources);
         this.update({ ...current, phase: "starting" });
       }),
       bindProcess: pid => this.mutate(() => {
