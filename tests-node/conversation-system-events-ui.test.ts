@@ -77,6 +77,31 @@ test("quiet reconnect history backfills across invisible pages, preserving manua
   assert.deepEqual(earlier.history.entries.map(e => e.position), [1,2]);
 });
 
+test("initial history backfills the hole between a pinned editable message and the latest page before rendering replies", async () => {
+  const root = { id: "root", sequence: 1, text: "写代码优先用谁呢？", status: "succeeded", addressedParticipantIds: ["a"] };
+  const reply = { id: "reply", sequence: 2, text: "协作小结", senderParticipantId: "a", status: "succeeded", addressedParticipantIds: ["a"], executionId: "x" };
+  const rows: any[] = [
+    { type: "message", position: 1, message: root },
+    { type: "message", position: 2, message: reply },
+    ...Array.from({ length: 60 }, (_, i) => ({ type: "system", position: i + 3, event: { sequence: i + 1, kind: "queue.frozen", payload: { reason: "service_restart" }, notice: { actor: "desktop" } } })),
+  ];
+  // 80 raw entries: pinned root at 1 plus the last 19 housekeeping entries (62..80).
+  rows.push(...Array.from({ length: 18 }, (_, i) => ({ type: "system", position: i + 63, event: { sequence: i + 61, kind: "queue.frozen", payload: { reason: "service_restart" }, notice: { actor: "desktop" } } })));
+  const cursors: number[] = [];
+  const client: any = { getJson: async (url: string) => {
+    const before = Number(new URL(url, "http://test").searchParams.get("before") ?? 81);
+    cursors.push(before);
+    if (before === 81) return { entries: [rows[0], ...rows.slice(-19)], messages: [root], nextBefore: 62, hasMore: true };
+    const end = before - 1, start = Math.max(0, end - 20), page = rows.slice(start, end);
+    return { entries: page, messages: page.filter((entry: any) => entry.type === "message").map((entry: any) => entry.message), nextBefore: page[0]?.position ?? before, hasMore: start > 0 };
+  } };
+  const { readChatHistory } = await import("../apps/studio-web/src/features/workspaces/connection.js");
+  const { history } = await readChatHistory(client, "w", "c", () => true);
+  assert.deepEqual(cursors, [81, 62, 42, 22], "keeps loading until the pinned message connects to the latest page");
+  assert.deepEqual(history.entries.map(entry => entry.type === "message" ? entry.message.id : entry.event.kind), ["root", "reply"]);
+  assert.deepEqual(history.messages.map(message => message.id), ["root", "reply"]);
+});
+
 test("question answers are not repeated in the conversation timeline", async () => {
   const rows = [
     { position: 1, type: 'system', event: { sequence: 1, kind: 'conversation.question.answer', notice: { actor: 'desktop' } } },

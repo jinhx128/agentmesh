@@ -411,6 +411,9 @@ test("agentmesh call records adapter failures and timeouts", async () => {
   assert.equal(failedCall.exit_code, 7);
   assert.equal(failedCall.error_kind, "adapter_error");
   assert.match(failedCall.error_summary ?? "", /adapter failed/);
+  assert.equal(failedCall.summary?.origin, "runtime");
+  assert.equal(failedCall.summary?.status, "failed");
+  assert.equal(failedCall.summary?.outcome, "未产出：退出码 7");
   assert.match(readFileSync(path.join(workspace, ".agentmesh", "calls", failedCall.id, "stderr.txt"), "utf-8"), /adapter failed/);
 
   const timedOut = await captureSideRuntimeCli(workspace, [
@@ -439,6 +442,9 @@ test("agentmesh call records adapter failures and timeouts", async () => {
   assert.equal(timeoutCall.exit_code, null);
   assert.equal(timeoutCall.error_kind, "timeout");
   assert.match(timeoutCall.error_summary ?? "", /timed out after 0.05s/);
+  assert.equal(timeoutCall.summary?.origin, "runtime");
+  assert.equal(timeoutCall.summary?.status, "timed_out");
+  assert.equal(timeoutCall.summary?.outcome, "未产出：执行超时");
 });
 
 test("agentmesh call records workspace-relative external output files and rejects path escapes", async () => {
@@ -539,7 +545,20 @@ test("call record reader marks stale running records and newer schemas as read-o
     path.join(created.callDir, "call.json"),
     `${JSON.stringify(staleRecord, null, 2)}\n`,
   );
-  assert.equal(readCallRecord(created.callDir).status, "stale");
+  const stale = readCallRecord(created.callDir);
+  assert.equal(stale.status, "stale");
+  assert.equal(stale.summary?.source, "runtime");
+  assert.equal(stale.summary?.origin, "runtime");
+  assert.equal(stale.summary?.status, "failed");
+  assert.equal(stale.summary?.task, staleRecord.title);
+  assert.equal(stale.summary?.outcome, "未产出：执行中断（心跳超时）");
+  assert.equal(stale.summary?.process, "超过 2 小时无心跳更新");
+  assert.equal(stale.summary?.generated_at, "2026-05-17T00:00:00.000Z");
+  assert.equal(stale.summary?.source_ref, null);
+  assert.equal(
+    readFileSync(path.join(created.callDir, "call.json"), "utf-8"),
+    `${JSON.stringify(staleRecord, null, 2)}\n`,
+  );
 
   const { title: _title, ...legacyRecord } = created.record;
   writeFileSync(

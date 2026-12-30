@@ -68,6 +68,7 @@ type AgentModelOptionCacheEntry = {
   status: ModelSelectStatus;
   options: string[];
   modelReasoningEfforts?: Record<string, string[]>;
+  modelLabels?: Record<string, string>;
 };
 type AgentModelOptionCache = Record<AgentToolId, AgentModelOptionCacheEntry>;
 
@@ -117,7 +118,7 @@ export function AgentLifecyclePanel({
   const createReasoningOptions = agentReasoningOptions(toolId, model, createModelEntry);
   const effectiveReasoning = createReasoningOptions.includes(reasoningEffort) ? reasoningEffort : "none";
   const createToolData = agentToolSelectData(toolId);
-  const createModelData = agentModelSelectData(toolId, createModelEntry.options, model);
+  const createModelData = agentModelSelectData(toolId, createModelEntry.options, model, createModelEntry.modelLabels);
   const createModelPlaceholder = modelSelectPlaceholder(createModelEntry.status, createModelData, t);
   const createModelDisabled = isModelSelectDisabled(createModelEntry, createModelData);
   const suggestedAgentLabel = suggestAgentLabel(toolId, model, effectiveReasoning);
@@ -713,7 +714,7 @@ export function AgentEditForm({
   const effectiveReasoning = reasoningValid ? reasoningEffort : "none";
   const reasoningSelection = adapter === "antigravity-cli" && !reasoningValid ? null : effectiveReasoning;
   const toolData = agentToolSelectData(adapter);
-  const modelData = agentModelSelectData(adapter, modelEntry.options, model);
+  const modelData = agentModelSelectData(adapter, modelEntry.options, model, modelEntry.modelLabels);
   const modelPlaceholder = modelSelectPlaceholder(modelEntry.status, modelData, t);
   const modelDisabled = isModelSelectDisabled(modelEntry, modelData);
   const canSubmit = agent !== null
@@ -888,13 +889,14 @@ function agentModelSelectData(
   adapter: string,
   modelOptions: string[],
   currentModel: string,
+  modelLabels?: Record<string, string>,
 ): Array<{ value: string; label: string }> {
   const values = uniqueValues(
     currentModel.trim().length > 0
       ? [...modelOptions, currentModel]
       : modelOptions,
   );
-  return values.map((value) => ({ value, label: value }));
+  return values.map((value) => ({ value, label: modelLabels?.[value] || value }));
 }
 
 export function modelOptionLabel(model: string): string {
@@ -922,6 +924,7 @@ export async function loadAgentModelOptionCache(
         status: options.length > 0 ? "ready" : "empty",
         options,
         ...(payload.modelReasoningEfforts ? { modelReasoningEfforts: payload.modelReasoningEfforts } : {}),
+        ...(payload.modelLabels ? { modelLabels: payload.modelLabels } : {}),
       };
     } catch {
       cache[toolId] = {

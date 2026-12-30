@@ -27,7 +27,7 @@ export type { ConversationIntentClassifierLike } from "./intent-dispatch.js";
 const UNKNOWN_SETTLE_MS = 10 * 60_000;
 
 export type ConversationTurn = NonNullable<Conversation["turns"]>[number];
-export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; cliError?: string; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; workOutput?: ConversationWorkOutput & { contextRead?: z.infer<typeof ConversationContextReadSchema> }; toolResults?: unknown[];
+export interface ConversationTurnResult { state: "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; cliError?: string; retryable?: boolean; text: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; workOutput?: ConversationWorkOutput & { contextRead?: z.infer<typeof ConversationContextReadSchema> }; toolResults?: unknown[];
   /** Tokens and context window the provider reported for this call. */
   usage?: { inputTokens: number; cachedTokens?: number; outputTokens?: number; contextTokens?: number; contextWindow?: number; spentInputTokens?: number; spentOutputTokens?: number };
   /** The member's own tool calls this attempt. */
@@ -285,7 +285,7 @@ export class ConversationExecutor {
       }
       if (result.usage) turn.usage = { ...result.usage };
       const attemptCode = state === "failed" && result.state === "succeeded" ? "EMPTY_PROVIDER_OUTPUT" : result.code;
-      Object.assign(attempt, { state, code: attemptCode, ...(result.cliError && (state === "failed" || state === "unknown") ? { cliError: result.cliError } : {}), unspawned: result.unspawned, startedAt: result.startedAt, endedAt: result.endedAt, ...(result.tools?.length ? { tools: result.tools.slice(0, 200) } : {}) });
+      Object.assign(attempt, { state, code: attemptCode, ...(result.cliError && (state === "failed" || state === "unknown") ? { cliError: result.cliError } : {}), ...(result.retryable && result.unspawned ? { retryable: true } : {}), unspawned: result.unspawned, startedAt: result.startedAt, endedAt: result.endedAt, ...(result.tools?.length ? { tools: result.tools.slice(0, 200) } : {}) });
       if (result.sessionAccepted && state !== "succeeded") recordAcceptedProvider(value, turn);
       if (state === "failed" && result.safeToRetry === true && result.unspawned && result.startedAt === null
         && SESSION_DECISION_CODES.includes(attemptCode as SessionDecisionCode)) {

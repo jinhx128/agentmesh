@@ -112,6 +112,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const findMessage = (id?: string | null) => id ? messages?.get(id) ?? conversation.transport?.messages.find(m => m.id === id) : undefined;
   const source = findMessage(execution.rootMessageId);
   const closing = findMessage(execution.closingMessageId);
+  const disposition = findMessage(execution.dispositionMessageId);
   const result = findMessage(execution.resultMessageId);
   const summarized = !!execution.closingMessageId && !!execution.resultMessageId && (closing?.deliveries?.some(d => d.outputMessageId === execution.resultMessageId)
     || result?.inputMessageIds?.includes(execution.closingMessageId));
@@ -136,7 +137,14 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const failedNames = [...new Set(failedSteps.map(step => member(failingParticipant(step))))].join("、");
   const delivery = source?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
   const closingDelivery = closing?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
-  const attempt = (closing?.status === "failed" && closing.attempts?.find(item => item.id === closingDelivery?.turnId)) || source?.attempts?.find(item => item.id === delivery?.turnId);
+  const closingFailed = execution.state === "failed" && !!closing && closing.status === "failed" && execution.delegations.length > 0
+    && execution.delegations.every(step => step.state === "done");
+  const dispositionFailed = execution.state === "failed" && !!disposition && disposition.status === "failed" && !closingFailed;
+  const dispositionDelivery = disposition?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
+  // The failure that terminated the round outranks member step failures: closing, then disposition, then the root.
+  const closingAttempt = closing?.status === "failed" ? closing.attempts?.find(item => item.id === closingDelivery?.turnId) : undefined;
+  const dispositionAttempt = !closingFailed && dispositionFailed ? disposition.attempts?.find(item => item.id === dispositionDelivery?.turnId) : undefined;
+  const attempt = closingAttempt || dispositionAttempt || source?.attempts?.find(item => item.id === delivery?.turnId);
   // Participation comes from the runtime's receipt-derived record: every addressed member is either
   // listed in nonParticipation or took part, so both counts stay mutually exclusive without the UI
   // re-deriving preflight/adapter state.
@@ -173,6 +181,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   // When several assignments fail, the original message's receipt belongs to the coordinator.
   let detailId: string | undefined = execution.rootMessageId;
   if (closing?.status === "failed") detailId = closing.id;
+  else if (dispositionFailed) detailId = disposition.id;
   else if (failedSteps.length === 1) detailId = failedSteps[0].dispatchMessageId ?? detailId;
   else if (failedSteps.length > 1 && source?.status !== "failed" && source?.status !== "unknown") detailId = undefined;
   if (selectedReceipt && failedSteps.some(step => step.dispatchMessageId === selectedReceipt)) detailId = selectedReceipt;
@@ -188,14 +197,17 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     : `本次汇总缺少 ${failedNames} 的${failedReview ? "复核结果" : "结果"}。` : undefined;
   const route = source?.routing?.mode === "coordinated" ? source.routing : undefined;
   const coordinatorFailed = execution.state === "failed" && !execution.delegations.length && source?.status === "failed";
-  const canCoordinateRetry = !superseded && !execution.manualClose && execution.state === "failed" && (failedSteps.length > 0 || coordinatorFailed) && !!route;
+  const canCoordinateRetry = !superseded && !execution.manualClose && execution.state === "failed" && (failedSteps.length > 0 || coordinatorFailed || closingFailed || dispositionFailed) && !!route;
   const retryMember = route?.version === 2 ? conversation.participants.find(p => p.id === route.coordinatorParticipantId) : undefined;
   const retryUnavailable = route?.version === 2 && !retryMember?.enabled;
   const retryName = route?.version === 2 ? ` ${member(route.coordinatorParticipantId)}` : "主 Agent";
   const retryHelp = retryUnavailable ? "本轮协调者已退出，不能重试此轮分工。"
+    : dispositionFailed ? `由${route?.version === 2 ? `本轮协调者${retryName}` : "当前主 Agent"} 重新处置失败步骤并生成最终汇总，沿用已完成的成员结果`
+    : closingFailed ? `由${route?.version === 2 ? `本轮协调者${retryName}` : "当前主 Agent"} 沿用已有成员结果，重新生成最终汇总`
     : coordinatorFailed ? `由${route?.version === 2 ? `本轮协调者${retryName}` : "当前主 Agent"} 重新处理上一条请求`
     : `由${route?.version === 2 ? `本轮协调者${retryName}` : "当前主 Agent"} 沿用已有回复，协调未完成的分工`;
   const summaryLabel = route?.version === 1 ? "主 Agent 汇总" : "最终汇总";
+  const coordinatorReplyInvalid = failureCode === "PROVIDER_RESPONSE_INVALID" && (dispositionFailed || closingFailed);
   const notice = missingResult ?? (execution.manualClose ? `整条请求已人工结束，保留已有结果与原始执行证据，不再生成${summaryLabel}。`
     : unavailable && replacementPending ? "已确认下次发送时换用新会话；当前消息不会自动重发。"
     : failureCode ? deliveryExplanation("failed", failureCode, attempt?.cliError)
@@ -205,6 +217,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     : failureCode?.startsWith("NATIVE_BINDING_") ? "未启动，绑定需核对"
     : failureCode === "WORKSPACE_UNAVAILABLE" || failureCode === "WORKSPACE_IDENTITY_CHANGED" ? "未启动，工作空间需核对"
     : failureCode === "PROVIDER_PROTOCOL_INVALID" ? "回复校验未通过"
+    : coordinatorReplyInvalid ? "协调者回复格式有误"
     : failureCode === "PROVIDER_RESPONSE_INVALID" ? "成员回复格式有误" : executionStatusLabel(execution);
   const retryCoordinated = async () => {
     setBusy(true); setError(undefined);
@@ -268,6 +281,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     : undefined;
   const waitingName = waitingMemberId ? member(waitingMemberId) : undefined;
   const headline = execution.state === "paused" ? "会话已暂停"
+    : dispositionFailed ? `未生成最终汇总 · ${failureCode === "PROVIDER_RESPONSE_INVALID" ? "协调者处置回复格式有误" : "协调者处置未完成"}`
     : missingResult ? undefined : missingNames && execution.state === "completed" ? `参与：${participatingNames || "无"}`
     : execution.state === "failed" && !failureCode && execution.delegations.length ? `未生成最终汇总${failedNames ? ` · ${failedNames} 未完成` : ""}`
     : `${waitingMemberId ? waitingName : member(execution.ownerParticipantId)} · ${label}`;
@@ -292,7 +306,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
       <button type="button" className="text-action message-execution-details-toggle" aria-expanded={open} aria-controls={`execution-details-${execution.id}`}
         onClick={() => { if (!open) onSelectReceipt?.(readOnly ? undefined : detailId); if (log) log.onToggle(); else setDetailsOpen(!open); }}>{log ? "详细记录" : "查看详情"}<ChevronIcon size={13} open={open}/></button>
       {detailId && renderRetry && renderRetry(detailId, readOnly)}
-      {canCoordinateRetry && <button type="button" className="text-action" title={retryHelp} disabled={frozen || busy || !!unresolved || !!execution.retryMessageId || retryUnavailable} onClick={() => void retryCoordinated()}>{execution.retryMessageId ? `已交给${retryName}` : `让${retryName} 重试`}</button>}
+      {canCoordinateRetry && <button type="button" className="text-action" title={retryHelp} disabled={frozen || busy || !!unresolved || !!execution.retryMessageId || retryUnavailable} onClick={() => void retryCoordinated()}>{execution.retryMessageId ? `已交给${retryName}` : dispositionFailed ? "重试协调者处置" : `让${retryName} 重试`}</button>}
       {unresolved && <RequestCloseAction closure={closure} conversation={conversation} onCommand={onCommand} summaryLabel={summaryLabel}/>}
     </div>}
     {terminal && <div id={`execution-details-${execution.id}`} className={`execution-detail-body${log ? " is-log" : ""}`} hidden={!open}>

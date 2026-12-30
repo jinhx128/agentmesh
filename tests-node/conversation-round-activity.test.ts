@@ -153,3 +153,20 @@ test("a paused coordinator's opening progress stays in the detailed record",asyn
   const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationReplyRound,{round:{id:"root",root,executions:[execution],replies:[opening]} as any,member:id=>id==="a"?"A":"B",renderMessage:(m:any)=>React.createElement("p",{key:m.id},m.text),messages:new Map([["root",root],["opening",opening]]),folded:true,roles:{roundLead:"a"},statuses:React.createElement("div",null,"A · 已暂停"),superseded:false})));
   assert.doesNotMatch(html,/我先分工，再汇总/);assert.match(html,/A · 已暂停/);
 });
+
+test("a running call shows its start time and started tools before the attempt finishes", () => {
+  const liveAttempt = (extra: Record<string, unknown> = {}) => ({ id: "a", epoch: 1, state: "starting", code: null, unspawned: true, startedAt: null, endedAt: null, claimedAt: at(2), ...extra } as any);
+  const root = message(1, { createdAt: at(1), deliveries: [{ participantId: "alpha", turnId: "a", state: "starting", outputMessageId: null }], attempts: [liveAttempt()] });
+  const liveTools = [{ kind: "web" as const, title: "搜索A", startedAt: at(3) }, { kind: "read" as const, title: "文档B", startedAt: at(4) }];
+  const running = roundActivity("m1", [], new Map([[root.id, root]]), [], [{ id: "a", toolStarts: liveTools }]).filter(e => e.id === "a:start");
+  assert.deepEqual(running.map(r => [r.at, r.participantId, r.action, r.timing, r.tools]), [[at(2), "alpha", "开始处理", "排队 00:00:01", [{ kind: "web", title: "搜索A" }, { kind: "read", title: "文档B" }]]]);
+  const prepared = roundActivity("m1", [], new Map([[root.id, root]]), [], [{ id: "a", waitingFor: "另一个成员" }]).filter(e => e.id === "a:start");
+  assert.deepEqual(prepared.map(r => [r.at, r.participantId, r.action]), [[undefined, "alpha", "准备处理"]]);
+  // Once the attempt settles, its final tool list replaces the live preview.
+  const finished = message(1, { createdAt: at(1), deliveries: [{ participantId: "alpha", turnId: "a", state: "succeeded", outputMessageId: null }],
+    attempts: [liveAttempt({ state: "succeeded", unspawned: false, startedAt: at(2), endedAt: at(5), tools: [{ kind: "web", title: "搜索A", status: "succeeded" }] })] });
+  const done = roundActivity("m1", [], new Map([[finished.id, finished]]), [], [{ id: "a", toolStarts: liveTools }]);
+  assert.equal(done.find(e => e.id === "a:start")?.tools, undefined);
+  assert.equal(done.find(e => e.id === "a:start")?.action, "开始处理");
+  assert.deepEqual(done.find(e => e.id === "a:end")?.tools, [{ kind: "web", title: "搜索A", status: "succeeded" }]);
+});

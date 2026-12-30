@@ -28,7 +28,7 @@ import { ConversationTimeline } from "../apps/studio-web/src/features/workspaces
 import { ConversationToc } from "../apps/studio-web/src/features/workspaces/ConversationToc.js";
 import { conversationTocItems, tocReplySummary } from "../apps/studio-web/src/features/workspaces/conversation-toc.js";
 import { inviteCanSubmit } from "../apps/studio-web/src/features/workspaces/InviteMember.js";
-import { contextLevelOptions } from "../apps/studio-web/src/features/agents/context-level.js";
+import { contextLevelForAdapter, contextLevelOptions } from "../apps/studio-web/src/features/agents/context-level.js";
 import { DetailPanelIcon, PreviewIcon } from "../apps/studio-web/src/features/workspaces/WorkspaceIcons.js";
 import { RecordModeTabs } from "../apps/studio-web/src/features/workspaces/RecordModeTabs.js";
 import { conversationDraftKey, defaultConversationToolId, defaultMemberName, defaultWorkspaceId, deliveryExplanation, draftMemberIssue, memberChoiceFromAgent, memberChoiceWithTool, memberParticipantInput, memberWithDefaultTool, removeDraftMember, uniqueMemberName, shouldAutoResumeOnOpen, withFirstModel } from "../apps/studio-web/src/features/workspaces/model.js";
@@ -332,6 +332,7 @@ test("workspace conversation ui scenarios", groupedScenarios([
     client: {} as any, tools: [], mode: "add", onPick: () => {}, onManual: () => {}, onManageAgents: () => {},
   })));
   assert.match(html, /aria-label="搜索预设"/);
+  assert.doesNotMatch(html, /autofocus/i, "the add-member panel search box does not steal focus on open");
   assert.match(html, /从预设快速添加/);
   assert.match(html, /手动填写成员信息/);
   assert.match(html, /管理 Agent/);
@@ -422,8 +423,13 @@ test("workspace conversation ui scenarios", groupedScenarios([
   assert.doesNotMatch(html, /role="switch"|精简上下文|个人扩展/);
   assert.deepEqual(contextLevelOptions("codex-cli", "conversation").map(option => option.label), ["完整加载", "仅保留技能", "精简"]);
   assert.deepEqual(contextLevelOptions("antigravity-cli", "conversation").map(option => option.value), ["lean"]);
+  assert.equal(contextLevelForAdapter(undefined, "codex-cli", "conversation"), "skills", "new members default to 仅保留技能");
+  assert.equal(contextLevelForAdapter(undefined, "claude-code-cli", "direct"), "skills");
+  assert.equal(contextLevelForAdapter(undefined, "antigravity-cli", "conversation"), "lean", "adapters without skills fall back to their first supported level");
+  assert.equal(contextLevelForAdapter("full", "codex-cli", "conversation"), "full", "explicit choices are preserved");
   const source = readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8");
   assert.match(source, /conversation-member-panel-grid[^\n]*\{toolField\}\{modelField\}\{reasoningField\}\{contextField\}\{permissionField\}/);
+  assert.match(source, /label: catalog\?\.modelLabels\?\.\[model\] \|\| model/, "member model picker shows tool-configured model names while keeping raw model ids");
   assert.match(source, /conversation-member-context" comboboxProps=\{memberComboboxProps\}/, "context menu shares the configuration outside-click guard");
   assert.match(source, /conversation-member-details-row">\{contextField\}\{detailsExtra \?\? permissionField\}<\/div>/, "invite and member settings share one context/permission row");
   const actions = readFileSync("apps/studio-web/src/features/workspaces/MemberActions.tsx", "utf8");
@@ -682,6 +688,22 @@ test("workspace conversation ui scenarios", groupedScenarios([
  const noPanel=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,{...props,panel:undefined})));
  assert.doesNotMatch(noPanel,/has-side-panel/,"只有左右两列时显示会话目录");
  assert.doesNotMatch(html,/class="workspace-chevron"/);
+ const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
+ assert.match(css,/\.workspace-group-toggle:not\(:disabled\):not\(\[aria-disabled="true"\]\)\{cursor:default\}/,"workspace group toggle keeps the arrow cursor");
+}],
+  ["a selected conversation reserves the file panel before its view loads", ()=>{
+ const props:any={workspaces:[{id:'w',path:'/projects/alpha',label:'alpha'}],workspaceId:'w',selected:'c',conversations:[{id:'c',workspaceId:'w',title:'Conversation',state:'active',participants:[]}],tools:[],onSelect:()=>{},onCreate:()=>{},panelReserved:true};
+ const pending=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,props)));
+ assert.match(pending,/class="workspace-client[^"]*has-side-panel"/,"reserve the column before the conversation view arrives");
+ assert.match(pending,/class="workspace-files-panel"/);
+ assert.match(pending,/拖动调整文件面板宽度/);
+ const fullPage=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceView,{...props,recordsOpen:true})));
+ assert.doesNotMatch(fullPage,/has-side-panel/,"full-page views still collapse the reserved column");
+ assert.match(fullPage,/class="workspace-files-panel"[^>]*hidden/);
+ const client=readFileSync("apps/studio-web/src/features/workspaces/WorkspaceClient.tsx","utf8");
+ assert.match(client,/panelReserved=\{!creating && !current && !!selected && !error\}/);
+ assert.match(client,/useLayoutEffect\(\(\) => \{\s*\/\/ Refresh the selected conversation in place/,"swap cached conversation content before paint");
+ assert.match(client,/useLayoutEffect\(\(\) => \{ setPreviewTabs\(\[\]\); setActivePreviewKey\(undefined\); setPreviewOpen\(false\); \}, \[panelKey\]\)/,"collapse stale preview before paint");
 }],
   ["conversation toc lists only user messages and previews their replies", ()=>{
  const conversation:any={id:'c',workspaceId:'w',state:'active',revision:1,primaryParticipantId:'a',primaryRevision:0,participants:[{id:'a',name:'A'}],executions:[],transport:{messages:[]},messageRevisionStatus:{supersededMessageIds:['u-old'],waitingMessageIds:[]}};
@@ -835,7 +857,9 @@ test("workspace conversation ui scenarios", groupedScenarios([
   const base = { size: 10613, hash: "d".repeat(64), version: "v", truncated: false, binary: false };
   const render = (path: string, text: string, mimeType = "text/plain") => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceFilePreview, { tabs: [{ key: path, title: path.split("/").at(-1)!, preview: { ...base, path, text, mimeType } }], activeKey: path, onActivate() {}, onClose() {}, onCollapse() {} })));
   const java = render("Main.java", "public class Main { String value = \"ok\"; }");
-  assert.match(java, /workspace-code-preview/); assert.match(java, /language-java/); assert.match(java, /hljs-keyword/); assert.match(java, /workspace-code-preview-heading[\s\S]*Main\.java[\s\S]*10\.4 KB · Java · 1 行/); assert.doesNotMatch(java, /workspace-file-preview-meta/); assert.doesNotMatch(java, /字节/);
+  assert.match(java, /workspace-code-preview/); assert.match(java, /language-java/); assert.match(java, /hljs-keyword/); assert.match(java, /workspace-code-preview-heading[\s\S]*Main\.java[\s\S]*10\.4 KB · Java · 1 行<\/span><span class="workspace-code-preview-copy"><button[^>]*aria-label="复制文件内容"[^>]*>[\s\S]*?<svg width="13" height="13"/); assert.doesNotMatch(java, /workspace-file-preview-meta/); assert.doesNotMatch(java, /字节/);
+  const truncated = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(WorkspaceFilePreview, { tabs: [{ key: "big.txt", title: "big.txt", preview: { ...base, path: "big.txt", text: "partial", mimeType: "text/plain", truncated: true } }], activeKey: "big.txt", onActivate() {}, onClose() {}, onCollapse() {} })));
+  assert.match(truncated, /· 已截断 · 纯文本/); assert.match(truncated, /<button[^>]*aria-label="文件内容已截断，无法复制完整文件"[^>]*disabled=""/);
   const python = render("app.py", "def hello(name):\n    return f'hello {name}'");
   assert.match(python, /language-python/); assert.match(python, /hljs-keyword/);
   const html = render("index.html", "<!doctype html><main><h1>Hello</h1></main>");
@@ -866,6 +890,8 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(html,/配置界面显示、会话默认值和权限模式等常用偏好/);assert.match(html,/通用/);assert.match(html,/资源/);assert.match(html,/高级/);assert.match(html,/关于/);assert.match(html,/使用手册/);assert.doesNotMatch(html,/管理资源、环境集成、版本信息和使用说明/);assert.doesNotMatch(html,/设置与恢复<\/h2>/);
  assert.match(html,/class="settings-sidebar"/);assert.match(html,/class="workspace-brand"[\s\S]*\/brand\/agentmesh\.svg[\s\S]*AgentMesh/,"设置页左侧栏顶部显示 AgentMesh logo");
  assert.match(html,/拖动调整设置导航宽度/);assert.match(html,/aria-valuenow="260"/);assert.match(html,/--workspace-sidebar-width/,"设置页左侧栏共享同一可调宽度");
+ const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
+ assert.match(css,/\.workspace-settings-page \.settings-sidebar>\.mantine-Tabs-list \.mantine-Tabs-tab\{[^}]*cursor:default\}/,"settings sidebar tabs do not show a hand cursor");
 }],
   ["activity records use a compact master list and expose call/run filters", ()=>{
  const records=[{id:'call-a',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'Review implementation',workspaceLabel:'agentmesh',createdAt:'2026-11-08T01:02:03Z',agentLabel:'codex-cli · gpt-5.5',legacy:true},{id:'run-a',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'Release workflow',workspaceLabel:'agentmesh',createdAt:'2026-11-07T01:02:03Z',legacy:true}];
@@ -910,14 +936,16 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(html,/共 120 条/,"顶部数量显示共 N 条");assert.doesNotMatch(html,/\d+ 条<\/small>/,"日期头只保留数字");
  assert.match(html,/class="workspace-record-date-toggle" aria-expanded="true"/,"each day header folds its day");
  assert.match(html,/workspace-record-date-rows/,"a day's rows sit indented under its header");
- assert.match(html,/aria-expanded="false"[^]*展开全部 120 条/);
+ assert.match(html,/aria-expanded="false"[^]*展开余下 115 条/);
  assert.doesNotMatch(html,/Record 119|再显示 100 条/);
  const mixed=[...sameDay.slice(0,1).map(record=>({...record,createdAt:'2026-11-09T01:02:03Z'})),...sameDay.slice(0,6).map(record=>({...record,id:`${record.id}-old`,createdAt:'2026-11-07T01:02:03Z'}))];
  const grouped=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records:mixed,onOpenConversation:()=>{}})));
  const headers=[...grouped.matchAll(/workspace-record-date-toggle"[^>]*>(?:<svg[^]*?<\/svg>)<span>(\d{4}-\d{2}-\d{2})/g)].map(match=>match[1]);
  assert.equal(headers.length,2,'one header per day');
  assert.ok(headers[0]>headers[1],'days are newest first');
- assert.equal((grouped.match(/展开全部 6 条/g)??[]).length,1,'only the day with more than five rows offers the rest');
+ assert.equal((grouped.match(/展开余下 1 条/g)??[]).length,1,'only the day with more than five rows offers the rest');
+ const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
+ assert.match(css,/\.workspace-record-date-toggle:not\(:disabled\):not\(\[aria-disabled="true"\]\)\{cursor:default\}/,"record date headers do not show a hand cursor");
 }],
   ["call detail restores the full 0.3.x metadata and renders prompt/output as Markdown", ()=>{
  const record={id:'call-1',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'复核接口',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-05T00:00:00Z',legacy:true};
@@ -933,12 +961,15 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(html,/<dt>CLI 工具<\/dt><dd>claude-code<\/dd>/);assert.match(html,/opus-4\.7/);assert.doesNotMatch(html,/<dt>用途<\/dt>/,"用途不再作为用户可见维度");assert.match(html,/Prompt 来源<\/dt><dd[^>]*>直接输入/);assert.match(html,/2分10秒/);
  assert.match(html,/输入<\/dt><dd[^>]*title="1,218,654"[^>]*>1\.2M Token</);assert.match(html,/输出<\/dt><dd[^>]*title="2,780"[^>]*>2\.8K Token</);assert.match(html,/关联 Run/);assert.match(html,/run-9/);
  assert.match(html,/dangling_output_path/);
- assert.doesNotMatch(html,/class="wsc-run-brief"/,"legacy records do not derive an overview from raw prompt or output");
+ assert.match(html,/class="wsc-run-brief" aria-label="调用概览"/,"legacy records still show a task/process/result overview from metadata");
+ assert.match(html,/<dt>任务<\/dt><dd title="复核接口">复核接口<\/dd>/);
+ assert.match(html,/<dt>过程<\/dt><dd title="耗时 2分10秒，退出码 0">耗时 2分10秒，退出码 0<\/dd>/);
+ assert.match(html,/<dt>结果<\/dt><dd title="已完成，详见输出">已完成，详见输出<\/dd>/);
  assert.match(html,/Prompt、Output 与 Stderr/,"成功的 Call 也保留 Stderr 产物标签");
  assert.match(html,/没有 Stderr 记录/);
  assert.match(html,/\d+(?:\.\d+)? (?:B|KB|MB) · prompt\.md/,"产物标题旁显示文件大小");
 }],
-  ["modern call detail shows only a persisted structured summary and marks rejected results", ()=>{
+  ["modern call detail shows a structured summary and falls back to task/process/result without hiding the overview", ()=>{
  const record={id:'call-summary',kind:'call' as const,workspaceId:'w',conversationId:null,status:'completed',title:'接口复核',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-28T09:00:00Z',result:{stdout:'',stderr:'',exitCode:0}};
  const render=(call:any)=>renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:{call} as any},onOpenConversation:()=>{}})));
  const summary={version:1,task:'核对接口变更',outcome:'通过，无需回滚',process:'检查 diff 与测试',source:'caller',generated_at:'2026-12-28T09:01:00Z',source_ref:'output.md',agent_id:null};
@@ -946,8 +977,9 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(accepted,/class="wsc-run-brief" aria-label="调用概览"/);
  assert.doesNotMatch(accepted,/<h3>调用概览<\/h3>/,"Call overview heading is omitted inside the unified card");
  assert.match(accepted,/<dt>任务<\/dt><dd title="核对接口变更">核对接口变更<\/dd>/);
- assert.match(accepted,/<dt>结论<\/dt><dd title="通过，无需回滚">通过，无需回滚<\/dd>/);
  assert.match(accepted,/<dt>过程<\/dt><dd title="检查 diff 与测试">检查 diff 与测试<\/dd>/);
+ assert.match(accepted,/<dt>结果<\/dt><dd title="通过，无需回滚">通过，无需回滚<\/dd>/);
+ assert.ok(accepted.indexOf('<dt>任务</dt>')<accepted.indexOf('<dt>过程</dt>')&&accepted.indexOf('<dt>过程</dt>')<accepted.indexOf('<dt>结果</dt>'),"Call overview always orders task, process, result");
  assert.doesNotMatch(accepted,/wsc-run-brief-badge/);
  assert.match(accepted,/<dt>Agent<\/dt><dd>a-978c3779<\/dd>/,"call headline shows the agent without a parenthesized id");
  assert.match(accepted,/<dt>Agent ID<\/dt><dd title="a-978c3779" class="is-nowrap">a-978c3779<\/dd>/,"call agent id lives in 更多信息");
@@ -961,13 +993,24 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.ok(acceptedTabs.indexOf("<strong>Prompt<\/strong>")<acceptedTabs.indexOf("<strong>Output<\/strong>"),"Prompt is the first Call tab");
  const rejected=render({title:'接口复核',status:'success',result_status:'rejected',summary});
  assert.match(rejected,/wsc-run-brief-badge">未采纳<\/span>/);
- assert.match(rejected,/<dt>结论<\/dt><dd title="通过，无需回滚">通过，无需回滚<\/dd>/);
- for (const invalid of [{...summary,version:2},{...summary,task:'  '}]) {
-  const html=render({title:'接口复核',status:'success',result_status:'accepted',summary:invalid});
-  assert.doesNotMatch(html,/wsc-run-brief/,"invalid summaries hide the overview panel");
-  assert.doesNotMatch(html,/<strong>概览<\/strong>/,"invalid summaries hide the overview tab");
+ assert.match(rejected,/<dt>结果<\/dt><dd title="通过，无需回滚">通过，无需回滚<\/dd>/);
+ const runtime=render({title:'接口复核',status:'failed',result_status:'unprocessed',summary:{...summary,source:'runtime',origin:'runtime',status:'failed'}});
+ assert.match(runtime,/<dt>结果<\/dt><dd title="通过，无需回滚">通过，无需回滚<\/dd>/);
+ assert.doesNotMatch(runtime,/运行时整理|wsc-stage-summary-origin|wsc-run-brief-badges/,"runtime summaries do not show internal provenance badges");
+ for (const invalid of [
+  {summary:{...summary,version:2},task:"接口复核"},
+  {summary:{...summary,task:'  '},task:"接口复核"},
+  {summary:{...summary,outcome:''},task:"核对接口变更"},
+ ]) {
+  const html=render({title:'接口复核',status:'success',result_status:'accepted',summary:invalid.summary});
+  assert.match(html,/class="wsc-run-brief" aria-label="调用概览"/,"invalid summaries keep the overview panel");
+  assert.match(html,new RegExp(`<dt>任务</dt><dd title="${invalid.task}">${invalid.task}</dd>`),"missing task falls back to the call title");
+  assert.match(html,/<dt>过程<\/dt>/);
+  assert.match(html,/<dt>结果<\/dt>/);
   assert.match(html,/aria-selected="true"[^>]*><strong>Prompt<\/strong>/,"Call falls back to Prompt");
  }
+ assert.match(render({title:'接口复核',status:'success',result_status:'accepted',summary:{...summary,version:2}}),/<dt>结果<\/dt><dd title="已完成，详见输出">已完成，详见输出<\/dd>/,"invalid summary versions fall back to runtime outcome metadata");
+ assert.match(render({title:'接口复核',status:'success',result_status:'accepted',summary:{...summary,task:'  '}}),/<dt>结果<\/dt><dd title="通过，无需回滚">通过，无需回滚<\/dd>/,"field-wise fallback keeps valid outcome when task is missing");
 }],
   ["modern call detail unwraps JSON output, keeps stderr available, and gives ID/title/directory two columns", ()=>{
  const record={id:'call-2',kind:'call' as const,workspaceId:'w',conversationId:null,status:'completed',title:'预设讨论',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-18T01:59:29Z',result:{stdout:JSON.stringify({schema_version:2,call_id:'call-2',status:'success',result_status:'accepted',exit_code:0,output:'## 结论\n\n- 保留 Agent'}),stderr:'',exitCode:0}};
@@ -978,8 +1021,12 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.doesNotMatch(html,/schema_version/,"Output 解包后不展示 JSON 外壳");
  assert.match(html,/Prompt、Output 与 Stderr/);assert.match(html,/provider banner/,"成功调用也保留 Stderr 标签及内容");
  assert.match(html,/2\.0 KB · prompt\.md/);assert.match(html,/1\.5 KB · stderr\.txt/);
- assert.doesNotMatch(html,/class="wsc-run-brief"/,"a call without a persisted summary hides the overview panel");
- assert.doesNotMatch(html,/<strong>概览<\/strong>/,"a call without a persisted summary hides the overview tab");
+ assert.doesNotMatch(html,/wsc-run-brief-badge/,"未采纳 marker stays hidden when a call was not rejected");
+  assert.match(html,/class="wsc-run-brief" aria-label="调用概览"/,"a call without a persisted summary still shows a metadata fallback overview");
+ assert.match(html,/<dt>任务<\/dt><dd title="预设讨论">预设讨论<\/dd>/);
+ assert.match(html,/<dt>过程<\/dt><dd title="未记录执行过程">未记录执行过程<\/dd>/);
+ assert.match(html,/<dt>结果<\/dt><dd title="已完成，详见输出">已完成，详见输出<\/dd>/);
+ assert.doesNotMatch(html,/<strong>概览<\/strong>/,"a call without a persisted summary keeps the overview in the summary card");
  assert.match(html,/aria-selected="true"[^>]*><strong>Prompt<\/strong>/,"Prompt remains the default Call tab without a summary");
  assert.match(html,/<dt>CLI 工具<\/dt><dd>—<\/dd>/,"modern call shows a dedicated CLI tool field");
  assert.match(html,/<dt>Call ID<\/dt>/);assert.match(html,/<dt>标题<\/dt>/);assert.match(html,/<dt>状态<\/dt>/);
@@ -1022,7 +1069,8 @@ test("workspace conversation ui scenarios", groupedScenarios([
   assert.match(html, /<dt>CLI Worker 状态<\/dt><dd title="已退出" data-tone="muted">已退出/);
   assert.match(html, /<dt>CLI Worker 退出码<\/dt><dd title="1" data-tone="danger">1/);
   assert.match(html, /<dt>错误<\/dt><dd title="Agent 调用失败 · invocation resource is busy" data-tone="danger">/);
-  assert.equal((html.match(/invocation resource is busy/g) ?? []).length, 2, "one error field, with text and tooltip");
+  assert.equal((html.match(/<dt>错误<\/dt>/g) ?? []).length, 1, "one error field");
+  assert.equal((html.match(/invocation resource is busy/g) ?? []).length, 4, "error text appears in its text and tooltip plus the fallback result");
   assert.match(html, /provider diagnostics/);
   assert.match(detail(timeout, { call: { status: "timed_out" } }), /<dt>状态<\/dt><dd title="已超时" data-tone="danger">/);
   assert.match(detail(timeout, { call: { error_kind: "timeout", error_summary: " 调用超时 " } }), /<dt>错误<\/dt><dd title="调用超时" data-tone="danger">/);
@@ -1162,8 +1210,8 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(html,/<button[^>]*class="wsc-stage-artifact-card"[^>]*title="查看产物 findings\.md"[^>]*>[\s\S]*?findings[\s\S]*?<\/button>/);
  assert.match(html,/class="wsc-stage-artifact-list"/);
  assert.match(html,/<h4>阶段产物<\/h4><span>2 个<\/span>[\s\S]*?class="wsc-stage-artifact-list"/);
- assert.match(html,/<p class="wsc-stage-detail-purpose">独立审查产物并汇总问题<\/p>/,"stage detail explains what the review node does");
- assert.match(html,/<p class="wsc-stage-detail-purpose">汇总结论并给出最终决定<\/p>/,"stage detail explains what the decide node does");
+ assert.match(html,/<dd class="wsc-stage-detail-purpose">独立审查产物并汇总问题<\/dd>/,"stage detail explains what the review node does");
+ assert.match(html,/<dd class="wsc-stage-detail-purpose">汇总结论并给出最终决定<\/dd>/,"stage detail explains what the decide node does");
  assert.match(html,/<span>阶段事件<\/span><span class="run-disclosure-meta">1 条<\/span>/);
  assert.doesNotMatch(html,/执行记录/,"无摘要的执行尝试直接以卡片展示，不再折叠成执行记录");
  assert.match(html,/class="wsc-stage-flow-meta"[^>]*>2 个产物<\/span>/);
@@ -1213,6 +1261,7 @@ test("workspace conversation ui scenarios", groupedScenarios([
   runStatus:{run_status:'completed',title:'阶段摘要展示',workflow:'w-f43236a0',stages:['review','decide'],stage_nodes:[{id:'review',type:'review',occurrence:1},{id:'decide',type:'decide',occurrence:1}],
    stage_status:{review:'completed',decide:'completed'},stage_assignments:{review:['a-978c3779','a-ec0466d8'],decide:['current']},stage_attempts:{review:[],decide:[]},
    stage_summaries:{review:[summary('a-978c3779','发现 2 个问题','核对 diff'),summary('a-ec0466d8','无阻塞问题','运行测试')]},
+   stage_results:{review:{version:1,task:'汇总审查',outcome:'两位成员均确认存在需修正问题',process:'综合成员结果',source:'stage',generated_at:'2026-12-29T02:02:00Z',source_ref:'outputs/review/stage-summary.md',node_id:'review',agent_id:'a-978c3779'}},
   },
   artifacts:[
    {key:'findings',name:'findings',path:'findings.md',kind:'markdown',stage:'review'},
@@ -1224,16 +1273,26 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(html,/class="wsc-stage-summary-list"/);
  assert.match(html,/<span class="wsc-stage-summary-agent">a-978c3779<\/span>/);
  assert.match(html,/<span class="wsc-stage-summary-agent">a-ec0466d8<\/span>/);
- assert.match(html,/<dl class="wsc-stage-summary-rows"><div><dt>任务<\/dt><dd>审查改动<\/dd><\/div><div><dt>结果<\/dt><dd>发现 2 个问题<\/dd><\/div><div><dt>过程<\/dt><dd>核对 diff<\/dd><\/div><\/dl>/);
+ assert.match(html,/<dl class="wsc-stage-summary-rows"><div><dt>任务<\/dt><dd>审查改动<\/dd><\/div><div><dt>过程<\/dt><dd>核对 diff<\/dd><\/div><div><dt>结果<\/dt><dd>发现 2 个问题<\/dd><\/div><\/dl>/);
+ assert.doesNotMatch(html,/wsc-stage-summary-toggle|wsc-stage-summary-caret/,"stage summary cards stay expanded without a collapse toggle");
  assert.match(html,/<dt>结果<\/dt><dd>无阻塞问题<\/dd>/);
- assert.match(html,/<p class="wsc-stage-detail-purpose">汇总结论并给出最终决定<\/p>/,"decide without a persisted summary keeps the static purpose");
- assert.doesNotMatch(html,/独立审查产物并汇总问题/,"review hides its static purpose once dynamic summaries exist");
+ assert.match(html,/<dd class="wsc-stage-detail-purpose">汇总结论并给出最终决定<\/dd>/,"decide without a persisted summary keeps the static purpose");
+ assert.match(html,/<dd class="wsc-stage-detail-purpose">独立审查产物并汇总问题<\/dd>/,"stage node purpose stays visible above member summaries");
+ assert.match(html,/<dl class="wsc-stage-detail-brief"><div><dt>任务<\/dt><dd class="wsc-stage-detail-purpose">独立审查产物并汇总问题<\/dd><\/div><div><dt>过程<\/dt><dd class="wsc-stage-detail-process">综合成员结果<\/dd><\/div><div><dt>结果<\/dt><dd class="wsc-stage-detail-result">两位成员均确认存在需修正问题<\/dd><\/div><\/dl>/,"stage brief shows task, process and synthesized stage result");
+ assert.ok(html.indexOf('独立审查产物并汇总问题') < html.indexOf('class="wsc-stage-summary-list"'),"stage purpose comes before member task cards");
+ assert.equal((html.match(/独立审查产物并汇总问题/g)??[]).length,1,"stage purpose is shown once above member task cards");
+ assert.ok(html.indexOf('class="wsc-stage-detail-result"') < html.indexOf('class="wsc-stage-summary-list"'),"stage result comes before member task cards");
+ assert.equal((html.match(/class="wsc-stage-detail-result"/g)??[]).length,2,"every stage shows a result row in its brief");
+ assert.match(html,/<dd class="wsc-stage-detail-result">已完成，详见阶段产物<\/dd>/,"decide without persisted results falls back to the stage outcome");
+ const stageBrief=html.match(/<dl class="wsc-stage-detail-brief">[\s\S]*?<\/dl>/)?.[0]??"";
+ assert.doesNotMatch(stageBrief,/发现 2 个问题|无阻塞问题/,"stage brief uses the synthesized stage result instead of repeating member outcomes");
  const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
  assert.match(css,/\.wsc-stage-summary-rows dd\{[^}]*font-size:12px/,"stage summary rows use compact type");
  assert.match(css,/\.workspace-record-artifact-empty\{[^}]*align-items:center[^}]*justify-content:center[^}]*flex:1/,"empty artifact tab text is centered in the panel");
  assert.match(css,/\.wsc-stage-summary\{[^}]*border:1px solid #ECECF3[^}]*background:#FAFAFC/,"each stage summary card has its own surface");
  assert.match(css,/\.wsc-stage-summary-head\{[^}]*border-bottom:1px solid #F0F0F5/,"stage summary header is separated from its rows");
  assert.match(css,/\.wsc-stage-summary-agent\{[^}]*display:inline-flex[^}]*align-items:center/,"stage summary agent has a leading marker");
+ assert.doesNotMatch(css,/\.wsc-stage-summary-toggle|\.wsc-stage-summary-caret|\.wsc-stage-summary\.is-collapsed/,"removed stage summary collapse styles");
  assert.match(css,/\.call-summary-more\{position:relative\}/);
  assert.match(css,/\.call-summary-more-popover\{[^}]*left:auto;right:0/);
  assert.doesNotMatch(css,/\.call-summary-more-popover\{[^}]*max-width:100%/);
@@ -1267,8 +1326,8 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(html,/class="wsc-run-brief is-panel" aria-label="运行概览"/);
  assert.doesNotMatch(html,/<h3>运行概览<\/h3>/);
  assert.match(html,/<dt>任务<\/dt><dd title="为发布流水线补齐阶段级可观测性与产物归档">为发布流水线补齐阶段级可观测性与产物归档<\/dd>/);
- assert.match(html,/<dt>结论<\/dt><dd title="可发布（ready），同意合并本次改动">可发布（ready），同意合并本次改动<\/dd>/);
  assert.match(html,/<dt>过程<\/dt><dd title="5 个阶段完成 4 个，审查阶段双执行方复核">5 个阶段完成 4 个，审查阶段双执行方复核<\/dd>/);
+ assert.match(html,/<dt>结果<\/dt><dd title="可发布（ready），同意合并本次改动">可发布（ready），同意合并本次改动<\/dd>/);
  const tabs=html.match(/<div class="workspace-record-artifact-tabs run-section-tabs"[^>]*>([\s\S]*?)<\/div>/)?.[1]??"";
  assert.match(tabs,/aria-selected="true"[^>]*><strong>运行<\/strong>/);
  assert.doesNotMatch(tabs,/<strong>概览<\/strong>/,"run overview is not a tab");
@@ -1284,9 +1343,16 @@ test("workspace conversation ui scenarios", groupedScenarios([
   {run_status:'completed',stages:['plan'],stage_status:{plan:'completed'},summary:{...summary,outcome:''}},
  ]) {
   const withoutSummary=hidden(runStatus);
-  assert.doesNotMatch(withoutSummary,/wsc-run-brief/,"runs without a valid summary hide the overview panel");
-  assert.doesNotMatch(withoutSummary,/<strong>概览<\/strong>/,"runs without a valid summary hide the overview tab");
+  assert.match(withoutSummary,/wsc-run-brief is-panel/,"runs without a valid summary keep the overview panel");
+  assert.match(withoutSummary,/<dt>任务<\/dt>/);assert.match(withoutSummary,/<dt>过程<\/dt>/);
+  assert.match(withoutSummary,/<dt>结果<\/dt><dd title="已完成，详见各阶段产物">已完成，详见各阶段产物<\/dd>/,"runs without a valid outcome fall back to the completed stage result summary");
+  assert.match(withoutSummary,/<dt>阶段进度<\/dt>|<dt>过程<\/dt>/);
+  assert.doesNotMatch(withoutSummary,/运行时整理|wsc-run-brief-badges/);
  }
+ const missingRunSummary=hidden({run_status:'completed',stages:['plan'],stage_status:{plan:'completed'}});
+ assert.match(missingRunSummary,/<dt>过程<\/dt><dd title="阶段进度 1\/1">阶段进度 1\/1<\/dd>/,"missing run summaries use stage progress as process");
+ const emptyOutcomeRun=hidden({run_status:'completed',stages:['plan'],stage_status:{plan:'completed'},summary:{...summary,outcome:''}});
+ assert.match(emptyOutcomeRun,/<dt>过程<\/dt><dd title="5 个阶段完成 4 个，审查阶段双执行方复核">5 个阶段完成 4 个，审查阶段双执行方复核<\/dd>/,"valid summary process survives an empty outcome");
  const noStages=hidden({run_status:'completed',stages:[],stage_nodes:[],stage_status:{},summary});
  assert.doesNotMatch(noStages,/aria-selected="true"[^>]*><strong>运行<\/strong>/,"runs without stages do not render a run tab");
  assert.doesNotMatch(noStages,/<strong>概览<\/strong>/,"runs without stages keep the overview in the top card rather than a tab");
@@ -1312,6 +1378,9 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(css,/\.wsc-stage-flow\{[^}]*justify-content:flex-start/,"Stage flow keeps stages aligned to the left instead of centering");
  assert.match(css,/\.wsc-stage-detail\{[^}]*flex:1 0 auto/,"Stage detail card fills the remaining panel height");
  assert.match(css,/\.wsc-stage-detail-purpose\{[^}]*font-size:12px/,"Stage purpose is displayed as a compact line");
+ assert.match(css,/\.wsc-stage-detail-brief>div\{[^}]*align-items:baseline/,"Stage brief aligns task and result labels with their values");
+ assert.match(css,/\.run-disclosure-chevron\{[^}]*transform:translate\(-2\.5px,0\) rotate\(-45deg\)/,"closed disclosure chevron is optically centered");
+ assert.match(css,/\.run-disclosure-toggle\[aria-expanded="true"\] \.run-disclosure-chevron\{transform:translate\(0,-2\.5px\) rotate\(45deg\)\}/,"expanded disclosure chevron is vertically centered");
 
  const run={id:'run-loading',kind:'run' as const,workspaceId:'w',conversationId:'c-1',status:'running',title:'加载中的运行',workspaceLabel:'agentmesh',workspacePath:'/ws'};
  const loading=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record:run,state:{status:'loading'},onOpenConversation:()=>{}})));
@@ -1350,7 +1419,7 @@ test("workspace conversation ui scenarios", groupedScenarios([
   ["new conversation is an inline page and composer suggestions render as an overlay list", ()=>{
  const workspace=[{id:'w',path:'/workspace',label:'agentmesh',dev:1,ino:1}];
  const page=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(NewConversation,{tools:[],client:{} as any,busy:false,workspaces:workspace,workspaceId:'w',onWorkspace:()=>{},onOpenWorkspace:async()=>workspace[0],onCreate:async()=>{}})));
- assert.match(page,/想让成员们做什么/);assert.match(page,/添加成员/);assert.match(page,/新会话输入/);assert.doesNotMatch(page,/mantine-Modal-root|aria-label="返回"/);
+ assert.match(page,/想让成员做什么/);assert.match(page,/添加成员/);assert.match(page,/新会话输入/);assert.doesNotMatch(page,/mantine-Modal-root|aria-label="返回"/);
  assert.doesNotMatch(page,/配置完成后点击右侧＋添加/);
  assert.doesNotMatch(readFileSync("apps/studio-web/src/features/workspaces/NewConversation.tsx", "utf8"),/配置完成后点击右侧＋添加/);
  const c:any={id:'c',workspaceId:'w',title:'Conversation',state:'active',revision:0,primaryParticipantId:'a',participants:[{id:'a',name:'A',enabled:true}],work:[]};
@@ -1736,16 +1805,20 @@ test("workspace conversation ui scenarios", groupedScenarios([
   runStatus:{run_status:'completed',title:'阶段摘要兼容',workflow:'w-f43236a0',stages:['review','decide'],stage_nodes:[{id:'review',type:'review',occurrence:1},{id:'decide',type:'decide',occurrence:1}],
    stage_status:{review:'completed',decide:'completed'},stage_assignments:{review:['a-978c3779','a-ec0466d8'],decide:['current']},stage_attempts:{review:[],decide:[]},
    stage_summaries:{review:{not:'an array'},decide:[valid('a-978c3779')].map(item=>({...item,version:2}))},
+   stage_results:{review:{version:2,task:'汇总审查',outcome:'无效结果',source:'stage'}},
   },
   artifacts:[],events:[],
  };
  const malformed=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
- assert.match(malformed,/<p class="wsc-stage-detail-purpose">独立审查产物并汇总问题<\/p>/,"malformed stage summaries fall back to the static purpose");
- assert.match(malformed,/<p class="wsc-stage-detail-purpose">汇总结论并给出最终决定<\/p>/);
+ assert.match(malformed,/<dd class="wsc-stage-detail-purpose">独立审查产物并汇总问题<\/dd>/,"malformed stage summaries fall back to the static purpose");
+ assert.match(malformed,/<dd class="wsc-stage-detail-purpose">汇总结论并给出最终决定<\/dd>/);
+ assert.match(malformed,/<dd class="wsc-stage-detail-result">已完成，详见阶段产物<\/dd>/,"malformed stage summaries fall back to the stage outcome");
+ assert.doesNotMatch(malformed,/无效结果/,"malformed stage results are not displayed");
  assert.match(malformed,/<button[^>]*aria-selected="true"[^>]*data-stage-id="review"/,"completed runs default to the first stage");
  const oneSummary={...detail,runStatus:{...detail.runStatus,stage_summaries:{review:[valid('a-978c3779')],decide:[]}}};
  const partial=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:oneSummary as any},onOpenConversation:()=>{}})));
  assert.match(partial,/<span class="wsc-stage-summary-agent">a-978c3779<\/span>/,"a single multi-agent summary still shows its producer");
+ assert.match(partial,/<dd class="wsc-stage-detail-result">a-978c3779 完成<\/dd>/,"a single persisted summary is shown as the stage result");
  assert.doesNotMatch(partial,/暂无摘要/,"missing-summary copy is no longer rendered");
  const fallbackSummary=(agent_id:string,outcome:string)=>({version:1,task:'审查改动',outcome,process:'核对',source:'stage',generated_at:'2026-12-29T03:01:00Z',source_ref:`reviews/${agent_id}.md`,node_id:'review',agent_id});
  const fallbackDetail={...detail,runStatus:{...detail.runStatus,
@@ -1816,8 +1889,8 @@ test("workspace conversation ui scenarios", groupedScenarios([
   artifacts:[],events:[],
  };
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
- assert.match(html,/<span class="wsc-stage-summary-agent">a-978c3779<\/span><\/button><div class="run-stage-attempt"><span class="run-stage-attempt-state" data-tone="success">完成<\/span>[\s\S]*?退出码 0[\s\S]*?输入 2\.7M Token\u00a0\u00a0输出 0 Token/);
- assert.match(html,/<span class="wsc-stage-summary-agent">a-ec0466d8<\/span><\/button><div class="run-stage-attempt"><span class="run-stage-attempt-state" data-tone="success">完成<\/span>[\s\S]*?<span class="run-stage-attempt-time">耗时 9分09秒<\/span>[\s\S]*?退出码 0[\s\S]*?输入 5\.3M Token/);
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-978c3779<\/span><div class="run-stage-attempt"><span class="run-stage-attempt-state" data-tone="success">完成<\/span>[\s\S]*?退出码 0[\s\S]*?输入 2\.7M Token\u00a0\u00a0输出 0 Token/);
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-ec0466d8<\/span><div class="run-stage-attempt"><span class="run-stage-attempt-state" data-tone="success">完成<\/span>[\s\S]*?<span class="run-stage-attempt-time">耗时 9分09秒<\/span>[\s\S]*?退出码 0[\s\S]*?输入 5\.3M Token/);
  assert.doesNotMatch(html,/执行记录/,"unmatched attempts render as the same module cards");
  assert.match(html,/<span class="wsc-stage-summary-agent">a-extra<\/span><div class="run-stage-attempt">/);
  assert.equal((html.match(/class="run-stage-attempt"/g)??[]).length,3);
@@ -1853,8 +1926,46 @@ test("workspace conversation ui scenarios", groupedScenarios([
   artifacts:[],events:[],
  };
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
- assert.match(html,/<span class="wsc-stage-summary-agent">a-retry<\/span><\/button><div class="run-stage-attempt">[\s\S]*?完成[\s\S]*?第 2 次尝试[\s\S]*?退出码 0[\s\S]*?输入 2\.7M Token\u00a0\u00a0输出 0 Token/);
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-retry<\/span><div class="run-stage-attempt">[\s\S]*?完成[\s\S]*?第 2 次尝试[\s\S]*?退出码 0[\s\S]*?输入 2\.7M Token\u00a0\u00a0输出 0 Token/);
  assert.doesNotMatch(html,/执行记录/,"the earlier failed attempt also renders as a card");
  assert.equal((html.match(/class="run-stage-attempt"/g)??[]).length,2);
+}],
+  ["runtime stage summaries match attempts by lane without showing internal provenance or warnings", ()=>{
+ const record={id:'run-runtime-summary',kind:'run' as const,workspaceId:'w',conversationId:null,status:'failed',title:'运行时摘要',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-29T02:00:00Z'};
+ const summary=(agent_id:string,overrides:Record<string,unknown>)=>({version:1,task:`审查产物（${agent_id}）`,outcome:`${agent_id} 结论`,process:'核对 diff',source:'stage',origin:'producer',status:'completed',lane_id:`review:${agent_id}`,attempt:1,generated_at:'2026-12-29T02:01:00Z',source_ref:`reviews/${agent_id}.md`,node_id:'review',agent_id,...overrides});
+ const detail={
+  runStatus:{run_status:'failed',title:'运行时摘要',workflow:'w-9d94d0db',stages:['review'],stage_nodes:[{id:'review',type:'review',occurrence:1}],
+   stage_status:{review:'failed'},stage_assignments:{review:['a-1','a-2']},
+   stage_attempts:{review:[
+    {lane_id:'review:a-1',primary_agent:'a-1',actual_agent:'a-1',attempt:1,status:'completed',exit_code:0},
+    {lane_id:'review:a-2',primary_agent:'a-2',actual_agent:'a-2',attempt:1,status:'failed',exit_code:7},
+   ]},
+   stage_summaries:{review:[
+    summary('a-1',{outcome:'a-1 无阻塞问题'}),
+    summary('a-2',{task:'审查产物（a-2）',outcome:'未产出：退出码 7',process:'失败尝试 1 次',origin:'runtime',status:'failed',source_ref:null}),
+   ]},
+   stage_results:{review:{version:1,task:'审查产物',outcome:'部分成员失败：成功 1 个，失败 1 个（a-2 退出码 7）',process:'共 2 个成员，成功 1 个，失败 1 个',source:'stage',origin:'runtime',status:'partial',generated_at:'2026-12-29T02:01:01Z',source_ref:null,node_id:'review'}},
+   stage_summary_warnings:{review:'a-1: stage artifact has warning'},
+   summary:{version:1,task:'运行时摘要',outcome:'运行失败：review 阶段未完成',process:'耗时 1.2s',source:'runtime',origin:'runtime',status:'failed',generated_at:'2026-12-29T02:01:02Z',source_ref:null},
+   summary_warning:'missing run summary',
+  },
+  artifacts:[],events:[],
+ };
+ const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',modern:detail as any},onOpenConversation:()=>{}})));
+ assert.match(html,/<dt>任务<\/dt><dd class="wsc-stage-detail-purpose">独立审查产物并汇总问题<\/dd>/);
+ assert.match(html,/<dd class="wsc-stage-detail-result">部分成员失败：成功 1 个，失败 1 个（a-2 退出码 7）<\/dd>/);
+ assert.doesNotMatch(html,/运行时整理|wsc-stage-summary-origin|wsc-stage-summary-warning|wsc-summary-warning|摘要提示/,"internal provenance badges and summary warnings stay out of the main UI");
+ assert.match(html,/<dt>摘要诊断<\/dt><dd title="missing run summary；review: a-1: stage artifact has warning">missing run summary；review: a-1: stage artifact has warning<\/dd>/,"diagnostics are only available in More info");
+ assert.match(html,/class="wsc-run-brief is-panel" aria-label="运行概览"/,"run overview still renders with runtime fallback summaries");
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-2<\/span><div class="run-stage-attempt">[\s\S]*?失败[\s\S]*?退出码 7/);
+ assert.match(html,/<span class="wsc-stage-summary-agent">a-2<\/span><div class="run-stage-attempt">[\s\S]*?<dl class="wsc-stage-summary-rows"><div><dt>任务<\/dt><dd>审查产物（a-2）<\/dd><\/div><div><dt>过程<\/dt><dd>失败尝试 1 次<\/dd><\/div><div><dt>结果<\/dt><dd>未产出：退出码 7<\/dd><\/div><\/dl>/);
+ assert.doesNotMatch(html,/class="wsc-stage-summary is-attempt"/,"lane_id and attempt match both member summaries without duplicate attempt cards");
+ assert.equal((html.match(/class="wsc-stage-summary"/g)??[]).length,2);
+ const source=readFileSync("apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.tsx","utf8");
+ assert.doesNotMatch(source,/overviewWarning|overviewOriginBadge|运行时整理|摘要提示/,"overview no longer receives warning or provenance props");
+ assert.match(source,/function stageResultOf<T>/,"UI stage result fallback stays local to the frontend");
+ assert.match(source,/attempt\.lane_id === `\$\{node\.id\}:synthesis` && attempt\.status === "completed"/,"completed synthesis attempts do not duplicate member cards");
+ const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
+ assert.doesNotMatch(css,/\.wsc-stage-summary-warning|\.wsc-summary-warning|\.wsc-stage-summary-origin/,"removed summary warning and provenance badge styles");
 }],
 ]));

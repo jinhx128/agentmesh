@@ -72,7 +72,8 @@ interface ModernCallRecord {
 }
 interface ModernActivitySummary {
   version?: number; task?: string; outcome?: string; process?: string;
-  source?: string; generated_at?: string; source_ref?: string | null; node_id?: string; agent_id?: string | null;
+  source?: string; origin?: string; status?: string; lane_id?: string; attempt?: number;
+  generated_at?: string; source_ref?: string | null; node_id?: string; agent_id?: string | null;
 }
 interface ModernStageTiming { duration_ms?: number; attempt_count?: number; started_at?: string; completed_at?: string; failed_at?: string; exit_code?: number | null }
 interface ModernStageAttempt {
@@ -93,6 +94,7 @@ interface ModernRunStatus {
   attachments?: Array<{ name?: string; path?: string; mime_type?: string; size?: number; sha256?: string }>;
   summary?: ModernActivitySummary; summary_warning?: string;
   stage_summaries?: Record<string, ModernActivitySummary[]>;
+  stage_results?: Record<string, ModernActivitySummary>;
   stage_summary_warnings?: Record<string, string>;
 }
 const promptSources: Record<string, string> = { inline: "直接输入", stdin: "标准输入", file: "文件", generated: "自动生成", unknown: "未知" };
@@ -558,7 +560,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, err
                   <button type="button" className="workspace-record-delete" aria-label={`删除运行记录 ${recordTitle(record)}`} title="删除这条记录" onClick={() => { setDeleteError(undefined); setPendingDelete(record); }}><TrashIcon size={15}/></button>
                 </div>;
               })}
-              {group.records.length > RECORD_GROUP_PREVIEW && <button type="button" className="workspace-record-date-more" aria-expanded={expanded} onClick={() => setExpandedDates(current => expanded ? current.filter(key => key !== group.key) : [...current, group.key])}>{expanded ? "只显示前 5 条" : `展开全部 ${group.records.length} 条`}</button>}
+              {group.records.length > RECORD_GROUP_PREVIEW && <button type="button" className="workspace-record-date-more" aria-expanded={expanded} onClick={() => setExpandedDates(current => expanded ? current.filter(key => key !== group.key) : [...current, group.key])}>{expanded ? "只显示前 5 条" : `展开余下 ${group.records.length - RECORD_GROUP_PREVIEW} 条`}</button>}
             </div>}
           </section>;
         })}
@@ -677,7 +679,7 @@ type CallSummaryProps = {
   tokensIn?: number | null;
   tokensOut?: number | null;
   error?: { text: string; tone: MetricTone };
-  overviewRows?: Array<{ label: string; text: string }>;
+  overviewRows: Array<{ label: string; text: string }>;
   overviewBadge?: string;
   action?: ReactNode;
   more: MetricItem[];
@@ -711,7 +713,7 @@ function CallSummary({ title, statusText, statusTone, agent, cliTool, model, wor
         <div><dt>输出</dt><dd title={tokenTitle(tokensOut)}>{tokenText(tokensOut)}</dd></div>
         <div className="call-summary-more-slot"><CallSummaryMore items={more}/></div>
       </dl>
-      {overviewRows && <DetailBrief ariaLabel="调用概览" rows={overviewRows} badge={overviewBadge}/>}
+      <DetailBrief ariaLabel="调用概览" rows={overviewRows} badge={overviewBadge}/>
     </div>
     {error?.text && <dl className="call-summary-error" role="alert"><div><dt>错误</dt><dd title={error.text} data-tone={error.tone}>{error.text}</dd></div></dl>}
   </section>;
@@ -759,7 +761,9 @@ function DetailBrief({ ariaLabel, rows, title, badge, panel }: DetailBriefProps)
   return <section className={`wsc-run-brief${panel ? " is-panel" : ""}`} aria-label={ariaLabel}>
     {title || badge ? <div className={`wsc-run-brief-head${panel || (!title && badge) ? " is-panel" : ""}`}>
       {title ? <h3>{title}</h3> : null}
-      {badge ? <span className="wsc-run-brief-badge">{badge}</span> : null}
+      {badge ? <span className="wsc-run-brief-badges">
+        <span className="wsc-run-brief-badge">{badge}</span>
+      </span> : null}
     </div> : null}
     <dl className="wsc-run-brief-rows">
       {rows.map(row => <div key={row.label}><dt>{row.label}</dt><dd title={row.text}>{row.text}</dd></div>)}
@@ -767,36 +771,114 @@ function DetailBrief({ ariaLabel, rows, title, badge, panel }: DetailBriefProps)
   </section>;
 }
 
-function summaryRows(summary: ModernActivitySummary | undefined, outcomeLabel: string): Array<{ label: string; text: string }> | undefined {
-  if (!summary || summary.version !== 1) return undefined;
-  const task = typeof summary.task === "string" ? summary.task.trim() : "";
-  const outcome = typeof summary.outcome === "string" ? summary.outcome.trim() : "";
-  if (!task || !outcome) return undefined;
-  const process = typeof summary.process === "string" ? summary.process.trim() : "";
+type SummaryFallback = { task?: string; process?: string; outcome?: string };
+
+function clipSummaryField(value: string, max: number): string {
+  const trimmed = value.trim();
+  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max - 1)}…`;
+}
+
+function summaryRows(summary: ModernActivitySummary | undefined, fallback: SummaryFallback): Array<{ label: string; text: string }> {
+  const valid = summary && summary.version === 1 ? summary : undefined;
+  const field = (value: unknown, max: number) => typeof value === "string" ? clipSummaryField(value, max) : "";
+  const task = field(valid?.task, 100) || clipSummaryField(fallback.task ?? "", 100) || "未记录任务";
+  const process = field(valid?.process, 200) || clipSummaryField(fallback.process ?? "", 200) || "未记录执行过程";
+  const outcome = field(valid?.outcome, 300) || clipSummaryField(fallback.outcome ?? "", 300) || "暂无结果";
   return [
     { label: "任务", text: task },
-    { label: outcomeLabel, text: outcome },
-    ...(process ? [{ label: "过程", text: process }] : []),
+    { label: "过程", text: process },
+    { label: "结果", text: outcome },
   ];
+}
+
+function callOutcomeFallback(status: string, errorText = ""): string {
+  if (status === "success") return "已完成，详见输出";
+  if (status === "timeout") return "未产出：执行超时";
+  if (status === "aborted") return "未产出：执行中止";
+  if (status === "stale") return "未产出：执行中断（心跳超时）";
+  if (status === "failed") return errorText ? `未产出：${errorText}` : "未产出：执行失败";
+  if (status === "running" || status === "starting") return "执行中";
+  if (status === "not_spawned") return "未启动";
+  return "暂无结果";
+}
+
+function callSummaryFallback(title: string, call: { duration_ms?: number | null; exit_code?: number | null } | undefined, status: string, errorText = ""): SummaryFallback {
+  const facts: string[] = [];
+  if (call?.duration_ms != null) facts.push(`耗时 ${formatDurationMs(call.duration_ms)}`);
+  if (call?.exit_code != null) facts.push(`退出码 ${call.exit_code}`);
+  return {
+    task: title || "独立调用",
+    process: facts.join("，") || (status === "running" || status === "starting" ? "执行中" : "未记录执行过程"),
+    outcome: callOutcomeFallback(status, errorText),
+  };
+}
+
+function runOutcomeFallback(status: string, lastOutcome = ""): string {
+  if (status === "completed") return lastOutcome || "已完成，详见各阶段产物";
+  if (status === "failed" || status === "timed_out") return `未完成：${recordStatusLabel("run", status)}`;
+  if (status === "running") return "执行中";
+  if (status === "awaiting_current") return "等待确认";
+  if (status === "pending" || status === "planned") return "尚未开始";
+  if (status === "aborted") return "已中止";
+  return "暂无结果";
+}
+
+function runSummaryFallback(input: { title: string; status: string; progress?: RunProgress; lastOutcome?: string }): SummaryFallback {
+  const process = input.progress?.total ? `阶段进度 ${input.progress.completed}/${input.progress.total}` : input.status === "running" ? "执行中" : "";
+  return {
+    task: input.title || "工作流运行",
+    process: process || "未记录执行过程",
+    outcome: runOutcomeFallback(input.status, input.lastOutcome ?? ""),
+  };
+}
+
+function stageResultOf<T>(
+  status: { stage_results?: Record<string, T | undefined>; stage_summaries?: Record<string, T[] | undefined> },
+  nodeId: string,
+): T | undefined {
+  const direct = status.stage_results?.[nodeId];
+  if (direct !== undefined) return direct;
+  const members = status.stage_summaries?.[nodeId];
+  return Array.isArray(members) && members.length === 1 ? members[0] : undefined;
+}
+
+function validStageSummary(value: unknown): ModernActivitySummary | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const summary = value as Record<string, unknown>;
+  if (summary.version !== 1 || summary.source !== "stage") return undefined;
+  const task = clipSummaryField(typeof summary.task === "string" ? summary.task : "", 100);
+  const outcome = clipSummaryField(typeof summary.outcome === "string" ? summary.outcome : "", 300);
+  if (!task || !outcome) return undefined;
+  const process = clipSummaryField(typeof summary.process === "string" ? summary.process : "", 200);
+  const agentValue = summary.agent_id;
+  if (agentValue !== undefined && agentValue !== null && typeof agentValue !== "string") return undefined;
+  const agentId = typeof agentValue === "string" ? agentValue.trim() : "";
+  const originValue = summary.origin;
+  if (originValue !== undefined && typeof originValue !== "string") return undefined;
+  const origin = typeof originValue === "string" ? originValue.trim() : "";
+  const statusValue = summary.status;
+  if (statusValue !== undefined && typeof statusValue !== "string") return undefined;
+  const status = typeof statusValue === "string" ? statusValue.trim() : "";
+  const laneValue = summary.lane_id;
+  if (laneValue !== undefined && typeof laneValue !== "string") return undefined;
+  const laneId = typeof laneValue === "string" ? laneValue.trim() : "";
+  const attemptValue = summary.attempt;
+  if (attemptValue !== undefined && (!Number.isInteger(attemptValue) || (attemptValue as number) < 1)) return undefined;
+  return {
+    version: 1, task, outcome, process, source: "stage",
+    ...(agentId ? { agent_id: agentId } : {}),
+    ...(origin ? { origin } : {}),
+    ...(status ? { status } : {}),
+    ...(laneId ? { lane_id: laneId } : {}),
+    ...(typeof attemptValue === "number" ? { attempt: attemptValue } : {}),
+  };
 }
 
 function validStageSummaries(value: unknown): ModernActivitySummary[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap(item => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return [];
-    const summary = item as Record<string, unknown>;
-    if (summary.version !== 1 || summary.source !== "stage") return [];
-    const task = typeof summary.task === "string" ? summary.task.trim() : "";
-    const outcome = typeof summary.outcome === "string" ? summary.outcome.trim() : "";
-    if (!task || task.length > 100 || !outcome || outcome.length > 300) return [];
-    const processValue = summary.process;
-    if (processValue !== undefined && typeof processValue !== "string") return [];
-    const process = typeof processValue === "string" ? processValue.trim() : "";
-    if (process.length > 200) return [];
-    const agentValue = summary.agent_id;
-    if (agentValue !== undefined && agentValue !== null && typeof agentValue !== "string") return [];
-    const agentId = typeof agentValue === "string" ? agentValue.trim() : "";
-    return [{ version: 1, task, outcome, process, source: "stage", ...(agentId ? { agent_id: agentId } : {}) }];
+    const summary = validStageSummary(item);
+    return summary ? [summary] : [];
   });
 }
 
@@ -851,7 +933,7 @@ type RunSummaryProps = {
   updatedAt?: string;
   tokens?: RunTokenFacts;
   action?: ReactNode;
-  overviewRows?: Array<{ label: string; text: string }>;
+  overviewRows: Array<{ label: string; text: string }>;
   more: MetricItem[];
 };
 
@@ -885,7 +967,7 @@ function RunSummary({ title, statusText, statusTone: tone, progress, currentStag
         {tokens?.note && <div><dt>Token</dt><dd data-tone={tokens.partial ? "warning" : "muted"}>{tokens.note}</dd></div>}
         <div className="run-summary-more-slot"><CallSummaryMore items={more}/></div>
       </dl>}
-      {overviewRows && <DetailBrief panel ariaLabel="运行概览" rows={overviewRows}/>}
+      <DetailBrief panel ariaLabel="运行概览" rows={overviewRows}/>
     </div>
   </section>;
 }
@@ -904,7 +986,7 @@ function defaultStageSelection(nodes: Array<{ id: string; type: string }>): stri
 }
 
 type StageView = {
-  id: string; label: string; purpose: string; summaries: ModernActivitySummary[]; state: string; tone: StatusTone; timing?: ModernStageTiming; attempts: ModernStageAttempt[];
+  id: string; label: string; purpose: string; summaries: ModernActivitySummary[]; result?: ModernActivitySummary; state: string; tone: StatusTone; timing?: ModernStageTiming; attempts: ModernStageAttempt[];
   agents: string; agentCount: number; attemptCount: number; startedAt?: string; endedAt?: string; durationText: string;
   artifacts: RunArtifactItem[]; events: StudioRunEvent[]; recentEvents: StudioRunEvent[];
 };
@@ -986,7 +1068,7 @@ function StageArtifactDrawer({ state, stageArtifacts, stageLabel, onSelect, onCl
 }
 
 type StageAttemptFacts = {
-  key: string; agent: string; attempt?: number; status?: string; durationText: string; exitCode?: number | null; usageText: string;
+  key: string; agent: string; attempt?: number; laneId?: string; laneAttempt?: number; status?: string; durationText: string; exitCode?: number | null; usageText: string;
   laneMode?: string; permitWaitMs?: number;
 };
 
@@ -1010,6 +1092,8 @@ function stageAttemptFacts(attempt: ModernStageAttempt, index: number, laneMode?
     key: attempt.lane_id ? `${attempt.lane_id}:${attempt.attempt ?? index}` : String(index),
     agent,
     attempt: attempt.attempt,
+    laneId: attempt.lane_id,
+    laneAttempt: attempt.lane_attempt,
     status: attempt.status,
     durationText: duration !== undefined && duration >= 0 ? formatDurationMs(duration) : "",
     exitCode: attempt.exit_code,
@@ -1034,37 +1118,62 @@ function StageAttemptFactsLine({ facts, agentLabels, showAgent }: { facts: Stage
   </div>;
 }
 
-/** An attempt without a stage summary still renders as the same module card as a summary card. */
-function StageAttemptCard({ facts, agentLabels }: { facts: StageAttemptFacts; agentLabels: Record<string, string> }) {
+function stageAttemptProcess(facts: StageAttemptFacts | undefined): string {
+  if (!facts) return "";
+  return [
+    facts.status ? stageStatusLabel(facts.status) : "",
+    facts.attempt && facts.attempt > 1 ? `第 ${facts.attempt} 次尝试` : "",
+    facts.durationText ? `耗时 ${facts.durationText}` : "",
+    facts.exitCode !== null && facts.exitCode !== undefined ? `退出码 ${facts.exitCode}` : "",
+  ].filter(Boolean).join("，");
+}
+
+function stageAttemptOutcome(status: string | undefined, exitCode?: number | null): string {
+  if (status === "completed") return "已完成，详见产物";
+  if (status === "failed") return typeof exitCode === "number" ? `未产出：退出码 ${exitCode}` : "未产出：执行失败";
+  if (status === "timed_out") return "未产出：执行超时";
+  if (status === "running") return "执行中";
+  if (status === "skipped") return "已跳过";
+  return "暂无结果";
+}
+
+/** An attempt without a stage summary still renders as the same module card with task/process/outcome rows. */
+function StageAttemptCard({ facts, agentLabels, purpose }: { facts: StageAttemptFacts; agentLabels: Record<string, string>; purpose: string }) {
+  const rows = summaryRows(undefined, {
+    task: purpose,
+    process: stageAttemptProcess(facts),
+    outcome: stageAttemptOutcome(facts.status, facts.exitCode),
+  });
   return <div className="wsc-stage-summary is-attempt">
     <div className="wsc-stage-summary-head">
       <span className="wsc-stage-summary-agent">{formatAgentDisplayName(facts.agent, agentLabels)}</span>
       <StageAttemptFactsLine facts={facts} agentLabels={agentLabels} showAgent={false}/>
     </div>
+    <dl className="wsc-stage-summary-rows">
+      {rows.map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.text}</dd></div>)}
+    </dl>
   </div>;
 }
 
-/** A stage summary card; clicking the agent header collapses or expands its task/result/process rows. */
-function StageSummaryCard({ summary, facts, agentLabels }: { summary: ModernActivitySummary; facts?: StageAttemptFacts; agentLabels: Record<string, string> }) {
-  const [open, setOpen] = useState(true);
-  const hasRows = Boolean(summary.task || summary.outcome || summary.process);
-  return <div className={`wsc-stage-summary${!open ? " is-collapsed" : ""}`}>
+/** A stage summary card; its task/process/outcome rows are always shown. */
+function StageSummaryCard({ summary, facts, agentLabels, purpose }: { summary: ModernActivitySummary; facts?: StageAttemptFacts; agentLabels: Record<string, string>; purpose: string }) {
+  const rows = summaryRows(summary, {
+    task: purpose,
+    process: stageAttemptProcess(facts),
+    outcome: facts ? stageAttemptOutcome(facts.status, facts.exitCode) : "",
+  });
+  return <div className="wsc-stage-summary">
     <div className="wsc-stage-summary-head">
-      <button type="button" className="wsc-stage-summary-toggle" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-        <span className="wsc-stage-summary-caret" aria-hidden="true"/>
-        {summary.agent_id && <span className="wsc-stage-summary-agent">{formatAgentDisplayName(summary.agent_id, agentLabels)}</span>}
-      </button>
+      {summary.agent_id && <span className="wsc-stage-summary-agent">{formatAgentDisplayName(summary.agent_id, agentLabels)}</span>}
       {facts && <StageAttemptFactsLine facts={facts} agentLabels={agentLabels} showAgent={!summary.agent_id}/>}
     </div>
-    {open && hasRows && <dl className="wsc-stage-summary-rows">
-      {summary.task && <div><dt>任务</dt><dd>{summary.task}</dd></div>}
-      {summary.outcome && <div><dt>结果</dt><dd>{summary.outcome}</dd></div>}
-      {summary.process && <div><dt>过程</dt><dd>{summary.process}</dd></div>}
-    </dl>}
+    <dl className="wsc-stage-summary-rows">
+      {rows.map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.text}</dd></div>)}
+    </dl>
   </div>;
 }
 
-function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stageLaneModes, stageAttempts, stageSummaries, artifacts, events, loadArtifact }: {
+function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stageLaneModes, stageAttempts, stageSummaries, stageResults, artifacts, events, loadArtifact }: {
   nodes: Array<{ id: string; type: string }>;
   stageStatus?: Record<string, string>;
   stageTiming?: Record<string, ModernStageTiming>;
@@ -1072,6 +1181,7 @@ function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stage
   stageLaneModes?: Record<string, Record<string, string>>;
   stageAttempts?: Record<string, ModernStageAttempt[]>;
   stageSummaries?: Record<string, ModernActivitySummary[]>;
+  stageResults?: Record<string, ModernActivitySummary>;
   artifacts?: RunArtifactItem[];
   events?: StudioRunEvent[];
   loadArtifact?: RunArtifactLoader;
@@ -1116,7 +1226,9 @@ function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stage
   const views: StageView[] = nodes.map(node => {
     const state = stageStatus?.[node.id] ?? "pending";
     const timing = stageTiming?.[node.id];
-    const attempts = stageAttempts?.[node.id] ?? [];
+    const attempts = (stageAttempts?.[node.id] ?? []).filter(attempt =>
+      attempt.lane_id !== `${node.id}:stage-summary`
+      && !(attempt.lane_id === `${node.id}:synthesis` && attempt.status === "completed"));
     const agentList = stageAssignments?.[node.id];
     const attemptAgents = attempts.map(attempt => attempt.actual_agent || attempt.primary_agent || attempt.lane_id).filter((value): value is string => typeof value === "string" && value.length > 0);
     const agents = listText(agentList) || [...new Set(attemptAgents)].join("、");
@@ -1128,10 +1240,14 @@ function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stage
     const occurrence = Number.isInteger(suffix) && suffix > 0 ? suffix : 1;
     const purpose = workflowStageDescription(node.type, occurrence);
     const summaries = validStageSummaries(stageSummaries?.[node.id]);
+    const result = validStageSummary(stageResultOf<unknown>(
+      { stage_results: stageResults, stage_summaries: stageSummaries },
+      node.id,
+    ));
     const stageEvents = (events ?? []).filter(event => event.stage === node.id)
       .sort((left, right) => (right.timestamp ?? "").localeCompare(left.timestamp ?? ""));
     return {
-      id: node.id, label, purpose, summaries, state, tone: statusTone(state), timing, attempts, agents, agentCount, attemptCount,
+      id: node.id, label, purpose, summaries, result, state, tone: statusTone(state), timing, attempts, agents, agentCount, attemptCount,
       startedAt: timing?.started_at, endedAt, durationText: timing?.duration_ms === undefined ? "" : formatDurationMs(timing.duration_ms),
       artifacts: (artifacts ?? []).filter(item => item.stage === node.id),
       events: stageEvents, recentEvents: stageEvents.slice(0, 3),
@@ -1212,6 +1328,23 @@ function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stage
         const timeRange = started && ended ? `${started} – ${ended}` : started || ended;
         const timeTitle = [view.startedAt, view.endedAt].filter(Boolean).map(value => formatLocalDateTime(value!)).join(" – ");
         const agentNames = formatStageAgents(view.agents, agentLabels);
+        const stageTask = view.purpose || view.result?.task || view.label;
+        const stageProcess = [
+          view.agentCount > 1 ? `${view.agentCount} 个成员` : "",
+          view.attemptCount > 0 ? `尝试 ${view.attemptCount} 次` : "",
+          view.durationText ? `耗时 ${view.durationText}` : "",
+        ].filter(Boolean).join("，");
+        const stageOutcome = view.result?.outcome
+          || (view.summaries.length === 1 ? view.summaries[0]?.outcome : "")
+          || (view.state === "completed" ? "已完成，详见阶段产物"
+            : view.state === "failed" || view.state === "timed_out" ? `未产出：${stageStatusLabel(view.state)}`
+              : view.state === "running" ? "执行中" : "尚未开始");
+        const stageBriefSummary = view.result ? { ...view.result, task: stageTask } : undefined;
+        const stageRows = summaryRows(stageBriefSummary, {
+          task: stageTask,
+          process: stageProcess,
+          outcome: stageOutcome,
+        });
         return <div
           key={view.id}
           className="wsc-stage-detail"
@@ -1231,40 +1364,48 @@ function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stage
               {view.durationText && <span className="wsc-stage-detail-duration">耗时 {view.durationText}</span>}
             </div>}
           </div>
+          <dl className="wsc-stage-detail-brief">
+            <div><dt>任务</dt><dd className="wsc-stage-detail-purpose">{stageRows[0]?.text}</dd></div>
+            <div><dt>过程</dt><dd className="wsc-stage-detail-process">{stageRows[1]?.text}</dd></div>
+            <div><dt>结果</dt><dd className="wsc-stage-detail-result">{stageRows[2]?.text}</dd></div>
+          </dl>
           {view.summaries.length > 0 ? <div className="wsc-stage-summary-list">
             {(() => {
               const attempts = view.attempts.map((attempt, index) => stageAttemptFacts(attempt, index, laneModeForAttempt(stageLaneModes, view.id, attempt)));
               const matched = new Set<number>();
               const cards = view.summaries.map((summary, summaryIndex) => {
-                let attemptIndex = -1;
-                if (summary.agent_id) {
-                  const agentId = summary.agent_id;
-                  const candidates = attempts.flatMap((item, index) =>
-                    !matched.has(index) && (item.agent === agentId || item.agent.startsWith(`${agentId}:`)) ? [index] : []);
-                  const completed = candidates.filter(index => attempts[index]?.status === "completed");
-                  attemptIndex = completed.at(-1) ?? candidates.at(-1) ?? -1;
-                } else if (attempts.length === 1 && !matched.has(0)) {
-                  attemptIndex = 0;
+                let candidates: number[] = [];
+                if (summary.lane_id) {
+                  candidates = attempts.flatMap((item, index) =>
+                    !matched.has(index) && item.laneId === summary.lane_id
+                      && (summary.attempt === undefined || item.attempt === summary.attempt) ? [index] : []);
                 }
+                if (!candidates.length && summary.agent_id) {
+                  const agentId = summary.agent_id;
+                  candidates = attempts.flatMap((item, index) =>
+                    !matched.has(index) && (item.agent === agentId || item.agent.startsWith(`${agentId}:`)) ? [index] : []);
+                } else if (!summary.agent_id && !candidates.length && attempts.length === 1 && !matched.has(0)) {
+                  candidates = [0];
+                }
+                const completed = candidates.filter(index => attempts[index]?.status === "completed");
+                const attemptIndex = completed.at(-1) ?? candidates.at(-1) ?? -1;
                 if (attemptIndex >= 0) matched.add(attemptIndex);
                 return { summary, summaryIndex, facts: attemptIndex >= 0 ? attempts[attemptIndex] : undefined };
               });
               return <>
                 {cards.map(({ summary, summaryIndex, facts }) => <StageSummaryCard key={`${summary.agent_id ?? "stage"}:${summaryIndex}`}
-                  summary={summary} facts={facts} agentLabels={agentLabels}/>)}
-                {attempts.map((facts, index) => matched.has(index) ? null : <StageAttemptCard key={facts.key} facts={facts} agentLabels={agentLabels}/>)}
+                  summary={summary} facts={facts} purpose={view.purpose || view.label} agentLabels={agentLabels}/>)}
+                {attempts.map((facts, index) => matched.has(index) ? null : <StageAttemptCard key={facts.key} facts={facts} purpose={view.purpose || view.label} agentLabels={agentLabels}/>)}
               </>;
             })()}
-          </div> : <>
-            {view.purpose && <p className="wsc-stage-detail-purpose">{view.purpose}</p>}
-            {view.attempts.length > 0 && <div className="wsc-stage-summary-list">
-              {view.attempts.map((attempt, attemptIndex) => <StageAttemptCard
-                key={attempt.lane_id ? `${attempt.lane_id}:${attempt.attempt ?? attemptIndex}` : String(attemptIndex)}
-                facts={stageAttemptFacts(attempt, attemptIndex, laneModeForAttempt(stageLaneModes, view.id, attempt))}
-                agentLabels={agentLabels}
-              />)}
-            </div>}
-          </>}
+          </div> : view.attempts.length > 0 && <div className="wsc-stage-summary-list">
+            {view.attempts.map((attempt, attemptIndex) => <StageAttemptCard
+              key={attempt.lane_id ? `${attempt.lane_id}:${attempt.attempt ?? attemptIndex}` : String(attemptIndex)}
+              facts={stageAttemptFacts(attempt, attemptIndex, laneModeForAttempt(stageLaneModes, view.id, attempt))}
+              purpose={view.purpose || view.label}
+              agentLabels={agentLabels}
+            />)}
+          </div>}
           {(view.agents && !view.summaries.length || ((view.attemptCount > 1 || view.attempts.length > 1) && !view.summaries.length)) && <div className="run-stage-meta wsc-stage-meta-line">
             {view.agents && !view.summaries.length && <span title={view.agents}><em>执行方</em>{agentNames}</span>}
             {(view.attemptCount > 1 || view.attempts.length > 1) && !view.summaries.length && <span><em>尝试</em>{Math.max(view.attemptCount, view.attempts.length)} 次</span>}
@@ -1646,6 +1787,7 @@ function LegacyCallDetail({ detail, action }: { detail: StudioCallDetail; action
   const errorText = callErrorText(call.error_kind, call.error_summary);
   const errorTone = callErrorTone(call.error_kind, call.error_summary);
   const resultLabel = call.result_status ? callResultStatusLabel(call.result_status) ?? "未知" : "";
+  const overviewRows = summaryRows(undefined, callSummaryFallback(call.title ?? "", call, status, errorText));
   const promptText = detail.prompt.present ? stripAnsi(detail.prompt.content) : "";
   const outputText = detail.output.present ? stripAnsi(detail.output.content) : "";
   const stderrText = detail.stderr.present ? stripAnsi(detail.stderr.content) : "";
@@ -1682,6 +1824,7 @@ function LegacyCallDetail({ detail, action }: { detail: StudioCallDetail; action
       tokensIn={call.tokens_in}
       tokensOut={call.tokens_out}
       error={errorTone === "danger" && errorText ? { text: errorText, tone: errorTone } : undefined}
+      overviewRows={overviewRows}
       action={action}
       more={more}
     />
@@ -1840,6 +1983,7 @@ function LegacyRunDetail({ client, detail, action }: { client: StudioApiClient; 
   const tokenKnown = tokensLabel !== "未知";
   const timing = Object.fromEntries(run.stage_timing.map(item => [item.stage, item]));
   const stageAttempts = run.stage_attempts as Record<string, ModernStageAttempt[]> | undefined;
+  const overviewRows = summaryRows(undefined, runSummaryFallback({ title: run.title ?? "工作流运行", status, progress: stages.length ? progress : undefined }));
   const legacyArtifacts = detail.artifacts.map(artifact => ({ key: artifact.name, name: artifact.name, path: artifact.path, kind: artifact.kind, stage: artifact.stage, agent: artifact.agent }));
   const more: MetricItem[] = [
     ["Run ID", run.run_id, 2, undefined, true],
@@ -1870,6 +2014,7 @@ function LegacyRunDetail({ client, detail, action }: { client: StudioApiClient; 
         stageLaneModes={run.stage_lane_modes}
         stageAttempts={stageAttempts}
         stageSummaries={run.stage_summaries}
+        stageResults={run.stage_results}
         artifacts={legacyArtifacts}
         events={detail.events}
         loadArtifact={loadLegacyArtifact}
@@ -1904,6 +2049,7 @@ function LegacyRunDetail({ client, detail, action }: { client: StudioApiClient; 
       updatedAt={run.updated_at ? formatLocalDateTime(run.updated_at) : ""}
       tokens={tokenFacts}
       action={action}
+      overviewRows={overviewRows}
       more={more}
     />
     <RunDetailTabs tabs={tabs}/>
@@ -1934,12 +2080,13 @@ function ModernRecordDetail({ client, record, detail, action }: { client: Studio
       ["最后心跳", heartbeatStatuses.has(status) ? heartbeatLabel(call?.heartbeat_at) : ""],
       ["对比组", call?.comparison_group_id ?? ""],
       ["附件", listText(attachmentNames(call?.attachments))],
+      ...(call?.summary_warning ? [["摘要诊断", call.summary_warning] as MetricItem] : []),
       ...callWorkerMetrics(record, exitCode),
     ];
     const outputText = detail.output?.text || unwrapCallOutput(result?.stdout || "");
     const stderrText = detail.stderr?.text || result?.stderr || "";
     const callTitle = call?.title ?? record.title ?? "";
-    const overviewRows = summaryRows(call?.summary, "结论");
+    const overviewRows = summaryRows(call?.summary, callSummaryFallback(callTitle, call, status, errorText));
     const callTabs: ArtifactTabItem[] = [
       { key: "prompt", label: "Prompt", path: "prompt.md", content: detail.prompt?.text ?? "", truncated: detail.prompt?.truncated, present: !!detail.prompt, emptyText: detail.prompt ? "Prompt 为空。" : "还没有可读取的 Prompt 产物。", size: detail.prompt?.size },
       { key: "output", label: "Output", path: "output.md", content: outputText, truncated: detail.output?.truncated, present: !!outputText, note: incompleteOutputNote(status), emptyText: status === "running" || status === "starting" ? "仍在执行，暂无输出。" : "没有生成输出。", size: detail.output?.size },
@@ -1989,6 +2136,10 @@ function ModernRecordDetail({ client, record, detail, action }: { client: Studio
   const positions = runStagePositions(stageNodes, status?.stage_status, status?.current_stage);
   const currentStage = positions.currentId ? workflowStageLabel(positions.currentId) : "";
   const nextStage = positions.currentId ? (positions.nextId ? workflowStageLabel(positions.nextId) : "无") : "";
+  const summaryDiagnostics = [
+    status?.summary_warning ?? "",
+    ...Object.entries(status?.stage_summary_warnings ?? {}).map(([stage, message]) => `${stage}: ${message}`),
+  ].map(item => item.trim()).filter(Boolean).join("；");
   const more: MetricItem[] = [
     ["Run ID", record.id, 2, undefined, true],
     ["运行状态", recordStatusLabel(record.kind, runStatus), undefined, statusTone(runStatus)],
@@ -2000,6 +2151,7 @@ function ModernRecordDetail({ client, record, detail, action }: { client: Studio
     ["发布结论", status ? releaseVerdictLabel(verdictRaw) : "", undefined, releaseTone(verdictRaw)],
     ["执行目录", record.workspacePath ?? ""],
     ["附件", listText(attachmentNames(status?.attachments))],
+    ...(summaryDiagnostics ? [["摘要诊断", summaryDiagnostics] as MetricItem] : []),
     ...(!tokenKnown && tokensLabel ? [["Token", tokensLabel, undefined, tokenTone(tokensLabel)] as MetricItem] : []),
     ...workerMetrics(record),
   ];
@@ -2011,7 +2163,17 @@ function ModernRecordDetail({ client, record, detail, action }: { client: Studio
     if (!artifact) throw new Error("无法读取该产物。");
     return { content: artifact.text, truncated: artifact.truncated, path: item.path, size: artifact.size };
   };
-  const overviewRows = summaryRows(status?.summary, "结论");
+  const lastStageId = stageNodes.at(-1)?.id;
+  const lastOutcome = lastStageId
+    ? status?.stage_results?.[lastStageId]?.outcome
+      ?? (status?.stage_summaries?.[lastStageId]?.length === 1 ? status.stage_summaries[lastStageId]?.[0]?.outcome : "")
+    : "";
+  const overviewRows = summaryRows(status?.summary, runSummaryFallback({
+    title: status?.title ?? record.title ?? recordTitle(record),
+    status: runStatus,
+    progress: stageNodes.length ? progress : undefined,
+    lastOutcome: lastOutcome ?? "",
+  }));
   const hasStages = stageNodes.length > 0;
   const tabs: RunDetailTab[] = [
     ...(hasStages ? [{
@@ -2026,6 +2188,7 @@ function ModernRecordDetail({ client, record, detail, action }: { client: Studio
         stageLaneModes={status?.stage_lane_modes}
         stageAttempts={status?.stage_attempts}
         stageSummaries={status?.stage_summaries}
+        stageResults={status?.stage_results}
         artifacts={artifacts}
         events={detail.events ?? []}
         loadArtifact={loadRunArtifact}

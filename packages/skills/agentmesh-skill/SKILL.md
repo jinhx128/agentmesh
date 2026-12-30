@@ -221,10 +221,10 @@ Studio shows an accurate 「调用概览」 card. The file is plain JSON with on
 
 `task` is required and 1-100 characters; `outcome` is required and 1-300
 characters; `process` is optional and at most 200 characters. Summarize for a
-human reader instead of copying the prompt or output verbatim. The summary is
-optional only in that a missing or invalid file still updates `result_status`
-and records a `summary_warning`; Studio then has no accurate overview. Do not
-retry the decision just because the summary failed.
+human reader instead of copying the prompt or output verbatim. A missing or
+invalid file still updates `result_status`; invalid summaries record a
+`summary_warning`, and Studio falls back to a runtime overview for terminal
+calls. Do not retry the decision just because the summary failed.
 `rejected` keeps the summary and Studio marks it 「未采纳」; superseding an
 earlier selected call clears that earlier summary.
 
@@ -376,9 +376,9 @@ agentmesh run prompt <run-id> --node decide
 agentmesh run attach <run-id> --node decide --file decision.md
 ```
 
-The final `decide` stage writes the structured 「运行概览」 summary. End
-`decision.md` (or `decision_2.md`) with exactly one `agentmesh-summary` fenced
-JSON block and no text after it:
+The final `decide` stage writes the structured 「运行概览」 summary. Include
+exactly one `agentmesh-summary` fenced JSON block in `decision.md` (or
+`decision_2.md`), preferably at the end:
 
 ````markdown
 ```agentmesh-summary
@@ -387,20 +387,21 @@ JSON block and no text after it:
 ````
 
 `task` is required and 1-100 characters; `outcome` is required and 1-300
-characters; `process` is optional and at most 200 characters; no extra keys are
-allowed. The summary is optional and never blocks stage completion: a missing,
-duplicate or invalid block records a `summary_warning`, and does not add an
-entry to `artifacts.toml`.
+characters; `process` is optional and at most 200 characters. Overlong fields
+are truncated and unknown keys are ignored. The summary never blocks stage
+completion: a missing, duplicate or invalid block records a runtime fallback
+summary (diagnostics stay in warnings), and does not add an entry to
+`artifacts.toml`.
 
-Every non-`decide` stage also records its own stage summary. End the stage
-artifact with exactly one `agentmesh-stage-summary` fenced JSON block (same
-`task` / `outcome` / `process` fields and limits) and no text after it; a
-multi-reviewer review or multi-verifier verify node writes one such block at the
-end of each reviewer/verifier artifact. `decide` reuses its
-`agentmesh-summary` block for the stage summary. Runtime extracts the block
-automatically when the node completes into `status.json` under
-`stage_summaries[node_id]`; missing or invalid blocks only record
-`stage_summary_warnings[node_id]` and never block completion.
+Every non-`decide` stage also records its own stage summary. Include one
+`agentmesh-stage-summary` fenced JSON block (same `task` / `outcome` /
+`process` fields and limits) in each stage artifact; a multi-reviewer review or
+multi-verifier verify node writes one such block per reviewer/verifier artifact.
+`decide` reuses its `agentmesh-summary` block for the stage summary. Runtime
+extracts blocks automatically when nodes complete into `status.json` under
+`stage_summaries[node_id]` and aggregates stage results under `stage_results`;
+missing or invalid blocks fall back to runtime summaries and never block
+completion.
 
 Worker nodes are advanced explicitly:
 

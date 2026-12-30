@@ -147,6 +147,14 @@
 .message-execution-status.is-terminal > details { width: 100%; min-width: 0; margin: 0; }
 .message-execution-status.is-terminal > details > summary { width: fit-content; }
 .execution-detail-body { margin-block: 6px; padding: 8px 14px; border: 1px solid var(--studio-n-3); border-radius: var(--studio-radius-control); background: var(--studio-n-0); text-align: start; }
+.timeline-evidence { padding: 6px 10px; line-height: 1.6; }
+.timeline-evidence p { margin: 0; }
+.timeline-evidence p + p { margin-top: 4px; }
+.timeline-withheld { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--studio-n-3); display: grid; gap: 4px; }
+.timeline-withheld-summary { font-weight: 550; }
+.timeline-withheld-actions { margin: 0; padding-left: 16px; line-height: 1.6; }
+.timeline-withheld-draft summary { cursor: pointer; color: var(--studio-p-6); }
+.timeline-withheld-draft > div { margin-top: 4px; padding: 6px 8px; max-height: 260px; overflow: auto; border-radius: 6px; background: var(--studio-n-1); white-space: pre-wrap; overflow-wrap: anywhere; }
 .execution-step-reason { margin-inline-start: .6em; }
 .execution-detail-body .info-inline-action[aria-pressed="true"] { text-decoration: underline; }
 .message-execution-status.is-terminal > details > summary { color: var(--mantine-color-dimmed); }
@@ -800,7 +808,7 @@
 /* Workspace rows get a hover too, one step lighter than a conversation row (#e8ebf2). */
 .workspace-group-heading{border-radius:var(--studio-radius-control);transition:background-color .12s}
 .workspace-group-heading:hover,.workspace-group-heading:has(.workspace-group-toggle:focus-visible){background:var(--studio-n-2)}
-.workspace-group-toggle{cursor:pointer}
+.workspace-group-toggle:not(:disabled):not([aria-disabled="true"]){cursor:default}
 .workspace-group-toggle:focus-visible{outline:none}
 .message-execution-status.is-terminal > .message-execution-retry{margin:2px 0}
 .message-execution-retry:empty{display:none}
@@ -1153,6 +1161,7 @@
 .workspace-record-date-group + .workspace-record-date-group{margin-top:6px}
 .workspace-record-date-header{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:6px;padding:4px 0;background:#fff}
 .workspace-record-date-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:7px 10px 7px 6px;border:0;border-radius:var(--studio-radius-control);background:var(--studio-n-1);color:var(--studio-n-8);font:inherit;text-align:left;cursor:pointer;transition:background 120ms ease}
+.workspace-record-date-toggle:not(:disabled):not([aria-disabled="true"]){cursor:default}
 .workspace-record-date-toggle:hover{background:var(--studio-n-2)}
 .workspace-record-date-toggle:focus-visible{outline:2px solid var(--studio-p-6);outline-offset:1px}
 .workspace-record-date-toggle svg{flex:none;color:var(--studio-n-6)}
@@ -1375,7 +1384,7 @@
 .workspace-app[data-mac-titlebar] .workspace-settings-frame .settings-sidebar{padding-top:52px}
 .workspace-settings-page .settings-sidebar .workspace-brand{margin:0 4px 16px;padding:0 2px}
 .workspace-settings-page .settings-sidebar>.mantine-Tabs-list{position:static;width:calc(100% - 4px);max-width:none;margin:0 2px;flex-direction:column;align-items:stretch;gap:4px;padding:0;overflow:visible;background:transparent;border:0}
-.workspace-settings-page .settings-sidebar>.mantine-Tabs-list .mantine-Tabs-tab{width:100%;justify-content:flex-start;padding:10px 12px;border-radius:10px;color:var(--studio-n-7);font-size:var(--studio-fs-md);font-weight:600}
+.workspace-settings-page .settings-sidebar>.mantine-Tabs-list .mantine-Tabs-tab{width:100%;justify-content:flex-start;padding:10px 12px;border-radius:10px;color:var(--studio-n-7);font-size:var(--studio-fs-md);font-weight:600;cursor:default}
 .workspace-settings-page .settings-sidebar>.mantine-Tabs-list .mantine-Tabs-tab:hover{background:var(--studio-n-1);color:var(--studio-n-8)}
 .workspace-settings-page .settings-sidebar>.mantine-Tabs-list .mantine-Tabs-tab[data-active]{background:var(--studio-p-1);color:var(--studio-p-7);font-weight:650;box-shadow:none}
 .settings-tab-label{display:flex;align-items:center;justify-content:flex-start;width:100%;gap:10px;min-width:0;line-height:1.2}
@@ -1648,7 +1657,7 @@
 .workspace-file-preview-body.is-code{display:flex;padding:0;overflow:hidden}
 .workspace-code-preview{display:flex;flex:1;min-width:0;min-height:0;flex-direction:column;background:#fbfcfe}
 .workspace-code-preview-heading{display:flex;flex:none;align-items:center;justify-content:space-between;gap:12px;min-height:36px;padding:5px 14px;border-bottom:1px solid var(--studio-n-2);background:var(--studio-n-0);color:var(--studio-n-6);font-size:var(--studio-fs-xs)}
-.workspace-code-preview-heading strong{min-width:0;overflow:hidden;color:var(--studio-p-8);font-weight:650;text-overflow:ellipsis;white-space:nowrap}.workspace-code-preview-heading span{flex:none;white-space:nowrap}
+.workspace-code-preview-heading strong{min-width:0;overflow:hidden;color:var(--studio-p-8);font-weight:650;text-overflow:ellipsis;white-space:nowrap}.workspace-code-preview-heading span{flex:none;white-space:nowrap}.workspace-code-preview-meta{display:flex;flex:none;align-items:center;gap:10px}.workspace-code-preview-copy{display:flex;flex:none;align-items:center;padding-left:8px;border-left:1px solid var(--studio-n-3)}.workspace-code-preview-copy .mantine-ActionIcon-root{width:22px;height:22px;min-width:22px;min-height:22px}.workspace-code-preview-copy .mantine-ActionIcon-root:disabled{opacity:.4;cursor:not-allowed}
 .workspace-code-preview pre{flex:1;min-height:0;margin:0;padding:16px 18px;overflow:auto;background:transparent;color:#24292f;font:12px/1.72 "SFMono-Regular",Consolas,"Liberation Mono",monospace;tab-size:2;white-space:pre}
 .workspace-code-preview code{font:inherit}
 .workspace-code-preview .hljs-comment,.workspace-code-preview .hljs-quote{color:#6e7781;font-style:italic}
@@ -1894,6 +1903,7 @@
 .wsc-run-brief-head h3{margin:0;font-size:11.5px;font-weight:700;letter-spacing:.2px;color:#5B3FD1}
 .wsc-run-brief-head.is-panel{justify-content:flex-end}
 .wsc-run-brief-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:650;line-height:1.5;color:#B54708;background:#FFF4E5;border:1px solid #FAD7A0;white-space:nowrap}
+.wsc-run-brief-badges{display:inline-flex;align-items:center;gap:4px;margin-left:auto}
 .wsc-run-brief-rows{display:flex;flex-direction:column;gap:4px;margin:0;min-width:0}
 .wsc-run-brief-rows>div{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px;align-items:baseline;min-width:0}
 .wsc-run-brief-rows dt{font-size:10.5px;font-weight:650;color:#8B8B9A;white-space:nowrap}
@@ -2033,6 +2043,10 @@
 .wsc-stage-detail-duration{flex:none;font-size:11px;color:#8B8B9A;font-variant-numeric:tabular-nums;white-space:nowrap}
 .wsc-stage-detail-aside{display:flex;align-items:center;gap:10px;flex:none;min-width:0}
 .wsc-stage-detail-time{font-size:11px;color:#8B8B9A;font-variant-numeric:tabular-nums;white-space:nowrap}
+.wsc-stage-detail-brief{display:flex;flex-direction:column;gap:3px;margin:0;min-width:0}
+.wsc-stage-detail-brief>div{display:flex;align-items:baseline;gap:8px;min-width:0}
+.wsc-stage-detail-brief dt{flex:none;width:4.2em;font-size:11px;font-weight:600;color:#8B8B9A;white-space:nowrap}
+.wsc-stage-detail-brief dd{margin:0;min-width:0;font-size:12px;line-height:1.55;color:#3B3A52;overflow-wrap:anywhere}
 .wsc-stage-detail-purpose{margin:0;font-size:12px;line-height:1.55;color:#5F5E73}
 .wsc-stage-summary-list{display:flex;flex-direction:column;gap:8px;min-width:0}
 .wsc-stage-summary{display:flex;flex-direction:column;gap:4px;min-width:0;padding:8px 10px;border:1px solid #ECECF3;border-radius:8px;background:#FAFAFC}
@@ -2047,11 +2061,6 @@
 .wsc-stage-summary-rows dd{margin:0;min-width:0;font-size:12px;line-height:1.55;color:#3B3A52;overflow-wrap:anywhere}
 .wsc-stage-empty-note{font-size:11px;color:#9A9AAB}
 .wsc-stage-summary.is-attempt .wsc-stage-summary-head{padding-bottom:0;margin-bottom:0;border-bottom:0}
-.wsc-stage-summary-toggle{display:inline-flex;align-items:center;gap:6px;min-width:0;padding:0;border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
-.wsc-stage-summary-toggle:focus-visible{outline:2px solid #7047FF;outline-offset:2px;border-radius:4px}
-.wsc-stage-summary-caret{flex:none;width:6px;height:6px;border-right:1.5px solid #9A9AAB;border-bottom:1.5px solid #9A9AAB;transform:rotate(-45deg);transition:transform .12s ease}
-.wsc-stage-summary-toggle[aria-expanded="true"] .wsc-stage-summary-caret{transform:rotate(45deg)}
-.wsc-stage-summary.is-collapsed .wsc-stage-summary-head{padding-bottom:0;margin-bottom:0;border-bottom:0}
 .wsc-stage-events{display:flex;flex-direction:column;gap:2px;min-width:0;font-size:11px;color:#6F6E82}
 .wsc-stage-event{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 10px;min-width:0}
 .wsc-stage-event-time{flex:none;color:#9A9AAB;font-variant-numeric:tabular-nums}
@@ -2115,8 +2124,8 @@ button.wsc-stage-artifact-card:hover .wsc-stage-artifact-open,
 .run-disclosure-toggle{display:flex;align-items:center;gap:9px;width:100%;padding:10px 14px;border:0;background:#fff;color:#3B3A52;font:inherit;font-size:12.5px;font-weight:600;text-align:left;cursor:pointer}
 .run-disclosure-toggle:hover{background:#FAFAFC}
 .run-disclosure-toggle:focus-visible{outline:2px solid #7047FF;outline-offset:-2px}
-.run-disclosure-chevron{flex:none;width:7px;height:7px;margin-left:1px;border-right:1.5px solid #9A9AAB;border-bottom:1.5px solid #9A9AAB;transform:rotate(-45deg);transition:transform .12s ease}
-.run-disclosure-toggle[aria-expanded="true"] .run-disclosure-chevron{transform:rotate(45deg)}
+.run-disclosure-chevron{flex:none;width:7px;height:7px;margin-left:1px;border-right:1.5px solid #9A9AAB;border-bottom:1.5px solid #9A9AAB;transform:translate(-2.5px,0) rotate(-45deg);transition:transform .12s ease}
+.run-disclosure-toggle[aria-expanded="true"] .run-disclosure-chevron{transform:translate(0,-2.5px) rotate(45deg)}
 .run-disclosure-meta{margin-left:auto;font-size:11px;font-weight:500;color:#9A9AAB;font-variant-numeric:tabular-nums;white-space:nowrap}
 .run-disclosure-body{min-width:0;padding:0 14px 12px}
 .run-disclosure-body[hidden]{display:none}

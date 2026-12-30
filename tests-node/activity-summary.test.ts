@@ -77,17 +77,23 @@ test("decision artifacts extract one trailing agentmesh-summary fenced block", (
   assert.deepEqual(extractDecisionSummary(tilde).content, { task: "t", outcome: "o" });
 });
 
-test("decision summary warnings cover missing duplicate trailing empty invalid and invalid schema", () => {
+test("decision summary warnings cover missing duplicate empty invalid and invalid schema", () => {
   const block = "```agentmesh-summary\n{\"task\":\"t\",\"outcome\":\"o\"}\n```";
   assert.match(extractDecisionSummary("# Decision\n").warning ?? "", /missing/);
   assert.match(extractDecisionSummary(`${block}\n${block}\n`).warning ?? "", /exactly one.*found 2/);
-  assert.match(extractDecisionSummary(`${block}\nafter text\n`).warning ?? "", /final content/);
+  assert.deepEqual(extractDecisionSummary(`${block}\nafter text\n`).content, { task: "t", outcome: "o" });
   assert.match(extractDecisionSummary("```agentmesh-summary\n```\n").warning ?? "", /empty/);
   assert.match(extractDecisionSummary("```agentmesh-summary\nnot json\n```\n").warning ?? "", /not valid JSON/);
   assert.match(extractDecisionSummary("```agentmesh-summary\n{\"task\":\"t\"}\n```\n").warning ?? "", /invalid summary/);
-  assert.match(extractDecisionSummary("```agentmesh-summary\n{\"task\":\"t\",\"outcome\":\"o\",\"extra\":1}\n```\n").warning ?? "", /invalid summary/);
+  assert.deepEqual(
+    extractDecisionSummary("```agentmesh-summary\n{\"task\":\"t\",\"outcome\":\"o\",\"extra\":1}\n```\n").content,
+    { task: "t", outcome: "o" },
+  );
   const tooLong = "x".repeat(301);
-  assert.match(extractDecisionSummary(`\`\`\`agentmesh-summary\n{"task":"t","outcome":"${tooLong}"}\n\`\`\`\n`).warning ?? "", /invalid summary/);
+  const clipped = extractDecisionSummary(`\`\`\`agentmesh-summary\n{"task":"t","outcome":"${tooLong}"}\n\`\`\`\n`);
+  assert.equal(clipped.warning, undefined);
+  assert.equal(clipped.content?.outcome.length, 300);
+  assert.ok(clipped.content?.outcome.endsWith("…"));
 });
 
 test("stage artifacts extract one trailing agentmesh-stage-summary fenced block", () => {
@@ -114,7 +120,7 @@ test("stage artifacts extract one trailing agentmesh-stage-summary fenced block"
   assert.match(extractStageSummary("# Plan\n").warning ?? "", /missing an `agentmesh-stage-summary` block/);
   const block = "```agentmesh-stage-summary\n{\"task\":\"t\",\"outcome\":\"o\"}\n```";
   assert.match(extractStageSummary(`${block}\n${block}\n`).warning ?? "", /exactly one.*found 2/);
-  assert.match(extractStageSummary(`${block}\nafter\n`).warning ?? "", /final content/);
+  assert.deepEqual(extractStageSummary(`${block}\nafter\n`).content, { task: "t", outcome: "o" });
   assert.match(extractStageSummary("```agentmesh-stage-summary\n```\n").warning ?? "", /empty/);
   assert.match(extractStageSummary("```agentmesh-stage-summary\nnot json\n```\n").warning ?? "", /not valid JSON/);
   const decisionOnly = "```agentmesh-summary\n{\"task\":\"t\",\"outcome\":\"o\"}\n```\n";
@@ -141,16 +147,46 @@ test("buildStageSummary adds runtime provenance and keeps source stage", () => {
     node_id: "review",
     agent_id: "reviewer_a",
   });
+  const runtime = buildStageSummary(
+    { task: "t", outcome: "未产出：退出码 1" },
+    {
+      sourceRef: null,
+      nodeId: "review",
+      agentId: "reviewer_a",
+      generatedAt: "2026-12-29T00:00:00.000Z",
+      origin: "runtime",
+      status: "failed",
+      laneId: "review:reviewer_a",
+      attempt: 2,
+    },
+  );
+  assert.equal(runtime.origin, "runtime");
+  assert.equal(runtime.status, "failed");
+  assert.equal(runtime.lane_id, "review:reviewer_a");
+  assert.equal(runtime.attempt, 2);
+  assert.equal(runtime.source_ref, null);
 });
 
-test("summary JSON parsing is strict and unreadable files become warnings", () => {
+test("summary JSON parsing validates required fields and normalizes extra or overlong values", () => {
   assert.deepEqual(parseSummaryContentJson('{"task":" t ","outcome":" o ","process":" p "}').content, {
     task: "t",
     outcome: "o",
     process: "p",
   });
   assert.match(parseSummaryContentJson('{"task":"","outcome":"o"}').warning ?? "", /invalid summary/);
-  assert.match(parseSummaryContentJson('{"task":"t","outcome":"o","extra":true}').warning ?? "", /invalid summary/);
+  assert.deepEqual(
+    parseSummaryContentJson('{"task":"t","outcome":"o","extra":true,"process":123}').content,
+    { task: "t", outcome: "o" },
+  );
+  const normalized = parseSummaryContentJson(JSON.stringify({
+    task: "t".repeat(101),
+    outcome: "o".repeat(301),
+    process: "p".repeat(201),
+  }));
+  assert.equal(normalized.warning, undefined);
+  assert.equal(normalized.content?.task.length, 100);
+  assert.equal(normalized.content?.outcome.length, 300);
+  assert.equal(normalized.content?.process?.length, 200);
   assert.match(parseSummaryContentJson("not json").warning ?? "", /not valid JSON/);
   const root = tempWorkspace();
   test.after(() => rmSync(root, { recursive: true, force: true }));
@@ -172,6 +208,101 @@ test("buildActivitySummary adds runtime provenance and omits a blank process", (
   });
 });
 
+test("successful and non-success calls receive runtime fallback summaries until calls mark replaces them", () => {
+  const root = tempWorkspace();
+  test.after(() => rmSync(root, { recursive: true, force: true }));
+  const successful = call(root);
+  const successfulRecord = readCallRecord(successful.callDir);
+  assert.equal(successfulRecord.summary?.source, "runtime");
+  assert.equal(successfulRecord.summary?.origin, "runtime");
+  assert.equal(successfulRecord.summary?.status, "completed");
+  assert.equal(successfulRecord.summary?.outcome, "已完成，详见输出");
+  assert.equal(successfulRecord.summary?.source_ref, null);
+  assert.equal(successfulRecord.summary?.task.startsWith("agentmesh-summary-"), true);
+
+  const failedCreated = createCallRecord({
+    workspace: root,
+    cwd: root,
+    agentId: "reviewer",
+    adapter: "command",
+    title: "复核接口",
+    promptSource: "inline",
+    promptContent: "review the change",
+  });
+  const failed = completeCallRecord(failedCreated, {
+    status: "failed",
+    stderr: "adapter failed",
+    result: {
+      exitCode: 7,
+      timing: { config_load_ms: 0, adapter_spawn_ms: 0, agent_total_ms: 0, total_ms: 0 },
+      stdout: "",
+      stderr: "adapter failed",
+    },
+  });
+  assert.equal(failed.summary?.source, "runtime");
+  assert.equal(failed.summary?.origin, "runtime");
+  assert.equal(failed.summary?.status, "failed");
+  assert.equal(failed.summary?.task, "复核接口");
+  assert.equal(failed.summary?.outcome, "未产出：退出码 7");
+  assert.match(failed.summary?.process ?? "", /^耗时 \d+(?:ms|\d+\.\ds)，退出码 7，错误类型 adapter_error$/);
+  assert.equal(failed.summary?.source_ref, null);
+  assert.deepEqual(readCallRecord(failedCreated.callDir).summary, failed.summary);
+
+  const timeoutCreated = createCallRecord({
+    workspace: root,
+    cwd: root,
+    agentId: "reviewer",
+    adapter: "command",
+    title: "超时检查",
+    promptSource: "inline",
+  });
+  const timedOut = completeCallRecord(timeoutCreated, {
+    status: "timeout",
+    errorKind: "timeout",
+    errorSummary: "timed out after 0.05s",
+  });
+  assert.equal(timedOut.summary?.status, "timed_out");
+  assert.equal(timedOut.summary?.outcome, "未产出：执行超时");
+  assert.equal(timedOut.summary?.source_ref, null);
+
+  const abortedCreated = createCallRecord({
+    workspace: root,
+    cwd: root,
+    agentId: "reviewer",
+    adapter: "command",
+    title: "中止检查",
+    promptSource: "inline",
+  });
+  const aborted = completeCallRecord(abortedCreated, {
+    status: "aborted",
+    errorKind: "user_aborted",
+    errorSummary: "cancelled by user",
+  });
+  assert.equal(aborted.summary?.status, "failed");
+  assert.equal(aborted.summary?.outcome, "未产出：执行中止");
+
+  const invalid = markCallResult({
+    callDir: failedCreated.callDir,
+    status: "accepted",
+    updatedByEntrypoint: "cli",
+    summaryContent: { task: "", outcome: "ignored" },
+  });
+  assert.equal(invalid.summary?.origin, "runtime");
+  assert.equal(invalid.summary?.outcome, "未产出：退出码 7");
+  assert.match(invalid.summary_warning ?? "", /invalid summary/);
+
+  const replaced = markCallResult({
+    callDir: failedCreated.callDir,
+    status: "accepted",
+    updatedByEntrypoint: "cli",
+    summaryContent: { task: "复核接口", outcome: "调用失败，已记录" },
+  });
+  assert.equal(replaced.summary?.source, "caller");
+  assert.equal(replaced.summary?.origin, "caller");
+  assert.equal(replaced.summary?.status, "failed");
+  assert.equal(replaced.summary_warning, undefined);
+});
+
 test("call mark stores a validated caller summary with output provenance", () => {
   const root = tempWorkspace();
   test.after(() => rmSync(root, { recursive: true, force: true }));
@@ -191,6 +322,8 @@ test("call mark stores a validated caller summary with output provenance", () =>
     outcome: "通过",
     process: "检查 diff",
     source: "caller",
+    origin: "caller",
+    status: "completed",
     generated_at: "2026-12-28T01:02:03.000Z",
     source_ref: "output.md",
   });
@@ -198,7 +331,7 @@ test("call mark stores a validated caller summary with output provenance", () =>
   assert.deepEqual(readCallRecord(created.callDir).summary, updated.summary);
 });
 
-test("call rejected keeps the summary while invalid summary input clears it without blocking status", () => {
+test("call rejected keeps the summary while invalid summary input restores the runtime fallback without blocking status", () => {
   const root = tempWorkspace();
   test.after(() => rmSync(root, { recursive: true, force: true }));
   const created = call(root);
@@ -226,10 +359,11 @@ test("call rejected keeps the summary while invalid summary input clears it with
     summaryContent: { task: "", outcome: "o3" },
   });
   assert.equal(invalid.result_status, "accepted");
-  assert.equal(invalid.summary, undefined);
+  assert.equal(invalid.summary?.origin, "runtime");
+  assert.equal(invalid.summary?.outcome, "已完成，详见输出");
   assert.match(invalid.summary_warning ?? "", /invalid summary/);
   assert.equal(listCallResultEvents(created.callDir).length, 3);
-  assert.equal(readCallRecord(created.callDir).summary, undefined);
+  assert.equal(readCallRecord(created.callDir).summary?.origin, "runtime");
   assert.match(readCallRecord(created.callDir).summary_warning ?? "", /invalid summary/);
 });
 
@@ -258,7 +392,8 @@ test("calls mark CLI accepts --summary-file and warns on invalid summary files w
   assert.equal(rejected.status, 0, rejected.stderr);
   const rejectedPayload = JSON.parse(rejected.stdout);
   assert.equal(rejectedPayload.result_status, "rejected");
-  assert.equal(rejectedPayload.summary, undefined);
+  assert.equal(rejectedPayload.summary.origin, "runtime");
+  assert.equal(rejectedPayload.summary.outcome, "已完成，详见输出");
   assert.match(rejectedPayload.summary_warning ?? "", /not valid JSON/);
 
   const missing = await captureSideRuntimeCli(root, [
@@ -267,6 +402,7 @@ test("calls mark CLI accepts --summary-file and warns on invalid summary files w
   assert.equal(missing.status, 0, missing.stderr);
   const missingPayload = JSON.parse(missing.stdout);
   assert.equal(missingPayload.result_status, "accepted");
+  assert.equal(missingPayload.summary.origin, "runtime");
   assert.match(missingPayload.summary_warning ?? "", /could not be read/);
 });
 
@@ -296,7 +432,7 @@ test("calls select CLI stores the selected summary and clears the superseded sum
   assert.equal(superseded.summary_warning, undefined);
 });
 
-test("summary parsing ignores ordinary fenced code with extra info fields and bounds persisted warnings", () => {
+test("summary parsing ignores ordinary fenced code with extra info fields and normalizes huge unknown keys", () => {
   const markdown = [
     "# Plan",
     "",
@@ -312,7 +448,8 @@ test("summary parsing ignores ordinary fenced code with extra info fields and bo
   assert.deepEqual(extractStageSummary(markdown).content, { task: "t", outcome: "o" });
   const hugeKey = "x".repeat(10_000);
   const parsed = parseSummaryContentJson(JSON.stringify({ task: "t", outcome: "o", [hugeKey]: 1 }));
-  assert.ok(parsed.warning && parsed.warning.length <= 512 && parsed.warning.endsWith("…"));
+  assert.equal(parsed.warning, undefined);
+  assert.deepEqual(parsed.content, { task: "t", outcome: "o" });
 });
 
 test("calls select refuses to mutate records with a newer read-only schema", () => {
@@ -358,6 +495,7 @@ test("calls mark treats a trailing --summary-file as missing path and clears sta
   assert.equal(missing.status, 0, missing.stderr);
   const record = readCallRecord(created.callDir);
   assert.equal(record.result_status, "rejected");
-  assert.equal(record.summary, undefined);
+  assert.equal(record.summary?.origin, "runtime");
+  assert.equal(record.summary?.outcome, "已完成，详见输出");
   assert.match(record.summary_warning ?? "", /missing path/);
 });

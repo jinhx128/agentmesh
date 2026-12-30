@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -10,13 +11,16 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+  getCall,
   getRun,
   getWorkflow,
   listAgents,
   listArtifacts,
+  listCalls,
   listRunEvents,
   listRuns,
   listWorkflows,
+  stageResultOf,
 } from "../packages/sdk/src/index.js";
 import { currentPacketStatus } from "./helpers/current-packet-status.js";
 
@@ -455,6 +459,19 @@ test("read SDK projects only safe reviewer session summaries for a run", () => {
           agent_id: "a-reviewer",
         }],
       },
+      stage_results: {
+        review: {
+          version: 1,
+          task: "汇总审查",
+          outcome: "汇总结果",
+          process: "综合成员结果",
+          source: "stage",
+          generated_at: "2026-05-16T00:00:06.000Z",
+          source_ref: "outputs/review/stage-summary.md",
+          node_id: "review",
+          agent_id: "a-reviewer",
+        },
+      },
       stage_summary_warnings: { decide: "stage summary is not extracted yet" },
     },
   );
@@ -512,9 +529,23 @@ test("read SDK projects only safe reviewer session summaries for a run", () => {
     node_id: "review",
     agent_id: "a-reviewer",
   }]);
+  assert.deepEqual(detail.summary.stage_results?.review, {
+    version: 1,
+    task: "汇总审查",
+    outcome: "汇总结果",
+    process: "综合成员结果",
+    source: "stage",
+    generated_at: "2026-05-16T00:00:06.000Z",
+    source_ref: "outputs/review/stage-summary.md",
+    node_id: "review",
+    agent_id: "a-reviewer",
+  });
   assert.deepEqual(detail.summary.stage_summary_warnings, {
     decide: "stage summary is not extracted yet",
   });
+  assert.equal(stageResultOf<Record<string, unknown>>(detail.summary, "review")?.outcome, "汇总结果");
+  assert.equal(stageResultOf<Record<string, unknown>>({ stage_summaries: { review: [{ outcome: "only member" }] } }, "review")?.outcome, "only member");
+  assert.equal(stageResultOf<Record<string, unknown>>({ stage_summaries: { review: [{}, {}] } }, "review"), undefined);
 });
 
 test("read SDK paginates runs and events while keeping artifact content out of indexes", () => {
@@ -597,4 +628,62 @@ test("SDK maps legacy lean_context with the same adapter compatibility as runtim
   assert.equal(agents["codex-legacy"].context_level, "lean");
   assert.equal(agents["agy-legacy"].context_level, "full");
   assert.equal(agents.explicit.context_level, "skills");
+});
+
+test("SDK call reads synthesize a transient runtime summary for stale running records", () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const callDir = path.join(workspace, ".agentmesh", "calls", "stale-call");
+  mkdirSync(callDir, { recursive: true });
+  const record = {
+    schema_version: 2,
+    id: "stale-call",
+    title: "心跳超时检查",
+    agent_id: "sdk-agent",
+    adapter: "command",
+    model: null,
+    status: "running",
+    cwd: workspace,
+    created_at: "2026-05-17T01:00:00.000Z",
+    started_at: "2026-05-17T01:00:00.000Z",
+    completed_at: null,
+    duration_ms: null,
+    heartbeat_at: "2026-05-17T01:00:01.000Z",
+    prompt_source: "inline",
+    prompt_ref: null,
+    output_ref: null,
+    output_path: null,
+    exit_code: null,
+    error_kind: "none",
+    error_summary: null,
+    redaction_state: "not_applied",
+    redactions_applied: [],
+    related_files: [],
+    related_run_ids: [],
+    related_call_ids: [],
+    tokens_in: null,
+    tokens_out: null,
+    result_status: "unprocessed",
+    comparison_group_id: null,
+    replaced_by_call_id: null,
+  };
+  const callPath = path.join(callDir, "call.json");
+  const serialized = `${JSON.stringify(record, null, 2)}\n`;
+  writeFileSync(callPath, serialized);
+
+  const [listed] = listCalls({ cwd: workspace });
+  assert.equal(listed?.status, "stale");
+  assert.deepEqual(listed?.summary, {
+    version: 1,
+    task: "心跳超时检查",
+    outcome: "未产出：执行中断（心跳超时）",
+    process: "超过 2 小时无心跳更新",
+    source: "runtime",
+    origin: "runtime",
+    status: "failed",
+    generated_at: "2026-05-17T01:00:01.000Z",
+    source_ref: null,
+  });
+  assert.deepEqual(getCall("stale-call", { cwd: workspace }).summary, listed?.summary);
+  assert.equal(readFileSync(callPath, "utf-8"), serialized);
 });

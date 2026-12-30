@@ -17,7 +17,8 @@ import { conversationMaterials } from "./materials.js";
 import { buildConversationPrompt } from "./prompt.js";
 import { workspaceFileService } from "../workspaces/file-api.js";
 import { GitWorktreeService } from "../workspaces/git-worktree.js";
-import { readConversationWorkOutput } from "./output.js";
+import { readConversationWorkOutput, ResponseRepairRefusedError, WorkOutputSchemaError } from "./output.js";
+import { prepareFailureDetail, prepareFailureMessage, type PrepareFailureDetail } from "./prepare-failure.js";
 import { responseDiagnostic } from "./response-diagnostic.js";
 import { ConversationContextDelivery } from "./context-delivery.js";
 import { hasDispatchGrant } from "./dispatch-grants.js";
@@ -84,19 +85,23 @@ export class NativeConversationRunner implements ConversationTurnRunner {
     let releaseWorkspace: (() => void) | undefined;
     let stage = "provider.prepare";
     // Bounded private diagnostics without prompts, native IDs, env or raw output.
-    const recordFailure = async (code: string, error: unknown) => {
+    const recordFailure = async (code: string, error: unknown): Promise<PrepareFailureDetail | undefined> => {
+      const diagnostic = code === "PROVIDER_PREPARE_FAILED" ? prepareFailureDetail(error) : undefined;
       try {
         const activity = await this.api.store.activityRoot(conversation.workspaceId);
         const root = storageDirectory(activity, ["conversation-failures"], true);
+        const withheld = error instanceof ResponseRepairRefusedError ? error.summary : error instanceof WorkOutputSchemaError ? error.summary : undefined;
         publishStorageFile(path.join(root, `${turn.id}.json`), JSON.stringify({ schemaVersion: 1, conversationId: conversation.id, turnId: turn.id,
           participantId: turn.participantId, stage, code, recordedAt: new Date().toISOString(),
           reason: code === "PROVIDER_RESPONSE_INVALID" ? responseDiagnostic(error) : undefined,
+          ...(withheld ? { withheld } : {}), ...(diagnostic ? { diagnostic } : {}),
           ...(error instanceof MemberSessionBindingError && error.bindingChanges && { bindingChanges: error.bindingChanges }),
           causeHash: createHash("sha256").update(error instanceof Error ? error.message : String(error)).digest("hex") }));
       } catch { /* Diagnostic failure must never change invocation ownership or retry safety. */ }
+      return diagnostic;
     };
-    const failure = (code: string, cliError?: string): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString(),
-      ...(code === "NATIVE_PROFILE_SWITCH_UNSUPPORTED" || code === "NATIVE_BINDING_MISSING" ? { safeToRetry: true } : {}), ...(cliError ? { cliError } : {}) });
+    const failure = (code: string, cliError?: string, retryable?: boolean): ConversationTurnResult => ({ state: "failed", code, text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString(),
+      ...(code === "NATIVE_PROFILE_SWITCH_UNSUPPORTED" || code === "NATIVE_BINDING_MISSING" ? { safeToRetry: true } : {}), ...(retryable ? { retryable: true } : {}), ...(cliError ? { cliError } : {}) });
     // A running provider reports its context use as messages arrive; publish it at a bounded rate so
     // the person sees it move without writing the conversation once per token report.
     const meter = new LiveUsage();
@@ -393,7 +398,14 @@ export class NativeConversationRunner implements ConversationTurnRunner {
           if (turn.workItemId || turn.executionId) {
             stage = "response.parse";
             const closing = execution?.closingMessageId === turn.messageId || !!conversation.transport?.messages.find(m => m.id === turn.messageId)?.retryOfExecutionId;
-            workOutput = readConversationWorkOutput(text, !!turn.workItemId, closing);
+            workOutput = readConversationWorkOutput(text, !!turn.workItemId, closing, (() => {
+              const execution = conversation.executions?.find(item => item.id === turn.executionId);
+              if (!execution) return undefined;
+              return { allowReadOnlyReworkWrites: (taskId: string, revision: unknown) => {
+                const edge = execution.delegations.find(item => item.id === taskId);
+                return edge?.state === "failed" && edge.writes === false && revision === edge.revision;
+              } };
+            })());
             text = workOutput.text;
             stage = "response.validate";
             // A reviewer may read history first; the verdict is required on the continuation that follows the read.
@@ -465,7 +477,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
       const code = error instanceof MemberSessionBindingError ? error.code : error instanceof RouteConfigUnreadableError ? error.code
         : error instanceof InvocationNotStartedError ? "resource" : error instanceof ToolVersionUnverifiedError ? "TOOL_VERSION_UNVERIFIED"
         : /^IMAGE_INPUT_/.test(message) ? message : message === "PROVIDER_UNAVAILABLE" ? message : "PROVIDER_PREPARE_FAILED";
-      await recordFailure(handle ? "WAITING_RECONCILE" : code, error);
+      const diagnostic = await recordFailure(handle ? "WAITING_RECONCILE" : code, error);
       if (claim && sessions) { try { await sessions.settle(claim, handle ? "blocked" : "unspawned"); } catch { return unsettled(); } }
       if (handle) return unsettled();
       if (signal.aborted) return { ...failure("cancelled"), state: "cancelled" };
@@ -474,6 +486,7 @@ export class NativeConversationRunner implements ConversationTurnRunner {
         return failure(code, `${toolLabel(turn.profile.toolId)} 的${path.basename(error.file)}暂时无法读取或解析（可能正在被其他程序写入），这次没有向模型发送任何内容。请稍后重试这条消息。`.slice(0, 480));
       if (error instanceof MemberSessionBindingError && error.code === "NATIVE_BINDING_CONFIG_CHANGED")
         return failure(error.code, `${toolLabel(turn.profile.toolId)} 的服务配置与该成员原会话不同${error.bindingChanges?.length ? `（${(error.bindingChanges as string[]).slice(0, 4).join("、")}${error.bindingChanges.length > 4 ? ` 等 ${error.bindingChanges.length} 项` : ""}）` : "（例如模型、服务地址或密钥）"}，原会话不会发往新的服务。只改凭据或键顺序会直接沿用；地址或账号变了，可改回原配置后重试、在设置 → 通用里打开「服务配置变化时沿用原会话」，或确认换新会话后重试。`.slice(0, 480));
+      if (diagnostic) return failure(code, prepareFailureMessage(diagnostic), diagnostic.retryable);
       return failure(code);
     } finally {
       releaseWorkspace?.();

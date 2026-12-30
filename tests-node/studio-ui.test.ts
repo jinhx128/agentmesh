@@ -1280,10 +1280,10 @@ test("studio ui scenarios (part 1)", groupedScenarios([
   assert.match(agentLifecycleSource, /\[adapter\]/);
   assert.doesNotMatch(agentLifecycleSource, /void onLoadAgentModels/);
   assert.doesNotMatch(agentLifecycleSource, /loadAgentModelOptionCache\([\s\S]*AGENT_TOOLS\.map\(\(tool\) => tool\.id\)/);
-  assert.match(agentLifecycleSource, /agentModelSelectData\(toolId, createModelEntry\.options, model\)/);
-  assert.match(agentLifecycleSource, /agentModelSelectData\(adapter, modelEntry\.options, model\)/);
-  assert.match(agentLifecycleSource, /values\.map\(\(value\) => \(\{ value, label: value \}\)\)/);
-  assert.doesNotMatch(agentLifecycleSource, /modelLabels/);
+  assert.match(agentLifecycleSource, /agentModelSelectData\(toolId, createModelEntry\.options, model, createModelEntry\.modelLabels\)/);
+  assert.match(agentLifecycleSource, /agentModelSelectData\(adapter, modelEntry\.options, model, modelEntry\.modelLabels\)/);
+  assert.match(agentLifecycleSource, /values\.map\(\(value\) => \(\{ value, label: modelLabels\?\.\[value\] \|\| value \}\)\)/);
+  assert.match(agentLifecycleSource, /payload\.modelLabels \? \{ modelLabels: payload\.modelLabels \}/);
   assert.match(agentLifecycleSource, /currentModel\.trim\(\)\.length > 0/);
   assert.match(agentLifecycleSource, /entry\.status !== "ready" && data\.length === 0/);
   assert.doesNotMatch(agentLifecycleSource, /agentModelSelectData\(createModelEntry\.options, model\)/);
@@ -1721,6 +1721,20 @@ test("studio ui scenarios (part 1)", groupedScenarios([
   assert.deepEqual(readyCache["antigravity-cli"], {
     status: "ready",
     options: ["gemini-3.5-flash"],
+  });
+
+  const labeledCache = await loadAgentModelOptionCache(async (adapter) => ({
+    adapter_id: adapter,
+    status: "discovered",
+    source: "adapter-cli",
+    models: ["claude-sonnet-5[1m]"],
+    modelLabels: { "claude-sonnet-5[1m]": "zz-claude-sonnet-5-6" },
+  }), ["claude-code-cli"]);
+
+  assert.deepEqual(labeledCache["claude-code-cli"], {
+    status: "ready",
+    options: ["claude-sonnet-5[1m]"],
+    modelLabels: { "claude-sonnet-5[1m]": "zz-claude-sonnet-5-6" },
   });
 }],
   ["Agent model discovery reuses the same adapter request", async () => {
@@ -2656,11 +2670,11 @@ test("studio ui scenarios (part 2)", groupedScenarios([
   ["recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.9", "2.1.8", "2.1.7"]);
+  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.10", "2.1.9", "2.1.8"]);
   assert.ok(RECENT_UPDATES[1]?.items.length);
   assert.equal(recentReleaseUrl("2.0.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.0.0");
   assert.equal(recentReleaseUrl("2.1.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.1.0");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.9" }));
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.10" }));
   assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);

@@ -72,6 +72,8 @@ export type ConversationCommand = { kind: "permission.set"; permissionMode: Conv
   | { kind: "work.handoff"; workItemId: string; targetParticipantId: string; expectedAuthorityRevision: number; reason: string };
 export type WorkControlCommand = { kind: "work.control"; workItemId: string; action: "pause" | "resume" | "cancel" | "progress"; expectedWorkRevision: number; expectedAuthorityRevision: number };
 export interface MessageEvidence { messageId: string; code: string; reason: string; canRetry: boolean; nextAction: string;
+  /** Public reply text and assignments withheld when a repaired envelope was refused. */
+  withheld?: { text: string; actions: Array<{ title: string; ownerParticipantId?: string }>; contextRead: boolean; review: boolean };
   attempts: Array<{ id: string; epoch: number; state: string; code: string | null; cliError?: string; unspawned: boolean; startedAt: string | null; endedAt: string | null }> }
 /** One native tool call a member made in an attempt. */
 /** A member's question before a change or command, and what the person decided. */
@@ -128,7 +130,7 @@ export interface ConversationView {
       previousVersions?: Array<{ revision: number; text: string; addressedParticipantIds: string[]; attachmentIds: string[]; revisedAt: string }>;
       intentSource?: "natural" | "structured"; intentFailureCode?: string;
       deliveries?: Array<{ participantId: string; turnId: string; state: "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; outputMessageId: string | null }>;
-      attempts?: Array<{ id: string; epoch: number; state: "queued" | "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; cliError?: string; unspawned: boolean; startedAt: string | null; endedAt: string | null; tools?: ConversationToolCall[] }>;
+      attempts?: Array<{ id: string; epoch: number; state: "queued" | "starting" | "running" | "succeeded" | "failed" | "cancelled" | "unknown"; code: string | null; cliError?: string; unspawned: boolean; retryable?: boolean; startedAt: string | null; endedAt: string | null; tools?: ConversationToolCall[] }>;
       status: "queued" | "running" | "needs_user_choice" | "succeeded" | "failed" | "cancelled" | "unknown"; intentStatus?: "pending" | "classifying" | "classified" | "needs_user_choice" | "failed"; intentKind?: "chat" | "work.create" | "work.update" | "control" | "clarify"; intentProposal?: { kind?: "chat" | "work.create" | "work.update" | "control" | "clarify"; action?: string; targetWorkItemId?: string | null; explanation: string; ambiguity: "none" | "needs_user_choice"; proposedSteps: string[] };
       classificationAttempts?: Array<{ id: string; state: "running" | "succeeded" | "failed" | "unknown"; code: string | null; startedAt: string; endedAt: string | null; processGroup?: { pid: number; host: string } }> }>;
     events: ConversationEvent[];
@@ -144,10 +146,11 @@ export interface MessageExecution {
     coordinator?: { limit: number; charged: number; reserved: number };
     members: Array<{ participantId: string; limit: number; charged: number; reserved: number }> };
   retryMessageId?: string; resultMessageId: string | null; closingMessageId: string | null;
+  dispositionMessageId?: string; dispositionCorrectionUsed?: boolean;
   nonParticipation?: Array<{ participantId: string; reason: string; sourceMessageId: string; kind?: "cap" | "dependency" | "review-not-started" | "not-started" | "skipped" }>;
   manualClose?: { requestId: string; closedAt: string; resultUnverified: true; turnProofs: Array<{ turnId: string; evidenceHash: string }> };
   delegations: Array<{ id: string; parentId: string | null; ownerParticipantId: string; reviewerParticipantId: string | null; request: string; dependsOn: string[]; depth: number; revision: number;
-    state: "queued" | "running" | "waiting" | "reviewing" | "changes_requested" | "done" | "failed" | "cancelled"; inputMessageIds: string[]; dispatchMessageId: string | null; resultMessageId: string | null; reviewMessageId?: string | null; /** false: a read-only step that runs alongside others. */ writes?: boolean; failureCode?: string }>;
+    state: "queued" | "running" | "waiting" | "reviewing" | "changes_requested" | "done" | "failed" | "cancelled"; inputMessageIds: string[]; dispatchMessageId: string | null; resultMessageId: string | null; reviewMessageId?: string | null; /** false: a read-only step that runs alongside others. */ writes?: boolean; failureCode?: string; dispositioned?: boolean; autoRetryUsed?: boolean }>;
 }
 export interface ConversationExecutionRoot {id:string;path:string;kind:"source"|"worktree";workspaceId:string;dev:number;ino:number;volumeId?:string;birthtimeMs?:number}
 export interface ExecutionConfigure {operation:"configure";mode:"source"|"worktree";requestId:string;expectedRevision:number;repositoryId:string;expectedBase:string;includeDirtyPaths?:string[]}

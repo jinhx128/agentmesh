@@ -36,6 +36,7 @@ export interface StudioAgentModelListPayload {
   status: "discovered" | "unsupported";
   source: "adapter-cli" | "unsupported";
   models: string[];
+  modelLabels?: Record<string, string>;
   command?: string[];
   reason?: string;
 }
@@ -310,6 +311,7 @@ function studioAgentModelPayload(discovery: ReturnType<typeof discoverAdapterMod
       status: discovery.status,
       source: discovery.source,
       models: discovery.models,
+      ...(discovery.modelLabels && Object.keys(discovery.modelLabels).length ? { modelLabels: discovery.modelLabels } : {}),
       ...(discovery.command ? { command: discovery.command } : {}),
     };
   }

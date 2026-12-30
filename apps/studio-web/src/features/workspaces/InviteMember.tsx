@@ -69,7 +69,7 @@ export function InviteMember({ opened, client, workspaceId, conversation, onClos
   const [confirmManageOpen, setConfirmManageOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<ConversationView>(), [messages, setMessages] = useState<Messages>([]), [selected, setSelected] = useState<string[]>([]);
   const { tools } = useToolCatalog(client);
-  const [member, setMember] = useState<MemberChoice>({ name: "", toolId: "", model: "", reasoningEffort: "none", contextLevel: "full", nameCustomized: false });
+  const [member, setMember] = useState<MemberChoice>({ name: "", toolId: "", model: "", reasoningEffort: "none", contextLevel: "skills", nameCustomized: false });
   const [presetOrigin, setPresetOrigin] = useState<StudioAgentSummary>();
   const [operation, setOperation] = useState<"refresh" | "selectAll" | "invite">(), [error, setError] = useState<string>(), [notice, setNotice] = useState<string>(), [needsRefresh, setNeedsRefresh] = useState(false);
   const busy = operation !== undefined;

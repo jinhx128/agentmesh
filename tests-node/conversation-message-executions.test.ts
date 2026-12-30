@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { prepareFailureDetail, prepareFailureMessage } from "../packages/runtime/src/conversations/prepare-failure.js";
 import { testExecutionBudget } from "./helpers/execution-budget.js";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -463,4 +464,18 @@ test("targeted resume allowance expands the named member bucket without growing 
   assert.equal(execution.budget.coordinator.limit, 1, "the coordinator bucket is unchanged");
   assert.equal(execution.budget.members.find((bucket: any) => bucket.participantId === "a").limit, 1);
   assert.equal(execution.budget.members.find((bucket: any) => bucket.participantId === "b").limit, 3);
+});
+
+test("prepare failures keep only sanitized classification and mark only transient system errors retryable", () => {
+  const busy: any = Object.assign(new Error("token=secret /private/path"), { code: "EMFILE" });
+  const transient = prepareFailureDetail(busy);
+  assert.deepEqual(transient, { name: "Error", category: "resource", systemCode: "EMFILE", retryable: true });
+  assert.match(prepareFailureMessage(transient), /系统资源暂时不足（EMFILE）/);
+  assert.doesNotMatch(prepareFailureMessage(transient), /secret|private/);
+  const missing: any = Object.assign(new Error("ENOENT /secret"), { code: "ENOENT" });
+  assert.deepEqual(prepareFailureDetail(missing), { name: "Error", category: "launch", systemCode: "ENOENT", retryable: false });
+  const generic = prepareFailureDetail(new Error("模型输出 token=abc 不应保存"));
+  assert.deepEqual(generic, { name: "Error", category: "prepare", retryable: false });
+  assert.doesNotMatch(prepareFailureMessage(generic), /token|abc/);
+  assert.equal(prepareFailureDetail({ cause: Object.assign(new Error("x"), { code: "EAGAIN" }) }).retryable, true);
 });

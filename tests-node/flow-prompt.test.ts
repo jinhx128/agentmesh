@@ -632,7 +632,7 @@ test("prompt dedup hashes raw artifacts and does not collide after identical tru
   assert.match(prompt, /## Prior Output: execute/);
 });
 
-test("multi-agent decide candidates omit summary contracts and fallback prompts use the actual output path", () => {
+test("multi-agent decide candidates use member summary contracts and fallback prompts use the actual output path", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const decideRun = path.join(workspace, ".agentmesh", "runs", "decide-fanout-prompt");
@@ -647,7 +647,10 @@ test("multi-agent decide candidates omit summary contracts and fallback prompts 
   const candidatePrompt = buildStagePrompt(decideRun, "decide", workspace, "agent-b", {
     outputPath: path.join(decideRun, "outputs", "decide", "agent-b.md"),
   });
-  assert.doesNotMatch(candidatePrompt, /Decision Summary Contract|Stage Summary Contract/);
+  assert.match(candidatePrompt, /## Decision Summary Contract/);
+  assert.match(candidatePrompt, /this decision lane/);
+  assert.match(candidatePrompt, /At the very end of `outputs\/decide\/agent-b\.md`/);
+  assert.doesNotMatch(candidatePrompt, /this run was asked to do/);
 
   const reviewRun = path.join(workspace, ".agentmesh", "runs", "review-fallback-prompt");
   mkdirSync(reviewRun, { recursive: true });

@@ -1,5 +1,5 @@
 import { Alert, Badge, Button, Checkbox, Group, Loader, Modal, Select, Stack, Text, Textarea, TextInput } from "@mantine/core";
-import { cloneElement, isValidElement, useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { ConversationView, Receipt, MessageEvidence, ConversationCommand } from "@agentmesh/sdk";
 import { createStudioApiClient } from "../../api/client.js";
 import { unreadKey, UnreadDot, WorkspaceNavigation, type SidebarConversation } from "./WorkspaceNavigation.js";
@@ -319,7 +319,7 @@ export function WorkspaceClient() {
         window.addEventListener("agentmesh:inbox-read", onRead);
         return () => { active = false; clearTimeout(timer); window.removeEventListener("agentmesh:inbox-read", onRead); };
     }, [client]);
-    useEffect(() => {
+    useLayoutEffect(() => {
         // Refresh the selected conversation in place; only a selection change resets its UI.
         const cached = selected ? snapshots.current.get(conversationDraftKey(workspaceId, selected)) : undefined;
         setCurrent(cached?.conversation);
@@ -725,7 +725,7 @@ export function WorkspaceClient() {
     }
     return <><DesktopQuitDialog /><ConversationQuitDialog /><WorkspaceView topbarTitle={topbarTitle} topbarInfo={compactTitlebar && !!current && current.state !== "deleted"} onOpenInfo={() => setInfoOpen(true)} workspaces={workspaces.filter(w => openedWorkspaces?.has(w.id))} recordsUpdateAvailable={activityUpdatePending(latestActivityMs, activitySeenMs)} settingsUpdateAvailable={settingsUpdateAvailable || !!initialCli?.installations.some(row => row.update_available)} workspaceId={workspaceId} conversations={conversations} unread={unread} tools={tools} selected={selected} recordsOpen={recordsOpen} settingsOpen={settings} onWorkspace={id => { setWorkspaceId(id); setCreating(false); }} onDeleteConversation={target => setDeleteTarget({ workspaceId: target.workspaceId, conversationId: target.id, title: target.title })} onRemoveWorkspace={target => setRemoveTarget({ id: target.id, label: target.label, path: target.path })} onSelect={(id, scope) => { resumeAfterOpen(); markWorkspaceOpened(scope ?? workspaceId); if (scope)
         setWorkspaceId(scope); setSelected(id); setCreating(false); setSettings(false); setRecordsOpen(false);
-        window.dispatchEvent(new CustomEvent("agentmesh:conversation-opened", { detail: { workspaceId: scope ?? workspaceId, conversationId: id } })); }} onCreate={scope => void startCreate(scope)} onHome={() => { setRecordsOpen(false); setSettings(false); }} onRecords={() => { setSettings(false); if (recordsOpen) { if (recordsTab === "history") void refreshRecords(); return; } setRecordsOpen(true); void (records === undefined ? showRecords() : refreshRecords()); }} onSettings={() => { if (settings) setSettings(false); else { setSettingsInitialTab("general"); setSettings(true); } setRecordsOpen(false); }} busy={busy} error={error} inlineConnection={!settings && !recordsOpen && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panel={!creating && current ? (onOpenFile, active) => <WorkspaceFilesPanel client={client} conversation={current} active={active} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} focusPath={workspaceFileFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
+        window.dispatchEvent(new CustomEvent("agentmesh:conversation-opened", { detail: { workspaceId: scope ?? workspaceId, conversationId: id } })); }} onCreate={scope => void startCreate(scope)} onHome={() => { setRecordsOpen(false); setSettings(false); }} onRecords={() => { setSettings(false); if (recordsOpen) { if (recordsTab === "history") void refreshRecords(); return; } setRecordsOpen(true); void (records === undefined ? showRecords() : refreshRecords()); }} onSettings={() => { if (settings) setSettings(false); else { setSettingsInitialTab("general"); setSettings(true); } setRecordsOpen(false); }} busy={busy} error={error} inlineConnection={!settings && !recordsOpen && !creating && !!selected} panelFocus={attachmentFocus} panelKey={current && !creating ? JSON.stringify([current.workspaceId, current.id, current.executionRootId]) : undefined} panelReserved={!creating && !current && !!selected && !error} panel={!creating && current ? (onOpenFile, active) => <WorkspaceFilesPanel client={client} conversation={current} active={active} connectionVersion={connectionVersion} onConnectionError={failure => { interrupted.current = true; setError(errorText(failure)); }} focusAttachment={attachmentFocus} focusPath={workspaceFileFocus} onAttachmentOpened={() => setAttachmentFocus(undefined)} onOpenFile={onOpenFile} onReference={id => { setComposerOptions(value => { const before = value[draftKey] ?? { attachmentIds: [] }; return { ...value, [draftKey]: { ...before, attachmentIds: [...new Set([...before.attachmentIds, id])] } }; }); setRefreshVersion(v => v + 1); }}/> : undefined}>
       <div className="workspace-page-panel" hidden={recordsOpen || settings}>{homeView}</div>
       {(recordsOpen || records !== undefined) && <div className="workspace-page-panel" hidden={!recordsOpen || settings}><div className="workspace-record-page">{recordsTab === "recovery" ? <RecoveryCenter client={client} modeTabs={recordsModeTabs} visible={recordsOpen && !settings && recordsTab === "recovery"}/> : <WorkspaceActivityRecords modeTabs={recordsModeTabs} loading={recordsLoading && !records?.length} error={recordsError} onRefresh={refreshRecords} client={client} records={records ?? []} onDeleted={deleted => { setRecords(current => current?.filter(item => !(item.id === deleted.id && item.kind === deleted.kind && item.workspaceId === deleted.workspaceId))); }} onOpenConversation={(workspaceId, conversationId) => { resumeAfterOpen(); markWorkspaceOpened(workspaceId); setWorkspaceId(workspaceId); setSelected(conversationId); setRecordsOpen(false); }}/>}</div></div>}
       {settings && <div className="workspace-page-frame workspace-settings-frame"><WorkspaceSettingsView key={settingsInitialTab} client={client} initialCli={initialCli} initialTab={settingsInitialTab} onCliReport={setInitialCli} onUpdateAvailableChange={setSettingsUpdateAvailable}/></div>}
@@ -768,7 +768,7 @@ export function WorkspaceClient() {
     </Stack></Modal>}
   </>;
 }
-export function WorkspaceView({ workspaces, workspaceId, conversations, unread, selected, onSelect, onDeleteConversation, onRemoveWorkspace, onCreate, onHome, onRecords, onSettings, recordsOpen, settingsOpen, recordsUpdateAvailable = false, settingsUpdateAvailable, busy, error, inlineConnection, children, panel, panelKey, panelFocus, toolbarAction, topbarTitle, topbarInfo, onOpenInfo }: {
+export function WorkspaceView({ workspaces, workspaceId, conversations, unread, selected, onSelect, onDeleteConversation, onRemoveWorkspace, onCreate, onHome, onRecords, onSettings, recordsOpen, settingsOpen, recordsUpdateAvailable = false, settingsUpdateAvailable, busy, error, inlineConnection, children, panel, panelReserved, panelKey, panelFocus, toolbarAction, topbarTitle, topbarInfo, onOpenInfo }: {
     /** Which full-page view the rail highlights. */
     recordsOpen?: boolean; settingsOpen?: boolean;
     /** A newer Call/Run exists after the last time the person opened Records. */
@@ -796,6 +796,8 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
     error?: string;
     children?: React.ReactNode;
     panel?: React.ReactNode | ((onOpenFile: (tab: WorkspaceFilePreviewTab) => void, active: boolean) => React.ReactNode);
+    /** Keep the file panel column while a selected conversation has not loaded yet, so the conversation never resizes when it arrives. */
+    panelReserved?: boolean;
     panelKey?: string;
     panelFocus?: { id: string };
     /** A page-owned toggle shown at the toolbar's right edge, such as the record detail panel. */
@@ -835,7 +837,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
         document.body.style.userSelect = 'none';
         return () => { document.body.style.cursor = previousCursor; document.body.style.userSelect = previousSelect; };
     }, [resizingNavigation, resizingFiles, resizingPreview]);
-    useEffect(() => { setPreviewTabs([]); setActivePreviewKey(undefined); setPreviewOpen(false); }, [panelKey]);
+    useLayoutEffect(() => { setPreviewTabs([]); setActivePreviewKey(undefined); setPreviewOpen(false); }, [panelKey]);
     const openFile = useCallback((tab: WorkspaceFilePreviewTab) => {
         setPreviewTabs(current => current.some(value => value.key === tab.key) ? current.map(value => value.key === tab.key ? tab : value) : [...current, tab]);
         setActivePreviewKey(tab.key);
@@ -855,7 +857,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
     const panelContent = typeof panel === 'function' ? panel(openFile, !fullPage && right) : panel;
     // The conversation list belongs to the home view only; full pages use the whole width.
     const showNavigation = !fullPage;
-    const treeOpen = !!panelContent && !fullPage && right, previewVisible = !!panelContent && !fullPage && previewOpen && !!activePreview;
+    const treeOpen = (!!panelContent || !!panelReserved) && !fullPage && right, previewVisible = !!panelContent && !fullPage && previewOpen && !!activePreview;
     const fitted = fitWorkspacePaneWidths({ navigationWidth, previewWidth, filesWidth: width }, { navigation: showNavigation, preview: previewVisible, files: treeOpen }, paneViewportWidth);
     const columns = [
         ...(showNavigation ? [`${fitted.navigationWidth}px`] : []),
@@ -948,7 +950,7 @@ export function WorkspaceView({ workspaces, workspaceId, conversations, unread, 
             {previewVisible && <div className="workspace-file-resizer" role="separator" tabIndex={0} style={{ position: "absolute", right: (treeOpen ? fitted.filesWidth : 0) + fitted.previewWidth - WORKSPACE_RESIZER_WIDTH / 2, top: 0, bottom: 0, width: WORKSPACE_RESIZER_WIDTH }} aria-label="拖动调整文件预览宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILE_PREVIEW_MIN_WIDTH} aria-valuemax={FILE_PREVIEW_MAX_WIDTH} aria-valuenow={fitted.previewWidth} title={`拖动调整预览宽度，双击恢复 ${FILE_PREVIEW_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'preview')} onPointerMove={resizePreview} onPointerUp={event => stopResize(event, 'preview')} onPointerCancel={event => stopResize(event, 'preview')} onDoubleClick={() => setPreviewWidth(FILE_PREVIEW_DEFAULT_WIDTH)} onKeyDown={resizePreviewWithKeyboard}/>}
             {previewVisible && <WorkspaceFilePreview headerAction={compactTitlebar ? previewToggle : null} style={compactTitlebar ? { gridColumn: previewColumn, gridRow: "1 / -1" } : undefined} tabs={previewTabs} activeKey={activePreview?.key} onActivate={setActivePreviewKey} onClose={closePreviewTab} onCollapse={() => setPreviewOpen(false)}/>}
             {treeOpen && <div className="workspace-file-resizer" role="separator" tabIndex={0} style={{ position: "absolute", right: fitted.filesWidth - WORKSPACE_RESIZER_WIDTH / 2, top: 0, bottom: 0, width: WORKSPACE_RESIZER_WIDTH }} aria-label="拖动调整文件面板宽度，双击恢复默认宽度" aria-orientation="vertical" aria-valuemin={FILES_PANEL_MIN_WIDTH} aria-valuemax={FILES_PANEL_MAX_WIDTH} aria-valuenow={fitted.filesWidth} title={`拖动调整文件树宽度，双击恢复 ${FILES_PANEL_DEFAULT_WIDTH}px`} onPointerDown={event => beginResize(event, 'files')} onPointerMove={resizeFiles} onPointerUp={event => stopResize(event, 'files')} onPointerCancel={event => stopResize(event, 'files')} onDoubleClick={() => setWidth(FILES_PANEL_DEFAULT_WIDTH)} onKeyDown={resizeFilesWithKeyboard}/>}
-            {panelContent && <aside className="workspace-files-panel" hidden={!treeOpen} style={treeOpen && compactTitlebar ? { gridColumn: filesColumn, gridRow: "1 / -1" } : undefined} aria-label="工作空间文件树" data-tauri-drag-region>{panelWithHeader}</aside>}
+            {(panelContent || panelReserved) && <aside className="workspace-files-panel" hidden={!treeOpen} style={treeOpen && compactTitlebar ? { gridColumn: filesColumn, gridRow: "1 / -1" } : undefined} aria-label="工作空间文件树" data-tauri-drag-region>{panelWithHeader}</aside>}
         </main>
         </div>
     </div>;

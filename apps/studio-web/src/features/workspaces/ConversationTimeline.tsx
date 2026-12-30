@@ -9,7 +9,7 @@ import type { ConversationView, ConversationCommand, MessageEvidence, MessageExe
 import { deliveryExplanation } from "./model.js";
 import { canChangeQueuedMessage, MessageFooter } from "./MessageFooter.js";
 import { RoundActivity, type RoundLog } from "./RoundActivity.js";
-import { roundActivity } from "./round-activity.js";
+import { roundActivity, type RoundActivityTurn } from "./round-activity.js";
 import { MessageProgress } from "./MessageProgress.js";
 import { IntentMessageActions } from "./IntentMessageActions.js";
 import { ConversationReplyRound } from "./ConversationReplyRound.js";
@@ -113,8 +113,9 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const recovery = evidence.nextAction === "permit_recovery", retry = includeRetry ? retryControls(id, readOnly) : null;
     if (evidence.code === "succeeded" && evidence.attempts.length === 1 && evidence.attempts[0]?.state === "succeeded"
       && !recovery && !retry && !message?.classificationAttempts?.length) return null;
-    if (reasonShown && !attempts.length && !recovery && !retry && !message?.classificationAttempts?.length) return null;
+    if (reasonShown && !attempts.length && !recovery && !retry && !evidence.withheld && !message?.classificationAttempts?.length) return null;
     return <div className="timeline-evidence">{!reasonShown && <p>{reason}</p>}
+      {evidence.withheld && <WithheldReply withheld={evidence.withheld} member={member}/>}
       {message?.classificationAttempts?.map(attempt => <p key={attempt.id}>旧版判断 · {statusName(attempt.state)}{attempt.code ? ` · ${attempt.code}` : ""}{attempt.processGroup ? ` · 进程组 ${attempt.processGroup.pid}` : ""}</p>)}
       {attempts.map((attempt, index) => <p key={attempt.id}>第 {index + 1} 次 · {statusName(attempt.state)}{attempt.unspawned ? " · 确认未启动" : attempt.state === "succeeded" ? "" : attempt.startedAt ? " · 已启动" : " · 可能已执行"}{attempt.cliError && <span className="execution-step-reason">{deliveryExplanation(attempt.state, attempt.code, attempt.cliError)}</span>}</p>)}
       {recovery && <Button size="compact-xs" onClick={onRecovery}>打开恢复中心</Button>}
@@ -145,8 +146,9 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   const roundLog = (rootId: string, running = false): RoundLog => {
     // A choice made while the request runs lasts until it ends; then the log closes by itself.
     const key = conversation.id + ":" + rootId + (running ? ":running" : ""), open = openRecords.get(key) ?? running;
+    const turns = (conversation as { turns?: RoundActivityTurn[] }).turns ?? [];
     return { open, member, onToggle: () => setOpenRecords(current => new Map(current).set(key, !open)),
-      records: () => roundActivity(rootId, rounds.get(rootId)?.executions ?? [], lookup, requeues.get(rootId)) };
+      records: () => roundActivity(rootId, rounds.get(rootId)?.executions ?? [], lookup, requeues.get(rootId), turns) };
   };
   const activity = (rootId: string, status?: ReactNode, toggle = true, running = false) =>
     <RoundActivity key={conversation.id + ":" + rootId} {...roundLog(rootId, running)} toggle={toggle}>{status}</RoundActivity>;
@@ -300,6 +302,21 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
 const MemberReply = memo(function MemberReply({ text, onFileLink }: { text: string; onFileLink?: (href: string) => void }) {
   return <div className="timeline-message-text timeline-markdown">{renderMarkdownBlocks(text, { preserveLineBreaks: true, onFileLink })}</div>;
 });
+
+/** What a refused but parseable reply wanted to do: shown as a draft, never as an executed reply. */
+function WithheldReply({ withheld, member }: { withheld: NonNullable<MessageEvidence["withheld"]>; member: (id: string) => string }) {
+  const parts = [
+    withheld.actions.length ? `${withheld.actions.length} 项分工` : "",
+    withheld.contextRead ? "历史读取请求" : "",
+    withheld.review ? "复核结论" : "",
+  ].filter(Boolean);
+  return <div className="timeline-withheld" aria-label="未执行的内容">
+    {parts.length > 0 && <p className="timeline-withheld-summary">以下内容未执行：{parts.join("、")}。</p>}
+    {withheld.actions.length > 0 && <ul className="timeline-withheld-actions">{withheld.actions.map((action, index) =>
+      <li key={index}><strong>{action.title}</strong>{action.ownerParticipantId && <span> · {member(action.ownerParticipantId)}</span>}</li>)}</ul>}
+    {withheld.text && <details className="timeline-withheld-draft"><summary>查看未执行的公开回复</summary><div>{withheld.text}</div></details>}
+  </div>;
+}
 
 function SystemNotice({ entry }: { entry: Extract<ConversationTimelineEntry, { type: "system" }> }) {
   const [opened, setOpened] = useState(false);

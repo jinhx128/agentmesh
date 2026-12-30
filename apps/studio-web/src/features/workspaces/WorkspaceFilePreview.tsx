@@ -3,7 +3,9 @@ import hljs from "highlight.js/lib/common";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { formatFileSize } from "../../app/file-size.js";
 import { renderMarkdownBlocks } from "../../app/markdown.js";
+import { showStudioError } from "../../app/mutation-feedback.js";
 import { ImageZoom } from "./ImageZoom.js";
+import { MessageActionButton } from "./MessageActionButton.js";
 
 export interface WorkspaceFilePreviewData {
   path: string;
@@ -121,10 +123,26 @@ function CodePreview({ path, text, size, truncated }: { path: string; text: stri
     ? hljs.highlight(body, { language: language.id, ignoreIllegals: true }).value
     : escapeHtml(body);
   const name = path.split("/").at(-1) ?? path;
+  const copyDisabled = truncated;
+  const copyTitle = copyDisabled ? "文件内容已截断，无法复制完整文件" : "复制文件内容";
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const copyContent = async () => {
+    if (copyDisabled) return;
+    try { await navigator.clipboard.writeText(text); setCopied(true); }
+    catch { showStudioError("未能复制文件内容", "请选中正文后复制。"); }
+  };
   return <section className="workspace-code-preview" aria-label={`${language?.label ?? "代码"}预览`}>
     <div className="workspace-code-preview-heading">
       <strong title={path}>{name}</strong>
-      <span>{formatFileSize(size)}{truncated ? " · 已截断" : ""} · {language?.label ?? "纯文本"} · {text.split("\n").length.toLocaleString()} 行{body.length > 2 * 1024 * 1024 ? " · 已关闭语法着色" : ""}</span>
+      <div className="workspace-code-preview-meta">
+        <span>{formatFileSize(size)}{truncated ? " · 已截断" : ""} · {language?.label ?? "纯文本"} · {text.split("\n").length.toLocaleString()} 行{body.length > 2 * 1024 * 1024 ? " · 已关闭语法着色" : ""}</span>
+        <span className="workspace-code-preview-copy"><MessageActionButton action={copied ? "copied" : "copy"} label={copied ? "已复制" : copyTitle} disabled={copyDisabled} onClick={() => void copyContent()}/></span>
+      </div>
     </div>
     <pre tabIndex={0}><code className={`hljs${language ? ` language-${language.id}` : ""}`} dangerouslySetInnerHTML={{ __html: highlighted }}/></pre>
   </section>;

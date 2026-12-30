@@ -67,11 +67,22 @@ export async function readChatHistory(client: StudioApiClient, workspaceId: stri
     return !(e.kind === "conversation.resume" && e.notice?.actor === "desktop" && e.requestId?.startsWith(prefix) && /^\d+$/.test(e.requestId.slice(prefix.length)));
   }) });
   const raw = await read(before), lastPosition = raw.entries.at(-1)?.position;
+  const rawPositions = new Set(raw.entries.map(entry => entry.position));
+  // The server pins an older editable message onto the latest page; positions then have a hole
+  // that must be backfilled before replies can be grouped with their root message.
+  const hasGap = () => {
+    if (rawPositions.size < 2) return false;
+    let min = Infinity, max = -Infinity;
+    for (const position of rawPositions) { if (position < min) min = position; if (position > max) max = position; }
+    return max - min + 1 > rawPositions.size;
+  };
   let history = project(raw);
-  // A page full of housekeeping should not hide the last real message on open or “load earlier”.
-  while (isCurrent() && history.hasMore && (afterPosition === undefined ? !history.entries.some(e => e.type === 'system' || !e.message.internal || !e.message.executionId) : history.nextBefore > afterPosition + 1)) {
+  const initial = afterPosition === undefined;
+  // A page full of housekeeping or a pinned message detached from its replies should not hide the last real messages on open or “load earlier”.
+  while (isCurrent() && history.hasMore && (initial ? hasGap() || !history.entries.some(e => e.type === 'system' || !e.message.internal || !e.message.executionId) : history.nextBefore > afterPosition + 1)) {
     const older = await read(history.nextBefore);
     if (older.nextBefore >= history.nextBefore) throw new Error("历史分页未前进，请刷新重试。");
+    for (const entry of older.entries) rawPositions.add(entry.position);
     history = mergeTimelinePages(project(older), history);
   }
   return { history, lastPosition };

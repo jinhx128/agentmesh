@@ -181,10 +181,14 @@ test("review fanout runs certified read-only lanes in parallel and publishes bot
   await dispatchFlowStage(runDir, "review", { configPath, timeoutSecs: 10 }, cwd);
   const status = loadStatus(runDir);
   assert.equal(status.stage_status.review, "completed");
-  assert.equal(status.stage_attempts.review.length, 2);
-  assert.ok(status.stage_attempts.review.every(attempt => attempt.status === "completed"));
-  assert.ok(status.stage_attempts.review.every(attempt => attempt.session_mode === "fresh"));
-  assert.ok(status.stage_attempts.review.every(attempt => typeof attempt.permit_wait_ms === "number" && attempt.permit_wait_ms >= 0));
+  const laneAttempts = status.stage_attempts.review.filter(attempt => attempt.lane_id !== "review:stage-summary");
+  const summaryAttempt = status.stage_attempts.review.find(attempt => attempt.lane_id === "review:stage-summary");
+  assert.equal(laneAttempts.length, 2);
+  assert.equal(summaryAttempt?.status, "completed");
+  assert.ok(laneAttempts.every(attempt => attempt.status === "completed"));
+  assert.ok(laneAttempts.every(attempt => attempt.session_mode === "fresh"));
+  assert.ok(laneAttempts.every(attempt => typeof attempt.permit_wait_ms === "number" && attempt.permit_wait_ms >= 0));
+  assert.equal(status.stage_results?.review?.origin, "aggregator");
   assert.match(readFileSync(path.join(runDir, "reviews", "reader_a.md"), "utf8"), /Review reader_a/);
   assert.match(readFileSync(path.join(runDir, "reviews", "reader_b.md"), "utf8"), /Review reader_b/);
   const events = readFileSync(path.join(runDir, "events.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));

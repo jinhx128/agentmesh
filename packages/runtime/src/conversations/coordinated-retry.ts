@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Conversation } from "@agentmesh/core";
 import { visibleConversationMessages } from "./context.js";
 import { ConversationControlError } from "./control-error.js";
+import { queueDispositionRetry } from "./message-executions.js";
 import { assertRoutingInputsVisible, freezeMessageRouting } from "./routing.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
 import { originalRequestMessage } from "./retry-chain.js";
@@ -20,9 +21,25 @@ export function queueCoordinatedRetry(value: Conversation, executionId: string):
   // A coordinator that failed before creating any member step still leaves a user request to retry.
   const coordinatorFailure = !missing.length && !execution.delegations.length && execution.state === "failed"
     && execution.resultMessageId === null && root.status === "failed";
-  if (root.routing?.mode !== "coordinated" || (!missing.length && !coordinatorFailure) || execution.state !== "failed" || execution.manualClose || execution.pendingControl
+  const closing = execution.closingMessageId ? transport.messages.find(m => m.id === execution.closingMessageId) : undefined;
+  // Every assignment finished; only the final summary call failed, so only that step is retried.
+  const closingFailure = !missing.length && execution.delegations.length > 0 && execution.delegations.every(d => d.state === "done")
+    && execution.state === "failed" && closing?.status === "failed";
+  const disposition = execution.dispositionMessageId ? transport.messages.find(m => m.id === execution.dispositionMessageId) : undefined;
+  const dispositionDelivery = disposition?.deliveries?.find(item => item.participantId === execution.ownerParticipantId);
+  const dispositionAttempt = disposition?.attempts?.find(item => item.id === dispositionDelivery?.turnId) ?? disposition?.attempts?.at(-1);
+  // Only a disposition reply rejected by response validation is retried in place; other failures
+  // keep the original new-round coordinator retry.
+  const dispositionFailure = !closingFailure && execution.state === "failed" && execution.delegations.length > 0
+    && execution.delegations.every(d => ["done", "failed", "cancelled"].includes(d.state)) && execution.delegations.some(d => d.state === "failed")
+    && !!disposition && disposition.status === "failed" && dispositionAttempt?.code === "PROVIDER_RESPONSE_INVALID";
+  if (root.routing?.mode !== "coordinated" || (!missing.length && !coordinatorFailure && !closingFailure && !dispositionFailure) || execution.state !== "failed" || execution.manualClose || execution.pendingControl
     || value.turns?.some(t => t.executionId === execution.id && ["running", "starting", "unknown"].includes(t.state))) {
     throw new ConversationControlError(409, "EXECUTION_RETRY_UNSAFE");
+  }
+  if (dispositionFailure) {
+    if (!value.participants.some(p => p.id === execution.ownerParticipantId && p.enabled)) throw new ConversationControlError(409, "ROUND_COORDINATOR_UNAVAILABLE");
+    return queueDispositionRetry(value, execution);
   }
   const original = originalRequestMessage(value, execution.id) ?? root;
   const inputs = [...new Set([original.id, root.id, execution.resultMessageId, ...execution.delegations.flatMap(d => [d.dispatchMessageId, d.resultMessageId, d.reviewMessageId])].filter((id): id is string => !!id))];
@@ -36,7 +53,8 @@ export function queueCoordinatedRetry(value: Conversation, executionId: string):
   const eligible = candidates;
   const text = frozen ? "请本轮协调成员重试未完成的分工，沿用已完成的结果。" : "请主 Agent 协调重试本轮未完成的分工，沿用已完成的结果。";
   const coordinatorFailureText = `请重试第 ${original.sequence} 条请求（ID：${original.id}）；上次协调者调用未产出结果。`;
-  const messageText = coordinatorFailure ? coordinatorFailureText : text;
+  const messageText = coordinatorFailure ? coordinatorFailureText
+    : closingFailure ? "请本轮协调者沿用已完成的分工结果，重新生成最终汇总。" : text;
   const enabledParticipants = new Set(value.participants.filter(p => p.enabled).map(p => p.id));
   const selected = coordinatorFailure
     ? [...new Set([...root.addressedParticipantIds.filter(id => enabledParticipants.has(id)), coordinator])]

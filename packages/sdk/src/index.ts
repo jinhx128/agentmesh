@@ -17,6 +17,7 @@ import {
   PacketStatusSchema,
   WORKFLOW_RECIPE_SCHEMA_VERSION,
   deriveStageNodes,
+  stageResultOf,
   validateWorkflowDocument,
   type WorkflowFallbackConfig,
   type ContextLevel,
@@ -28,7 +29,11 @@ import {
   type RunStatus,
   type StageState,
   type StageNode,
+  type ActivitySummary,
 } from "@agentmesh/core";
+
+export { stageResultOf };
+export type { SummaryOrigin, SummaryStatus } from "@agentmesh/core";
 
 export interface AgentMeshReadOptions {
   cwd?: string;
@@ -149,6 +154,8 @@ interface DirectCallRecord {
   tokens_in: number | null;
   tokens_out: number | null;
   result_status: CallResultStatus;
+  summary?: ActivitySummary;
+  summary_warning?: string;
   comparison_group_id: string | null;
   replaced_by_call_id: string | null;
   read_only?: boolean;
@@ -299,6 +306,7 @@ export interface AgentMeshRunSummary {
   stage_fallbacks?: Record<string, Record<string, unknown>>;
   stage_attempts?: Record<string, Array<Record<string, unknown>>>;
   stage_summaries?: Record<string, Array<Record<string, unknown>>>;
+  stage_results?: Record<string, Record<string, unknown>>;
   stage_summary_warnings?: Record<string, string>;
   assignment_provenance?: Record<string, unknown>;
   fallback_provenance?: Record<string, unknown>;
@@ -1051,9 +1059,30 @@ function readRuntimeCallRecord(callDir: string): DirectCallRecord {
     };
   }
   if (record.status === "running" && isStale(record.heartbeat_at)) {
-    return { ...record, status: "stale" };
+    const stale: DirectCallRecord = { ...record, status: "stale" };
+    if (!stale.summary) {
+      stale.summary = staleRuntimeCallSummary(stale);
+    }
+    return stale;
   }
   return record;
+}
+
+function staleRuntimeCallSummary(record: DirectCallRecord): ActivitySummary {
+  const agent = record.agent_id ?? record.adapter;
+  const rawTask = record.title?.trim() || `调用 ${agent || record.id}`;
+  const task = rawTask.length <= 100 ? rawTask : `${rawTask.slice(0, 99)}…`;
+  return {
+    version: 1,
+    task,
+    outcome: "未产出：执行中断（心跳超时）",
+    process: "超过 2 小时无心跳更新",
+    source: "runtime",
+    origin: "runtime",
+    status: "failed",
+    generated_at: record.heartbeat_at || record.created_at || new Date().toISOString(),
+    source_ref: null,
+  };
 }
 
 function readRuntimeCallResultEvents(callDir: string): CallResultEvent[] {
@@ -1325,6 +1354,7 @@ function stageExecutionFacts(status: Record<string, unknown>): Partial<AgentMesh
     ...recordIfPresent("stage_fallbacks", recordMap(status.stage_fallbacks)),
     ...recordIfPresent("stage_attempts", recordArrayMap(status.stage_attempts)),
     ...recordIfPresent("stage_summaries", recordArrayMap(status.stage_summaries)),
+    ...recordIfPresent("stage_results", recordMap(status.stage_results)),
     ...recordIfPresent("stage_summary_warnings", stringStringRecord(status.stage_summary_warnings)),
     ...recordIfPresent("assignment_provenance", unknownRecord(status.assignment_provenance)),
     ...recordIfPresent("fallback_provenance", unknownRecord(status.fallback_provenance)),

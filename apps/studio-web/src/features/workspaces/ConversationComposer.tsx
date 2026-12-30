@@ -243,7 +243,9 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     <Group gap="xs" className="composer-send-actions">
       {liveContext && <ContextRing entries={allContextUsages(conversation)} currentId={liveContext.participantId} label={contextHint}/>}
       {control === "pause" && hasDraft && <MessageActionButton action="send" label="发送消息" primary disabled={!canSend} onClick={() => void send()}/>}
-      {control === "send"
+      {control === "restoring"
+        ? <MessageActionButton action="send" label="正在继续会话" primary disabled loading onClick={() => {}}/>
+        : control === "send"
         ? conversation.state === "paused" && !hasDraft
             ? controlBusy
                 ? <MessageActionButton action="send" label="正在继续会话" primary disabled loading onClick={() => {}}/>

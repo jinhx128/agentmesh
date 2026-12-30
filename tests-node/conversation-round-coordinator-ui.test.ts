@@ -165,3 +165,54 @@ test("a coordinator's public update while delegating is labelled as a progress n
   const finished = display([root, answer], { executions: [execution], history: [root, answer] });
   assert.doesNotMatch(finished, /进度说明/, "the final answer keeps its normal role");
 });
+
+test("a round whose closing summary failed offers retry and says finished findings are reused", () => {
+  const at = "2026-12-18T07:04:43.000Z";
+  const root = peerRoot();
+  const finding: TimelineMessage = { ...answer, id: "child", senderParticipantId: "c", executionId: "e", text: "C 的结果" };
+  const closing: TimelineMessage = { ...answer, id: "close", senderParticipantId: undefined, addressedParticipantIds: ["b"], text: "", status: "failed",
+    attempts: [{ id: "tc", epoch: 1, state: "failed", code: "PROVIDER_RESPONSE_INVALID", unspawned: false, startedAt: at, endedAt: at }],
+    deliveries: [{ participantId: "b", turnId: "tc", state: "failed", outputMessageId: null }] };
+  const run = { id: "e", rootMessageId: "root", ownerParticipantId: "b", closingMessageId: "close", state: "failed", delegations: [{ id: "d", ownerParticipantId: "c", state: "done", resultMessageId: "child", dispatchMessageId: "disp" }], budget: testExecutionBudget(4, 8, 0, 1800000) } as MessageExecution;
+  const receipts = new Map<string, any>([["close", { messageId: "close", code: "PROVIDER_RESPONSE_INVALID", reason: "回复格式有误", attempts: closing.attempts, canRetry: false, nextAction: "inspect_evidence" }]]);
+  const html = display([root, closing], { executions: [run], history: [root, finding, closing], receipts });
+  assert.match(html, /让 B 重试/);
+  assert.match(html, /重新生成最终汇总/);
+});
+
+test("a refused member reply shows what was withheld and its draft in the failure details", () => {
+  const at = "2026-12-18T07:04:43.000Z";
+  const root = peerRoot();
+  const dispatch: TimelineMessage = { id: "disp", sequence: 2, primaryRevision: 1, text: "", status: "failed", executionId: "e", addressedParticipantIds: ["c"],
+    attempts: [{ id: "t", epoch: 1, state: "failed", code: "PROVIDER_RESPONSE_INVALID", unspawned: false, startedAt: at, endedAt: at }],
+    deliveries: [{ participantId: "c", turnId: "t", state: "failed", outputMessageId: null }] };
+  const run = { id: "e", rootMessageId: "root", ownerParticipantId: "b", state: "failed", delegations: [{ id: "d", ownerParticipantId: "c", state: "failed", dispatchMessageId: "disp" }], budget: testExecutionBudget(2, 8, 0, 1800000) } as MessageExecution;
+  const receipts = new Map<string, any>([["disp", { messageId: "disp", code: "PROVIDER_RESPONSE_INVALID", reason: "回复格式有误", attempts: dispatch.attempts, canRetry: false, nextAction: "inspect_evidence",
+    withheld: { text: "草稿正文内容", actions: [{ title: "检查样本", ownerParticipantId: "c" }], contextRead: true, review: false } }]]);
+  const html = display([root, dispatch], { executions: [run], history: [root, dispatch], receipts });
+  assert.match(html, /aria-label="未执行的内容"/);
+  assert.match(html, /以下内容未执行：1 项分工、历史读取请求。/);
+  assert.match(html, /检查样本/);
+  assert.match(html, /查看未执行的公开回复/);
+  assert.match(html, /草稿正文内容/);
+});
+
+test("a failed coordinator disposition outranks the member failure in headline, details and retry text", () => {
+  const at = "2026-12-18T07:04:43.000Z";
+  const root = peerRoot();
+  const memberDispatch: TimelineMessage = { id: "claude-disp", sequence: 2, primaryRevision: 1, text: "", status: "failed", executionId: "e", delegationId: "d", internal: true, addressedParticipantIds: ["c"],
+    attempts: [{ id: "tm", epoch: 1, state: "failed", code: "PROVIDER_PREPARE_FAILED", unspawned: true, startedAt: null, endedAt: at }],
+    deliveries: [{ participantId: "c", turnId: "tm", state: "failed", outputMessageId: null }] };
+  const disposition: TimelineMessage = { ...answer, id: "disposition", senderParticipantId: undefined, addressedParticipantIds: ["b"], text: "以下步骤失败，需要你处置：", status: "failed", internal: true, executionId: "e",
+    attempts: [{ id: "td", epoch: 1, state: "failed", code: "PROVIDER_RESPONSE_INVALID", unspawned: false, startedAt: at, endedAt: at }],
+    deliveries: [{ participantId: "b", turnId: "td", state: "failed", outputMessageId: null }] };
+  const run = { id: "e", rootMessageId: "root", ownerParticipantId: "b", state: "failed", closingMessageId: null, resultMessageId: null, dispositionMessageId: "disposition",
+    delegations: [{ id: "d", ownerParticipantId: "c", state: "failed", dispatchMessageId: "claude-disp" }], budget: testExecutionBudget(4, 8, 0, 1800000) } as MessageExecution;
+  const receipts = new Map<string, any>([["disposition", { messageId: "disposition", code: "PROVIDER_RESPONSE_INVALID", reason: "回复中的操作指令（actions）格式不符合要求。", attempts: disposition.attempts, canRetry: false, nextAction: "inspect_evidence" }]]);
+  const html = display([root], { executions: [run], history: [root, memberDispatch, disposition], receipts });
+  assert.match(html, /未生成最终汇总 · 协调者处置回复格式有误/);
+  assert.doesNotMatch(html, /· 成员回复格式有误/);
+  assert.match(html, /重试协调者处置/);
+  assert.match(html, /重新处置失败步骤并生成最终汇总/);
+  assert.match(html, /回复中的操作指令（actions）格式不符合要求/);
+});

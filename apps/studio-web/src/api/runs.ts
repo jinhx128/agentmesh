@@ -83,6 +83,7 @@ export interface StudioRunDetailSummary extends StudioRunSummary {
   stage_invocations?: Record<string, StudioStageInvocationSummary[]>;
   stage_attempts?: Record<string, StudioStageAttemptSummary[]>;
   stage_summaries?: Record<string, StudioStageSummary[]>;
+  stage_results?: Record<string, StudioStageSummary>;
   stage_summary_warnings?: Record<string, string>;
   current_stage?: string;
   resolved_context_policy?: Record<string, unknown>;
@@ -97,6 +98,10 @@ export interface StudioStageSummary {
   outcome?: string;
   process?: string;
   source?: string;
+  origin?: string;
+  status?: string;
+  lane_id?: string;
+  attempt?: number;
   generated_at?: string;
   source_ref?: string | null;
   node_id?: string;

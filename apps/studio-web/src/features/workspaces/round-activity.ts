@@ -3,6 +3,8 @@ import { formatElapsed, timeOf } from "./elapsed.js";
 import type { ConversationToolCall, MessageExecution } from "@agentmesh/sdk";
 import type { TimelineMessage } from "./reply-rounds.js";
 
+export type RoundActivityTool = Pick<ConversationToolCall, "kind" | "title"> & { status?: ConversationToolCall["status"]; detail?: string };
+
 export interface RoundActivityEntry {
   id: string;
   at?: string;
@@ -12,7 +14,18 @@ export interface RoundActivityEntry {
   /** How long this step waited or ran, e.g. "排队 00:00:03" or "用时 00:00:12". */
   timing?: string;
   /** Tools the member used in this call, as its CLI reported them. */
-  tools?: ConversationToolCall[];
+  tools?: RoundActivityTool[];
+}
+
+/** Live turn fields persisted while a provider call is still running. */
+export interface RoundActivityTurn {
+  id: string;
+  messageId?: string;
+  participantId?: string;
+  state?: string;
+  waitingFor?: string;
+  lastActivityAt?: string;
+  toolStarts?: ReadonlyArray<Pick<ConversationToolCall, "kind" | "title"> & { startedAt?: string }>;
 }
 
 /** The span between two recorded times, or undefined when either is missing or out of order. */
@@ -23,7 +36,7 @@ function span(label: string, from?: string | null, to?: string | null) {
 
 const stepStates = { queued: "分工排队中", running: "正在处理分工", waiting: "等待补充", reviewing: "正在复核", changes_requested: "分工待修改", done: "已完成分工", failed: "分工未完成", cancelled: "分工已取消" } as const;
 
-type Attempt = NonNullable<TimelineMessage["attempts"]>[number];
+type Attempt = NonNullable<TimelineMessage["attempts"]>[number] & { claimedAt?: string };
 function outcome(state: Attempt["state"], code?: string | null, replied = false, cliError?: string) {
   if (cliError && (state === "failed" || state === "unknown")) return deliveryExplanation(state, code, cliError);
   switch (state) {
@@ -42,7 +55,7 @@ function outcome(state: Attempt["state"], code?: string | null, replied = false,
 /** A requeue of the round's request, shown in the round log instead of the chat. */
 export interface RoundRequeue { id: string; at?: string; title: string }
 
-export function roundActivity(rootId: string, executions: MessageExecution[], messages: ReadonlyMap<string, TimelineMessage>, requeues: readonly RoundRequeue[] = []): RoundActivityEntry[] {
+export function roundActivity(rootId: string, executions: MessageExecution[], messages: ReadonlyMap<string, TimelineMessage>, requeues: readonly RoundRequeue[] = [], turns: readonly RoundActivityTurn[] = []): RoundActivityEntry[] {
   const byExecution = new Map(executions.map(e => [e.id, e]));
   const inputs = [...messages.values()].filter(m => !m.senderParticipantId && (m.id === rootId || byExecution.has(m.executionId ?? ""))).sort((a, b) => a.sequence - b.sequence);
   const entries: RoundActivityEntry[] = [], coveredReplies = new Set<string>(), coveredSteps = new Set<string>();
@@ -69,12 +82,19 @@ export function roundActivity(rootId: string, executions: MessageExecution[], me
       entries.push({ id: `${msg.id}:${id}`, at: msg.createdAt, participantId: id, action: action === "复核" ? "复核已排队" : closing ? "汇总已排队" : step ? "分工已排队" : "后续请求已排队", assignment: step?.request });
     }
     for (const d of msg.deliveries ?? []) {
-      const a = msg.attempts?.find(a => a.id === d.turnId), reply = d.outputMessageId && messages.get(d.outputMessageId);
+      const a: Attempt | undefined = msg.attempts?.find(a => a.id === d.turnId), reply = d.outputMessageId && messages.get(d.outputMessageId);
       if (reply) coveredReplies.add(reply.id);
       const action = actionFor(d.participantId);
-      if (a?.startedAt || d.state === "starting" || d.state === "running") entries.push({ id: `${d.turnId}:start`, at: a?.startedAt ?? undefined, participantId: d.participantId,
-        action: a?.startedAt ? `开始${action}` : d.state === "starting" ? `准备${action}` : `正在${action}`, timing: span("排队", msg.createdAt, a?.startedAt) });
       const result = outcome(d.state, a?.code, !!d.outputMessageId, a?.cliError);
+      const liveTurn = result ? undefined : turns.find(turn => turn.id === d.turnId);
+      // Live tool starts arrive before the attempt's final tool list; show them while the call runs.
+      const liveTools = (liveTurn?.toolStarts ?? []).map(tool => ({ kind: tool.kind, title: tool.title }));
+      const liveStarted = !!liveTurn && !liveTurn.waitingFor && (liveTools.length > 0 || !!liveTurn.lastActivityAt);
+      const startedAt = a?.startedAt ?? undefined;
+      const startAt = startedAt ?? (liveStarted ? a?.claimedAt ?? liveTurn?.toolStarts?.[0]?.startedAt : undefined);
+      if (startedAt || d.state === "starting" || d.state === "running") entries.push({ id: `${d.turnId}:start`, at: startAt, participantId: d.participantId,
+        action: startedAt || liveStarted ? `开始${action}` : d.state === "starting" ? `准备${action}` : `正在${action}`, timing: span("排队", msg.createdAt, startAt),
+        ...(liveStarted && liveTools.length ? { tools: liveTools } : {}) });
       if (result) entries.push({ id: `${d.turnId}:end`, at: a?.endedAt ?? (reply ? reply.createdAt : undefined), participantId: d.participantId, action: result,
         timing: span("用时", a?.startedAt, a?.endedAt ?? (reply ? reply.createdAt : undefined)), ...(reply && progressText(reply) ? { assignment: progressText(reply) } : {}), ...(a?.tools?.length ? { tools: a.tools } : {}) });
     }

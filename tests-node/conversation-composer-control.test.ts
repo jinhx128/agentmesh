@@ -42,7 +42,7 @@ test("the composer sends a draft while paused and turns the empty send button in
   assert.deepEqual(actions({ ...active, pendingControl: pending }, "草稿"), [disabled("正在停止")]);
   assert.doesNotMatch(renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationComposer, { client: {} as StudioApiClient, conversation: { ...active, pendingControl: pending }, text: "草稿", busy: false, options: { participantIds: [], attachmentIds: [] }, onText() {}, onOptions() {}, async onSubmit() {}, async onControl() {} }))), /停止中/);
   assert.deepEqual(actions({ ...paused, pendingControl: { ...pending, state: "waiting_reconcile" } }), [disabled("待核对")]);
-  assert.deepEqual(actions({ ...idle, transport: { ...idle.transport!, queue: { ...paused.transport!.queue, reason: "service_restart" } } }), [disabled("恢复中")]);
+  assert.deepEqual(actions({ ...idle, transport: { ...idle.transport!, queue: { ...paused.transport!.queue, reason: "service_restart" } } }), [disabled("正在继续会话")]);
 });
 
 test("send, continue and pause share the same small circular primary style", async()=>{
@@ -50,7 +50,7 @@ test("send, continue and pause share the same small circular primary style", asy
   const primary=(conversation:ConversationView,text="")=>/class="[^"]*message-action-primary[^"]*"[^>]*data-variant="filled"/.test(render(conversation,text))&&/--ai-size:calc\(1\.75rem[^>]*--ai-radius:var\(--mantine-radius-xl\)/.test(render(conversation,text));
   const paused:ConversationView={...active,state:"paused",transport:{...idle.transport!,queue:{...idle.transport!.queue,frozen:true,reason:"user"}}};
   const pending={kind:"pause",requestId:"r",requestedAt:"t",state:"stopping"} as const;
-  assert.ok(primary(idle,"发送"),"send uses the circular style");assert.ok(primary(active),"pause uses the same style");assert.ok(primary(paused),"continue uses the same style");assert.ok(primary({...active,pendingControl:pending}),"stopping keeps the same style");
+  assert.ok(primary(idle,"发送"),"send uses the circular style");assert.ok(primary(active),"pause uses the same style");assert.ok(primary(paused),"continue uses the same style");assert.ok(primary({...active,pendingControl:pending}),"stopping keeps the same style");assert.ok(primary({...idle,transport:{...idle.transport!,queue:{...idle.transport!.queue,frozen:true,reason:"service_restart"}}}),"auto-resume keeps the same size and style");
   const css=(await import("node:fs")).readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
   assert.match(css,/\.message-action-primary\s*\{\s*border-radius:\s*50%\s*!important;\s*background:\s*#1c1c1c;\s*color:\s*#fff;/);assert.match(css,/\.message-action-primary:disabled[^}]*background:\s*var\(--studio-n-3\)/);
 });

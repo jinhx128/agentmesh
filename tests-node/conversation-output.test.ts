@@ -207,3 +207,112 @@ test("a delegated contributor may answer in plain Markdown; coordinators and rev
   // Plain text from a contributor settles exactly like the text-only envelope.
   assert.deepEqual(readConversationWorkOutput("结论：选澜。", false), readConversationWorkOutput(JSON.stringify({ text: "结论：选澜。", disposition: "done", actions: [] }), false));
 });
+
+test("an exact DSML closing-tag tail after a complete envelope is ignored without repairing the envelope", async () => {
+  const { ResponseRepairRefusedError } = await import("../packages/runtime/src/conversations/output.js");
+  const delegate = { kind: "task.delegate", id: "d", ownerParticipantId: "p", title: "t", request: "r", dependsOn: [] };
+  const dispatch = JSON.stringify({ text: "安排", disposition: "continue", actions: [delegate] });
+  const tail = "</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>";
+  for (const raw of [dispatch + tail, dispatch + "\n" + tail + "\n", dispatch + tail.replaceAll("｜", "|")]) {
+    for (const required of [false, true]) {
+      const parsed = readConversationWorkOutput(raw, required);
+      assert.deepEqual(parsed.actions, [delegate], raw);
+      assert.equal(parsed.text, "安排", raw);
+    }
+  }
+  // Protocol-looking text inside the envelope text stays untouched.
+  const inline = JSON.stringify({ text: "原文" + tail, disposition: "done", actions: [] });
+  assert.equal(readConversationWorkOutput(inline, true).text, "原文" + tail);
+  // Incomplete, out-of-order, unknown or extra trailing markup is not stripped.
+  for (const raw of [
+    dispatch.slice(0, -1) + tail,
+    dispatch + "</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ calls>",
+    dispatch + "\n" + tail.split("\n").reverse().join("\n"),
+    dispatch + "\n</｜｜DSML｜｜ unknown>",
+    dispatch + tail.replace("calls>", "calls> x"),
+  ]) {
+    for (const required of [false, true]) assert.throws(() => readConversationWorkOutput(raw, required), raw);
+  }
+  // Trailing noise cannot whitelist an envelope whose bytes needed content repair.
+  const repaired = `{"text":"安排"，"disposition":"continue","actions":[${JSON.stringify(delegate)}]}`;
+  for (const required of [false, true]) assert.throws(() => readConversationWorkOutput(repaired + tail, required), (error: unknown) => error instanceof ResponseRepairRefusedError);
+  // Prose after an envelope still never runs actions.
+  for (const required of [false, true]) assert.throws(() => readConversationWorkOutput(dispatch + "\n以上", required));
+});
+
+test("duplicate keys are rejected in strict and nested envelopes", () => {
+  const delegate = { kind: "task.delegate", id: "d", ownerParticipantId: "p", title: "t", request: "r", dependsOn: [] };
+  const conflict = { text: "a", disposition: "continue", actions: [delegate] };
+  const top = JSON.stringify(conflict).replace('"text":"a"', '"text":"a","text":"b"');
+  const nested = JSON.stringify(conflict).replace('"ownerParticipantId":"p"', '"ownerParticipantId":"p","ownerParticipantId":"q"');
+  const escaped = JSON.stringify(conflict).replace('"disposition":"continue"', '"\\u0064isposition":"continue","disposition":"continue"');
+  for (const raw of [top, nested, escaped]) {
+    assert.throws(() => readConversationWorkOutput(raw, true), raw);
+    assert.throws(() => readConversationWorkOutput(raw, false), raw);
+  }
+});
+
+test("truncated envelopes with work fields are refused and keep a bounded display draft", async () => {
+  const { ResponseRepairRefusedError } = await import("../packages/runtime/src/conversations/output.js");
+  const { responseDiagnostic } = await import("../packages/runtime/src/conversations/response-diagnostic.js");
+  const truncated = `{"text":"已有结论，先安排核对。","disposition":"continue","actions":[{"kind":"task.delegate","id":"d","ownerParticipantId":"b","title":"核对样本","request":"核对"}，{"kind":"task.delegate","id":"e","ownerParticipantId":"c","title":"补充数据","request":"补充`;
+  for (const required of [false, true]) {
+    assert.throws(() => readConversationWorkOutput(truncated, required), (error: unknown) => {
+      assert.ok(error instanceof ResponseRepairRefusedError);
+      assert.equal(responseDiagnostic(error), "repairRefused");
+      assert.deepEqual(error.summary, { text: "已有结论，先安排核对。", actions: [{ title: "核对样本", ownerParticipantId: "b" }, { title: "补充数据", ownerParticipantId: "c" }], contextRead: false, review: false });
+      return true;
+    });
+  }
+  assert.throws(() => readConversationWorkOutput(`{"text":"需要历史","disposition":"continue","contextRead":{"latest":true},"actions":[`, false),
+    (error: unknown) => error instanceof ResponseRepairRefusedError && error.summary?.text === "需要历史" && error.summary.contextRead === true && error.summary.actions.length === 0);
+  // Prose that merely quotes an action fragment stays an ordinary plain-text reply.
+  assert.deepEqual(readConversationWorkOutput('示例："actions":[ 只作演示', false), { text: '示例："actions":[ 只作演示', disposition: "done", actions: [] });
+});
+
+test("a repaired envelope with a title or coordination recap is refused with its draft", async () => {
+  const { ResponseRepairRefusedError } = await import("../packages/runtime/src/conversations/output.js");
+  const delegate = { kind: "task.delegate", id: "d", ownerParticipantId: "p", title: "t", request: "r", dependsOn: [] };
+  const repaired = `{"text":"草稿正文","disposition":"done"，"actions":[${JSON.stringify(delegate)}],"coordinationSummary":"小结","contextRead":{"latest":true},"review":"pass","title":"标题"}`;
+  assert.throws(() => readConversationWorkOutput(repaired, true), (error: unknown) =>
+    error instanceof ResponseRepairRefusedError && error.summary?.text === "草稿正文" && error.summary.actions[0]?.title === "t"
+    && error.summary.actions[0]?.ownerParticipantId === "p" && error.summary.contextRead && error.summary.review);
+  assert.throws(() => readConversationWorkOutput(`{"text":"草稿"，"disposition":"done","actions":[],"title":"标题"}`, true),
+    (error: unknown) => error instanceof ResponseRepairRefusedError && error.summary?.text === "草稿" && error.summary.actions.length === 0);
+  assert.throws(() => readConversationWorkOutput(`{"text":"草稿"，"disposition":"done","actions":[],"coordinationSummary":"小结"}`, true, true),
+    (error: unknown) => error instanceof ResponseRepairRefusedError && error.summary?.text === "草稿");
+  assert.equal(readConversationWorkOutput(JSON.stringify({ text: "正文", disposition: "done", actions: [], coordinationSummary: "小结" }), false, true).text, "### 协作小结\n\n小结\n\n### 详细结论\n\n正文");
+});
+
+test("task.rework accepts an inert writes:false only for the matching explicitly read-only failed step", () => {
+  const rework = { kind: "task.rework", taskId: "d", ownerParticipantId: "b", expectedTaskRevision: 1, request: "redo", writes: false };
+  const raw = JSON.stringify({ text: "rework", disposition: "continue", actions: [rework] });
+  const context = { allowReadOnlyReworkWrites: (taskId: string, revision: unknown) => taskId === "d" && revision === 1 };
+  for (const required of [false, true]) assert.throws(() => readConversationWorkOutput(raw, required));
+  const parsed = readConversationWorkOutput(raw, true, false, context);
+  assert.deepEqual(parsed.actions, [{ kind: "task.rework", taskId: "d", ownerParticipantId: "b", expectedTaskRevision: 1, request: "redo" }]);
+  assert.equal(ConversationWorkOutputWithFilesSchema.safeParse({ text: "x", disposition: "continue", actions: [rework] }).success, false);
+  for (const bad of [{ ...rework, writes: true }, { ...rework, writes: "false" }, { ...rework, writes: null }, { ...rework, dependsOn: [] }, { ...rework, extra: 1 }]) {
+    assert.throws(() => readConversationWorkOutput(JSON.stringify({ text: "x", disposition: "continue", actions: [bad] }), true, false, context), JSON.stringify(bad));
+  }
+  for (const badContext of [undefined, { allowReadOnlyReworkWrites: () => false }]) {
+    assert.throws(() => readConversationWorkOutput(raw, true, false, badContext));
+  }
+  for (const action of [{ ...rework, expectedTaskRevision: 2 }, { ...rework, taskId: "other" }]) {
+    assert.throws(() => readConversationWorkOutput(JSON.stringify({ text: "x", disposition: "continue", actions: [action] }), true, false, context));
+  }
+  const delegate = { kind: "task.delegate", id: "n", ownerParticipantId: "b", title: "t", request: "r", dependsOn: [], writes: false };
+  assert.deepEqual(readConversationWorkOutput(JSON.stringify({ text: "x", disposition: "continue", actions: [delegate] }), true, false, context).actions, [delegate]);
+});
+
+test("a schema-invalid envelope keeps its bounded draft and reports extra action fields", async () => {
+  const { WorkOutputSchemaError } = await import("../packages/runtime/src/conversations/output.js");
+  const { responseDiagnostic } = await import("../packages/runtime/src/conversations/response-diagnostic.js");
+  const raw = JSON.stringify({ text: "处置草稿", disposition: "continue", actions: [{ kind: "task.rework", taskId: "d", ownerParticipantId: "b", request: "redo", expectedTaskRevision: 1, writes: false }] });
+  assert.throws(() => readConversationWorkOutput(raw, true), (error: unknown) => {
+    assert.ok(error instanceof WorkOutputSchemaError);
+    assert.equal(responseDiagnostic(error), "actionsExtra");
+    assert.deepEqual(error.summary, { text: "处置草稿", actions: [{ title: "返工 d", ownerParticipantId: "b" }], contextRead: false, review: false });
+    return true;
+  });
+});

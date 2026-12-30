@@ -68,12 +68,16 @@ export const ConversationExecutionSchema = z.strictObject({
     failureCode: z.string().max(80).optional(),
     /** The coordinator was already given this failure to dispose of; never ask twice. */
     dispositioned: z.boolean().optional(),
+    /** One automatic reattempt was already granted to this step for a transient unspawned failure. */
+    autoRetryUsed: z.boolean().optional(),
     /** The coordinator took this failed step over; the one narrow exception to "never delegate to yourself". */
     takenOverBy: Id.optional(),
     /** false: a read-only step that may run alongside others; absent or true writes and takes the workspace in turn. */
     writes: z.boolean().optional(),
   })).max(32),
   retryMessageId: Id.optional(), resultMessageId: Id.nullable(), closingMessageId: Id.nullable(),
+  /** The one bounded automatic retry issued after this disposition reply failed format validation. */
+  dispositionCorrectionUsed: z.boolean().optional(),
   /** The one original-round turn that hands failed steps back to the coordinator before closing. */
   dispositionMessageId: Id.optional(),
   nonParticipation: z.array(z.strictObject({ participantId: Id, reason: z.string().min(1).max(500), sourceMessageId: Id,

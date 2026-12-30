@@ -18,6 +18,7 @@ export const CURRENT_PACKET_SCHEMA_VERSION = 2 as const;
 export const SUPPORTED_PACKET_SCHEMA_VERSIONS = [CURRENT_PACKET_SCHEMA_VERSION] as const;
 export const WORKFLOW_RECIPE_SCHEMA_VERSION = 1 as const;
 export * from "./workflows.js";
+export * from "./stage-result.js";
 
 export function assertSupportedSchemaVersion(
   version: unknown,
@@ -307,13 +308,23 @@ export const ActivitySummaryContentSchema = z
   .strict();
 export type ActivitySummaryContent = z.infer<typeof ActivitySummaryContentSchema>;
 
+export const SummaryOriginSchema = z.enum(["producer", "runtime", "caller", "aggregator"]);
+export type SummaryOrigin = z.infer<typeof SummaryOriginSchema>;
+
+export const SummaryStatusSchema = z.enum(["completed", "failed", "timed_out", "partial", "not_run"]);
+export type SummaryStatus = z.infer<typeof SummaryStatusSchema>;
+
 export const ActivitySummarySchema = z
   .object({
     version: z.literal(1),
     task: z.string().trim().min(1).max(100),
     outcome: z.string().trim().min(1).max(300),
     process: z.string().trim().max(200).optional(),
-    source: z.enum(["decider", "caller"]),
+    source: z.enum(["decider", "caller", "runtime"]),
+    origin: SummaryOriginSchema.optional(),
+    status: SummaryStatusSchema.optional(),
+    lane_id: NonEmptyStringSchema.optional(),
+    attempt: z.number().int().positive().optional(),
     generated_at: NonEmptyStringSchema,
     source_ref: NonEmptyStringSchema.nullable(),
     node_id: NonEmptyStringSchema.optional(),
@@ -329,6 +340,10 @@ export const StageSummarySchema = z
     outcome: z.string().trim().min(1).max(300),
     process: z.string().trim().max(200).optional(),
     source: z.literal("stage"),
+    origin: SummaryOriginSchema.optional(),
+    status: SummaryStatusSchema.optional(),
+    lane_id: NonEmptyStringSchema.optional(),
+    attempt: z.number().int().positive().optional(),
     generated_at: NonEmptyStringSchema,
     source_ref: NonEmptyStringSchema.nullable(),
     node_id: NonEmptyStringSchema,
@@ -418,6 +433,7 @@ export const PacketStatusSchema = z
     summary: ActivitySummarySchema.optional(),
     summary_warning: z.string().optional(),
     stage_summaries: z.record(z.string(), z.array(StageSummarySchema)).optional(),
+    stage_results: z.record(z.string(), StageSummarySchema).optional(),
     stage_summary_warnings: z.record(z.string(), z.string()).optional(),
     stage_lane_modes: z.record(z.string(), z.record(z.string(), z.enum(["read", "write"]))).optional(),
   })
@@ -497,6 +513,21 @@ export const PacketStatusSchema = z
           });
         }
       });
+    }
+    for (const [stageId, summary] of Object.entries(status.stage_results ?? {})) {
+      if (!validStageIds.has(stageId)) {
+        ctx.addIssue({
+          code: "custom",
+          message: `stage_results contains unknown stage: ${stageId}`,
+          path: ["stage_results", stageId],
+        });
+      } else if (summary.node_id !== stageId) {
+        ctx.addIssue({
+          code: "custom",
+          message: `stage result node_id must match its stage key: ${stageId}`,
+          path: ["stage_results", stageId, "node_id"],
+        });
+      }
     }
     for (const stageId of Object.keys(status.stage_summary_warnings ?? {})) {
       if (!validStageIds.has(stageId)) {

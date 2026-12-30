@@ -268,7 +268,20 @@ test("validates optional stage summaries and warnings against stage node ids", (
   writeFileSync(
     path.join(runDir, "status.json"),
     `${JSON.stringify(currentPacketStatus({
-      stage_summaries: { plan: [summary] },
+      summary: {
+        version: 1,
+        task: "t",
+        outcome: "fail",
+        source: "runtime",
+        origin: "runtime",
+        status: "failed",
+        lane_id: "review:a-1",
+        attempt: 1,
+        generated_at: "2026-12-29T00:00:00.000Z",
+        source_ref: null,
+      },
+      stage_summaries: { plan: [{ ...summary, origin: "runtime", status: "failed", lane_id: "plan:planner", attempt: 1 }] },
+      stage_results: { plan: { ...summary, agent_id: undefined, origin: "runtime", status: "partial", lane_id: undefined, attempt: undefined } },
       stage_summary_warnings: { plan: "none yet" },
     }), null, 2)}\n`,
   );
@@ -281,6 +294,10 @@ test("validates optional stage summaries and warnings against stage node ids", (
         plan: [{ ...summary, node_id: "review" }],
         missing: [summary],
       },
+      stage_results: {
+        plan: { ...summary, node_id: "review" },
+        missing: summary,
+      },
       stage_summary_warnings: { ghost: "warning" },
     }), null, 2)}\n`,
   );
@@ -289,6 +306,8 @@ test("validates optional stage summaries and warnings against stage node ids", (
   const errors = invalid.errors.join("\n");
   assert.match(errors, /stage_summaries contains unknown stage: missing/);
   assert.match(errors, /stage summary node_id must match its stage key: plan/);
+  assert.match(errors, /stage_results contains unknown stage: missing/);
+  assert.match(errors, /stage result node_id must match its stage key: plan/);
   assert.match(errors, /stage_summary_warnings contains unknown stage: ghost/);
 });
 

@@ -185,13 +185,14 @@ export function buildStagePrompt(
   }
   const multiAgent = stageAgents(status, node.id).length > 1;
   if (node.type === "decide") {
-    if (!multiAgent) {
-      sections.push(
-        decisionSummaryContractSection(stageSummaryArtifactFile(runDir, status, node, agentId, options.outputPath)),
-        "",
-      );
-    }
-  } else if (!(node.type === "plan" && multiAgent)) {
+    sections.push(
+      decisionSummaryContractSection(
+        stageSummaryArtifactFile(runDir, status, node, agentId, options.outputPath),
+        { member: multiAgent },
+      ),
+      "",
+    );
+  } else {
     sections.push(
       stageSummaryContractSection(stageSummaryArtifactFile(runDir, status, node, agentId, options.outputPath), { readOnly: options.readOnly }),
       "",
@@ -298,7 +299,11 @@ function stageSummaryArtifactFile(
   return stageArtifactFile(status, node.id);
 }
 
-export function decisionSummaryContractSection(artifactFile: string): string {
+export function decisionSummaryContractSection(artifactFile: string, options: { member?: boolean } = {}): string {
+  const subject = options.member ? "this decision lane" : "this run";
+  const outcome = options.member
+    ? "this member's recommendation or conclusion, not a raw excerpt"
+    : "the final decision or result, not a raw excerpt";
   return [
     "## Decision Summary Contract",
     "",
@@ -308,8 +313,8 @@ export function decisionSummaryContractSection(artifactFile: string): string {
     '{"task":"...","outcome":"...","process":"..."}',
     "```",
     "",
-    "- `task` (required, 1-100 characters): what this run was asked to do.",
-    "- `outcome` (required, 1-300 characters): the final decision or result, not a raw excerpt.",
+    `- \`task\` (required, 1-100 characters): what ${subject} was asked to do.`,
+    `- \`outcome\` (required, 1-300 characters): ${outcome}.`,
     "- `process` (optional, 1-200 characters): key verification, review, or retry facts.",
     "- Use the request's language. Include no extra fields and no text after the closing fence.",
     "- The artifact must contain exactly one `agentmesh-summary` block.",

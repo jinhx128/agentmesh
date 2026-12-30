@@ -1,18 +1,18 @@
 import { useId, type ReactNode } from "react";
 import { ChevronIcon } from "./WorkspaceIcons.js";
 import type { ConversationToolCall } from "@agentmesh/sdk";
-import type { RoundActivityEntry } from "./round-activity.js";
+import type { RoundActivityEntry, RoundActivityTool } from "./round-activity.js";
 
 const toolKinds: Record<ConversationToolCall["kind"], string> = { command: "命令", edit: "修改", read: "读取", search: "搜索", web: "联网", other: "工具" };
-const toolStates: Partial<Record<ConversationToolCall["status"], string>> = { failed: "失败", denied: "被拒绝" };
+const toolStates: Partial<Record<NonNullable<ConversationToolCall["status"]>, string>> = { failed: "失败", denied: "被拒绝" };
 const TOOLS_SHOWN = 12;
 
 /** The tools a member used in one call; long runs show the first few and a count. */
-function ToolCalls({ tools }: { tools: ConversationToolCall[] }) {
+function ToolCalls({ tools }: { tools: RoundActivityTool[] }) {
   const shown = tools.slice(0, TOOLS_SHOWN);
   return <ul className="round-activity-tools" aria-label="使用的工具">{shown.map((tool, index) => <li key={index} data-status={tool.status}>
     <span className="round-activity-tool-kind">{toolKinds[tool.kind]}</span><code title={tool.detail ? `${tool.title}\n${tool.detail}` : tool.title}>{tool.title}</code>
-    {toolStates[tool.status] && <span className="round-activity-tool-state">{toolStates[tool.status]}</span>}
+    {tool.status && toolStates[tool.status] && <span className="round-activity-tool-state">{toolStates[tool.status]}</span>}
   </li>)}{tools.length > shown.length && <li className="round-activity-tools-more">还有 {tools.length - shown.length} 项</li>}</ul>;
 }
 

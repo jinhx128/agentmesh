@@ -458,7 +458,7 @@ Call record 包含 prompt、output、stderr、exit code、timing 和结果处理
 结果时调用 `agentmesh calls mark`；同一 `--comparison-group` 的多个结果最终
 通过 `agentmesh calls select` 选择。调用成功本身不等于结果被采用。
 `calls mark/select` 可传 `--summary-file <path>` 提交只含 `task`、`outcome`、`process`
-的纯 JSON，用于 Studio「调用概览」；非法摘要只写入 `summary_warning`，不阻止状态更新。
+的纯 JSON，用于 Studio「调用概览」；非法摘要只写入 `summary_warning`，不阻止状态更新，终端 Call 在摘要缺失或非法时使用运行时兜底概览。
 `rejected` 保留摘要并标记「未采纳」，被 `select` 替换的旧调用会清除旧摘要。
 
 截图或文件路径不可靠时，可先从 stdin 导入有效期 1 小时、绑定当前工作空间的附件句柄，
@@ -587,12 +587,12 @@ AgentMesh 不读取 provider token、cookie、keychain、登录态或私有 sess
 
 - `request.md`：原始任务。
 - `context.md`：输入上下文、MCP 资源、项目事实、corrections 和 provenance。
-- `status.json`：workflow、stage、assignment、attempt、timeout、fallback、release verdict，以及最终 decide 写入的结构化 `summary`（或 `summary_warning`）。
+- `status.json`：workflow、stage、assignment、attempt、timeout、fallback、release verdict，以及最终 decide 写入的结构化 `summary`、阶段摘要与 `stage_results`（缺失或非法时附 `summary_warning` 等诊断并生成运行时兜底摘要）。
 - `events.jsonl`：append-only 事件流。
 - `artifacts.toml`：stage artifacts 的索引。
 - `plan.md`、`handoff.md`、`findings.md`、`decision.md`、`release-summary.md` 等 stage 输出。
 
-最终 `decide` 阶段需在 `decision.md`（重复节点为 `decision_2.md`）最末尾附带唯一的 `agentmesh-summary` fenced JSON 块，只含 `task`、`outcome` 和可选的 `process`；runtime 在阶段完成后解析并写入 `status.json.summary`。缺失、重复或非法摘要只记录 `summary_warning`，不阻断阶段完成，也不新增 `artifacts.toml` 条目。
+最终 `decide` 阶段需在 `decision.md`（重复节点为 `decision_2.md`）中包含唯一的 `agentmesh-summary` fenced JSON 块，只含 `task`、`outcome` 和可选的 `process`；runtime 在阶段完成后解析并写入 `status.json.summary`。超长字段自动截断，未知字段忽略；缺失、重复或非法摘要会记录诊断并生成运行时兜底摘要，不阻断阶段完成，也不新增 `artifacts.toml` 条目。
 
 Packet 是本地事实来源。Studio、CLI status、release summary 和 read SDK 都读同一套文件。
 

@@ -97,7 +97,7 @@ export function defaultWorkspaceId(workspaces: WorkspaceMeta[]): string {
   return workspaces[0]?.id ?? "";
 }
 export interface ToolOption { id: string; name: string; found: boolean; supported: boolean; version: string; diagnostic?: string; unsupportedReason?: string }
-export interface ToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; modelReasoningEfforts?: Record<string, string[]>; diagnostic?: string; diagnosticCode?: string }
+export interface ToolModels { toolId: string; models: string[]; reasoningEfforts: string[]; modelReasoningEfforts?: Record<string, string[]>; modelLabels?: Record<string, string>; diagnostic?: string; diagnosticCode?: string }
 
 export function memberReasoningEfforts(catalog: ToolModels | undefined, model: string): string[] {
   if (!model) return ["none"];

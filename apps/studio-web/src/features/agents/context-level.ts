@@ -30,9 +30,9 @@ export function contextLevelOptions(adapter: string, surface: ContextLevelSurfac
   return supportedContextLevels(adapter, surface).map(value => ({ value, label: CONTEXT_LEVEL_META[value].label }));
 }
 
-/** Keeps a selection valid when the adapter changes, making any automatic change visible in the field. */
+/** Keeps a selection valid when the adapter changes, making any automatic change visible in the field. New members default to 仅保留技能 when supported. */
 export function contextLevelForAdapter(value: ContextLevel | undefined, adapter: string, surface: ContextLevelSurface): ContextLevel {
   const supported = supportedContextLevels(adapter, surface);
   if (value && supported.includes(value)) return value;
-  return supported[0] ?? "full";
+  return supported.includes("skills") ? "skills" : supported[0] ?? "full";
 }

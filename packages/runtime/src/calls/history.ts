@@ -12,12 +12,12 @@ import path from "node:path";
 import { activityAuthority, callsDirectory } from "../packet/location.js";
 
 import {
-  ActivitySummaryContentSchema,
   type ActivitySummary,
   type ContextLevel,
+  type SummaryStatus,
 } from "@agentmesh/core";
 import type { AgentCallResult } from "../adapters.js";
-import { boundSummaryWarning, buildActivitySummary } from "../summary.js";
+import { boundSummaryWarning, buildActivitySummary, normalizeSummaryContent } from "../summary.js";
 import { formatLocalTimestamp, reserveTimestampedId } from "../generated-id.js";
 import { writeFileAtomic } from "../packet/io.js";
 import { resolveDisplayTitle } from "../display-title.js";
@@ -301,8 +301,55 @@ export function completeCallRecord(
     tokens_in: usableInputTotal(input.result?.usage ?? input.usage ?? created.record.usage) ?? null,
     tokens_out: usableOutputTotal(input.result?.usage ?? input.usage ?? created.record.usage) ?? null,
   };
+  record.summary = runtimeCallSummary(record, completedAt);
   writeCallRecord(created.callDir, record);
   return record;
+}
+
+function runtimeCallSummary(record: DirectCallRecord, generatedAt: string): ActivitySummary {
+  const agent = record.agent_id ?? record.adapter;
+  const task = clipSummaryText(record.title?.trim() || `调用 ${agent || record.id}`, 100);
+  let outcome: string;
+  if (record.status === "success") {
+    outcome = "已完成，详见输出";
+  } else if (record.status === "stale") {
+    outcome = "未产出：执行中断（心跳超时）";
+  } else if (record.status === "timeout") {
+    outcome = "未产出：执行超时";
+  } else if (record.status === "aborted" || record.error_kind === "user_aborted") {
+    outcome = "未产出：执行中止";
+  } else if (typeof record.exit_code === "number") {
+    outcome = `未产出：退出码 ${record.exit_code}`;
+  } else if (record.error_kind !== "none") {
+    outcome = `未产出：执行失败（${record.error_kind}）`;
+  } else {
+    outcome = "未产出：执行失败";
+  }
+  const facts: string[] = [];
+  if (record.status === "stale") {
+    facts.push("超过 2 小时无心跳更新");
+  }
+  if (typeof record.duration_ms === "number" && Number.isFinite(record.duration_ms) && record.duration_ms >= 0) {
+    facts.push(`耗时 ${record.duration_ms < 1000 ? `${Math.round(record.duration_ms)}ms` : `${(record.duration_ms / 1000).toFixed(1)}s`}`);
+  }
+  if (typeof record.exit_code === "number") {
+    facts.push(`退出码 ${record.exit_code}`);
+  }
+  if (record.error_kind !== "none") {
+    facts.push(`错误类型 ${record.error_kind}`);
+  }
+  const process = facts.length ? clipSummaryText(facts.join("，"), 200) : undefined;
+  return buildActivitySummary({
+    task,
+    outcome: clipSummaryText(outcome, 300),
+    ...(process ? { process } : {}),
+  }, {
+    source: "runtime",
+    origin: "runtime",
+    status: callSummaryStatus(record.status),
+    sourceRef: null,
+    generatedAt,
+  });
 }
 
 function usableInputTotal(usage: CallUsage | null | undefined): number | undefined {
@@ -318,7 +365,11 @@ export function readCallRecord(callDir: string): DirectCallRecord {
     path.join(callDir, "call.json"),
   );
   if (record.status === "running" && isStale(record.heartbeat_at)) {
-    return { ...record, status: "stale" };
+    const stale: DirectCallRecord = { ...record, status: "stale" };
+    if (!stale.summary) {
+      stale.summary = runtimeCallSummary(stale, stale.heartbeat_at || stale.created_at || new Date().toISOString());
+    }
+    return stale;
   }
   return record;
 }
@@ -438,24 +489,34 @@ function applyCallSummary(
 ): DirectCallRecord {
   const updated = { ...record };
   if (input.summaryContent !== undefined) {
-    const parsed = ActivitySummaryContentSchema.safeParse(input.summaryContent);
-    if (parsed.success) {
-      updated.summary = buildActivitySummary(parsed.data, {
+    const parsed = normalizeSummaryContent(input.summaryContent);
+    if (parsed.content) {
+      updated.summary = buildActivitySummary(parsed.content, {
         source: "caller",
+        origin: "caller",
+        status: callSummaryStatus(record.status),
         sourceRef: record.output_ref?.path ?? record.output_path ?? null,
         generatedAt,
       });
       delete updated.summary_warning;
     } else {
-      delete updated.summary;
-      const detail = parsed.error.issues.map((issue) => `${issue.path.join(".") || "summary"} ${issue.message}`).join("; ");
-      updated.summary_warning = boundSummaryWarning(`invalid summary: ${detail}`);
+      if (record.status === "running") delete updated.summary;
+      else updated.summary = runtimeCallSummary(record, generatedAt);
+      updated.summary_warning = boundSummaryWarning(parsed.warning ?? "invalid summary");
     }
   } else if (input.summaryWarning) {
-    delete updated.summary;
+    if (record.status === "running") delete updated.summary;
+    else updated.summary = runtimeCallSummary(record, generatedAt);
     updated.summary_warning = boundSummaryWarning(input.summaryWarning);
   }
   return updated;
+}
+
+function callSummaryStatus(status: CallRecordStatus): SummaryStatus {
+  if (status === "success") return "completed";
+  if (status === "timeout") return "timed_out";
+  if (status === "running") return "not_run";
+  return "failed";
 }
 
 function validateResultInput(input: { updatedByEntrypoint: string; reason?: string }): void {
@@ -590,6 +651,14 @@ function workspaceFromCallDir(callDir: string): string {
 
 function fileSha256(filePath: string): string {
   return `sha256:${createHash("sha256").update(readFileSync(filePath)).digest("hex")}`;
+}
+
+function clipSummaryText(value: string, max: number): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= max) {
+    return trimmed;
+  }
+  return `${trimmed.slice(0, Math.max(0, max - 1))}…`;
 }
 
 function boundedSummary(value: string): string {

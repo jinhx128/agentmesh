@@ -793,3 +793,168 @@ test("conversation coordination execution scenarios (part 3)", groupedScenarios(
   } finally { await executor.stop(); }
 })],
 ]));
+
+test("a round whose members all finished but closing summary failed retries only the coordinator summary", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId, ["a", "b"]);
+  const read = () => api.store.read(value.workspaceId, value.id);
+  const calls: string[] = [];
+  let closingFailed = false;
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.participantId);
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b")]);
+    if (turn.delegationId) return done("b finding");
+    if (!closingFailed) {
+      closingFailed = true;
+      return { ...done(""), state: "failed", code: "PROVIDER_RESPONSE_INVALID" };
+    }
+    return done("final summary");
+  } });
+  try {
+    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
+    const failed = read().executions![0];
+    assert.equal(failed.state, "failed");
+    assert.deepEqual(failed.delegations.map(d => d.state), ["done"]);
+    const closing = read().transport!.messages.find(m => m.id === failed.closingMessageId)!;
+    assert.equal(closing.status, "failed");
+    assert.deepEqual(calls, ["a", "b", "a"]);
+    const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: failed.id }, "retry-summary", read().revision);
+    const message = read().transport!.messages.find(m => m.id === retry.messageId)!;
+    assert.match(message.text, /重新生成最终汇总/);
+    assert.deepEqual(message.addressedParticipantIds, ["a"]);
+    assert.deepEqual(message.effectiveParticipantIds, ["a"]);
+    for (let i = 0; i < 4; i++) { await executor.tick(); await executor.idle(); }
+    assert.deepEqual(calls, ["a", "b", "a", "a"], "only the coordinator runs again; finished members are not re-run");
+    const completed = read().executions!.find(e => e.rootMessageId === retry.messageId)!;
+    assert.equal(completed.state, "completed");
+    assert.equal(read().transport!.messages.find(m => m.id === completed.resultMessageId)!.text, "final summary");
+  } finally { await executor.stop(); }
+}));
+
+test("an invalid coordinator disposition reply gets one bounded correction inside the same round", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId, ["a", "b"]);
+  const read = () => api.store.read(value.workspaceId, value.id);
+  const calls: Array<{ participant: string; message: string; step?: string; text: string }> = [];
+  let reworkRequested = false;
+  const executor = new ConversationExecutor(api, { async run({ turn, context }) {
+    const text = context.messages.find(m => m.id === turn.messageId)?.text ?? "";
+    calls.push({ participant: turn.participantId, message: turn.messageId, ...(turn.delegationId ? { step: turn.delegationId } : {}), text });
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b")]);
+    if (turn.delegationId) return reworkRequested ? done("redo result") : { ...done(""), state: "failed" as const, code: "PROVIDER_PREPARE_FAILED", unspawned: true, startedAt: null };
+    if (text.startsWith("以下步骤失败")) return { ...done(""), state: "failed" as const, code: "PROVIDER_RESPONSE_INVALID" };
+    if (text.includes("上一条处置回复未通过格式校验")) {
+      reworkRequested = true;
+      return done("rework", [{ kind: "task.rework", taskId: "b", ownerParticipantId: "b", request: "redo", expectedTaskRevision: 1 }]);
+    }
+    return done("final summary");
+  } });
+  try {
+    for (let i = 0; i < 12; i++) { await executor.tick(); await executor.idle(); }
+    const stored = read(), execution = stored.executions![0];
+    assert.equal(execution.state, "completed");
+    assert.equal(execution.dispositionCorrectionUsed, true);
+    const correction = stored.transport!.messages.find(m => m.id === execution.dispositionMessageId)!;
+    assert.match(correction.text, /上一条处置回复未通过格式校验/);
+    assert.match(correction.text, /task\.rework 只接受/);
+    assert.deepEqual(correction.addressedParticipantIds, ["a"]);
+    assert.equal(stored.transport!.messages.find(m => m.text.startsWith("以下步骤失败"))!.status, "failed");
+    const coordinatorCalls = calls.filter(call => call.participant === "a").map(call => call.text);
+    assert.equal(coordinatorCalls.filter(text => text.startsWith("以下步骤失败")).length, 1);
+    assert.equal(coordinatorCalls.filter(text => text.includes("上一条处置回复未通过格式校验")).length, 1);
+    assert.equal(coordinatorCalls.filter(text => text.startsWith("根据这条请求")).length, 1);
+    assert.equal(stored.transport!.messages.find(m => m.id === execution.resultMessageId)!.text, "final summary");
+  } finally { await executor.stop(); }
+}));
+
+test("a second invalid disposition reply ends the round without another correction", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId, ["a", "b"]);
+  const read = () => api.store.read(value.workspaceId, value.id);
+  const calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn, context }) {
+    const text = context.messages.find(m => m.id === turn.messageId)?.text ?? "";
+    calls.push(turn.participantId);
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b")]);
+    if (turn.delegationId) return { ...done(""), state: "failed" as const, code: "PROVIDER_PREPARE_FAILED", unspawned: true, startedAt: null };
+    return { ...done(""), state: "failed" as const, code: "PROVIDER_RESPONSE_INVALID" };
+  } });
+  try {
+    for (let i = 0; i < 10; i++) { await executor.tick(); await executor.idle(); }
+    const stored = read(), execution = stored.executions![0];
+    assert.equal(execution.state, "failed");
+    assert.equal(execution.dispositionCorrectionUsed, true);
+    assert.equal(execution.closingMessageId, null);
+    const dispositions = stored.transport!.messages.filter(m => m.executionId === execution.id && !m.delegationId && m.text.startsWith("以下步骤失败") || m.text.includes("上一条处置回复未通过格式校验"));
+    assert.equal(dispositions.length, 2);
+    assert.ok(dispositions.every(message => message.status === "failed"));
+    assert.equal(dispositions.filter(message => message.text.includes("上一条处置回复未通过格式校验")).length, 1);
+    assert.deepEqual(calls, ["a", "b", "a", "a"]);
+  } finally { await executor.stop(); }
+}));
+
+test("a classified transient unspawned step is reattempted once before any disposition turn", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId, ["a", "b"]);
+  const read = () => api.store.read(value.workspaceId, value.id);
+  const calls: string[] = [];
+  let memberCalls = 0;
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.participantId);
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b")]);
+    if (turn.delegationId) {
+      memberCalls++;
+      if (memberCalls === 1) return { ...done(""), state: "failed" as const, code: "PROVIDER_PREPARE_FAILED", unspawned: true, startedAt: null, retryable: true };
+      return done("b result");
+    }
+    return done("final summary");
+  } });
+  try {
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    const stored = read(), execution = stored.executions![0];
+    assert.equal(execution.state, "completed");
+    assert.equal(execution.delegations[0].autoRetryUsed, true);
+    assert.ok(!stored.transport!.messages.some(m => m.text.startsWith("以下步骤失败")));
+    assert.deepEqual(calls, ["a", "b", "b", "a"]);
+    const attempts = stored.transport!.messages.filter(m => m.delegationId === "b").flatMap(m => m.attempts ?? []);
+    assert.equal(attempts[0].retryable, true);
+    assert.equal(attempts[1].state, "succeeded");
+  } finally { await executor.stop(); }
+}));
+
+test("a failed disposition retry reactivates the same execution without re-running finished steps", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId, ["a", "b"]);
+  const read = () => api.store.read(value.workspaceId, value.id);
+  const calls: string[] = [];
+  let memberCalls = 0;
+  const executor = new ConversationExecutor(api, { async run({ turn, context }) {
+    const text = context.messages.find(m => m.id === turn.messageId)?.text ?? "";
+    calls.push(turn.participantId);
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b")]);
+    if (turn.delegationId) {
+      memberCalls++;
+      return memberCalls === 1 ? { ...done(""), state: "failed" as const, code: "PROVIDER_PREPARE_FAILED", unspawned: true, startedAt: null } : done("b result");
+    }
+    if (text.startsWith("以下步骤失败") || text.includes("上一条处置回复未通过格式校验")) return { ...done(""), state: "failed" as const, code: "PROVIDER_RESPONSE_INVALID" };
+    if (text.startsWith("请重试处置")) return done("rework", [{ kind: "task.rework", taskId: "b", ownerParticipantId: "b", request: "redo", expectedTaskRevision: 1 }]);
+    return done("final summary");
+  } });
+  try {
+    for (let i = 0; i < 10; i++) { await executor.tick(); await executor.idle(); }
+    const failed = read().executions![0];
+    assert.equal(failed.state, "failed");
+    assert.equal(failed.dispositionCorrectionUsed, true);
+    const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: failed.id }, "retry-disposition", read().revision);
+    const afterCommand = read();
+    assert.equal(afterCommand.executions!.length, 1);
+    assert.equal(afterCommand.executions![0].state, "active");
+    assert.equal(afterCommand.executions![0].dispositionMessageId, retry.messageId);
+    assert.equal(afterCommand.executions![0].retryMessageId, undefined);
+    assert.equal(afterCommand.executions![0].dispositionCorrectionUsed, false);
+    const retryMessage = afterCommand.transport!.messages.find(m => m.id === retry.messageId)!;
+    assert.match(retryMessage.text, /请重试处置以下失败步骤/);
+    assert.deepEqual(retryMessage.addressedParticipantIds, ["a"]);
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    const stored = read(), completed = stored.executions![0];
+    assert.equal(completed.state, "completed");
+    assert.equal(memberCalls, 2, "the failed member runs once more only after the disposition reworks it");
+    assert.equal(calls.filter(participant => participant === "a").length, 5, "root, failed disposition, failed correction, manual retry disposition, closing");
+    assert.equal(stored.transport!.messages.find(m => m.id === completed.resultMessageId)!.text, "final summary");
+  } finally { await executor.stop(); }
+}));

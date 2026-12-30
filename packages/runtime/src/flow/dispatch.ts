@@ -66,6 +66,7 @@ import {
 } from "../review/artifacts.js";
 import { refreshReleaseEvidenceSummary } from "../release/check.js";
 import {
+  boundSummaryWarning,
   buildActivitySummary,
   buildStageSummary,
   extractDecisionSummary,
@@ -136,6 +137,20 @@ interface StageAgentAttemptResult {
   stderr?: string;
   timedOut?: boolean;
   success: boolean;
+}
+
+interface StageFailureDetail {
+  agent: string;
+  actualAgent?: string;
+  exitCode?: number;
+  timedOut?: boolean;
+  errorKind?: string;
+}
+
+interface StageFailureSummaryContext {
+  succeededAgents?: string[];
+  failures?: StageFailureDetail[];
+  synthesisFailure?: StageFailureDetail;
 }
 
 export function attachStageArtifact(
@@ -335,7 +350,8 @@ async function dispatchOneStage(
     const results = await dispatchFanoutAgents(runDir, status, node.id, agents, options, cwd);
     assertInvocationActive();
     const failures = fanoutFailures(results);
-    for (const result of fanoutSuccesses(results)) {
+    const successes = fanoutSuccesses(results);
+    for (const result of successes) {
       if (!result.reused) {
         recordStageOutput(runDir, status, node.id, result.agent, result.outputPath, true);
       }
@@ -351,17 +367,29 @@ async function dispatchOneStage(
     }
     if (failures.length > 0) {
       const failure = failures[0];
-      failStage(runDir, node.id, failure.agent, failure.exitCode, failure.timedOut);
+      failStage(runDir, node.id, failure.agent, failure.exitCode, failure.timedOut, {
+        succeededAgents: successes.map((result) => result.agent),
+        failures: failures.map((result) => ({
+          agent: result.agent,
+          actualAgent: result.actualAgent,
+          exitCode: result.exitCode,
+          timedOut: result.timedOut,
+          errorKind: result.errorKind,
+        })),
+      });
       throw fanoutFailureError(node.id, failure);
     }
     if (requiresFanoutSynthesis(node.type)) {
       await synthesizeFanoutStage(runDir, status, node.id, agents, options, cwd);
     }
+    const aggregateSummary = node.type === "review" || node.type === "verify"
+      ? await synthesizeFanoutStageSummary(runDir, status, node.id, agents, options, cwd)
+      : undefined;
     if (node.type === "decide") {
       updateReleaseVerdict(runDir, node.id, readOptional(canonicalStageOutputPath(runDir, status, node.id)));
     }
     assertInvocationActive();
-    completeStage(runDir, node.id, agents.join(","));
+    completeStage(runDir, node.id, agents.join(","), undefined, aggregateSummary);
     return;
   }
   for (const agent of agents) {
@@ -392,7 +420,15 @@ async function dispatchOneStage(
       if (node.type === "review") {
         recordReviewAgentFailure(runDir, agent, result.exitCode, node);
       }
-      failStage(runDir, node.id, result.actualAgent, result.exitCode, result.timedOut);
+      failStage(runDir, node.id, result.actualAgent, result.exitCode, result.timedOut, {
+        failures: [{
+          agent,
+          actualAgent: result.actualAgent,
+          exitCode: result.exitCode,
+          timedOut: result.timedOut,
+          errorKind: result.errorKind,
+        }],
+      });
       throw stageAttemptFailureError(node.id, result);
     }
     recordStageOutput(runDir, status, node.id, result.actualAgent, outputPath, isFanout);
@@ -438,6 +474,7 @@ function completeStage(
   stage: string,
   agent: string,
   attached?: { content: string; artifactPath: string; agent: string },
+  aggregate?: { summary?: StageSummary; warning?: string },
 ): void {
   const status = loadStatus(runDir);
   assertRequiredEvidence(status, stage, runDir);
@@ -462,6 +499,9 @@ function completeStage(
     [stage]: timing,
   };
   setStageStatus(status, stage, "completed");
+  if (status.summary?.origin === "runtime") {
+    delete status.summary;
+  }
   const nextStage = firstIncompleteStage(status);
   if (nextStage) {
     setRunWaitingForStage(status, nextStage);
@@ -475,22 +515,140 @@ function completeStage(
     const parsed = extractDecisionSummary(decisionContent);
     if (parsed.content) {
       const producer = agent.split(",")[0]?.trim();
+      const producerAttempt = producer ? completedAttempt(status, node.id, producer) : undefined;
       status.summary = buildActivitySummary(parsed.content, {
         source: "decider",
+        origin: "producer",
+        status: "completed",
+        ...(producerAttempt ? { laneId: producerAttempt.lane_id, attempt: producerAttempt.attempt } : {}),
         sourceRef,
         nodeId: node.id,
-        agentId: producer ? completedAttemptAgent(status, node.id, producer) ?? producer : null,
+        agentId: producer ? producerAttempt?.actual_agent ?? producer : null,
         generatedAt: now,
       });
       delete status.summary_warning;
     } else {
-      delete status.summary;
-      status.summary_warning = parsed.warning;
+      const warning = parsed.warning ?? "invalid decision summary";
+      const producer = agent.split(",")[0]?.trim();
+      const producerAttempt = producer ? completedAttempt(status, node.id, producer) : undefined;
+      const requestTask = readOptional(path.join(runDir, "request.md"))
+        .replace(/^# Request\s*/, "")
+        .trim();
+      const duration = runtimeDurationText(timing.duration_ms);
+      status.summary = buildActivitySummary({
+        task: clipSummaryText(requestTask || status.title || runtimeStageTask(node), 100) || "运行任务",
+        outcome: clipSummaryText(decisionContent.trim() ? "已完成，详见决策产物" : "已完成", 300),
+        process: clipSummaryText(`最终 ${node.id} 阶段已完成${duration ? `，耗时 ${duration}` : ""}`, 200),
+      }, {
+        source: "runtime",
+        origin: "runtime",
+        status: "completed",
+        ...(producerAttempt ? { laneId: producerAttempt.lane_id, attempt: producerAttempt.attempt } : {}),
+        sourceRef: null,
+        nodeId: node.id,
+        agentId: producer ? producerAttempt?.actual_agent ?? producer : null,
+        generatedAt: now,
+      });
+      status.summary_warning = boundSummaryWarning(warning);
     }
   }
-  recordStageSummaries(runDir, status, node, agent, now, attached);
+  const recordedAggregate = recordStageSummaries(runDir, status, node, agent, now, attached);
+  const aggregateAttempt = aggregate?.warning && !aggregate.summary && !recordedAggregate
+    ? latestLaneAttempt(status, node.id, `${node.id}:stage-summary`)
+    : undefined;
+  const resolvedAggregate = aggregate?.summary
+    ?? recordedAggregate
+    ?? (aggregate?.warning
+      ? runtimeMissingStageResult(status, node, {
+          warning: aggregate.warning,
+          now,
+          agentId: aggregateAttempt?.actual_agent ?? null,
+          trace: attemptTrace(aggregateAttempt),
+          memberCount: stageAgents(status, node.id).length,
+        })
+      : undefined);
+  if (resolvedAggregate) {
+    status.stage_results = { ...(status.stage_results ?? {}), [stage]: resolvedAggregate };
+  } else if (status.stage_results?.[stage]?.origin === "runtime") {
+    const nextResults = { ...status.stage_results };
+    delete nextResults[stage];
+    if (Object.keys(nextResults).length > 0) {
+      status.stage_results = nextResults;
+    } else {
+      delete status.stage_results;
+    }
+  }
+  if (aggregate?.warning) {
+    const existing = status.stage_summary_warnings?.[stage];
+    status.stage_summary_warnings = {
+      ...(status.stage_summary_warnings ?? {}),
+      [stage]: existing ? `${existing}; ${aggregate.warning}` : aggregate.warning,
+    };
+  }
+  if (status.run_status === "completed" && !status.summary) {
+    const nodes = stageNodes(status);
+    const completedStages = nodes.filter((item) => status.stage_status[item.id] === "completed").length;
+    const lastStage = nodes.at(-1)?.id;
+    const lastStageResult = lastStage ? status.stage_results?.[lastStage] : undefined;
+    const lastMemberSummaries = lastStage ? status.stage_summaries?.[lastStage] : undefined;
+    const lastOutcome = lastStageResult?.outcome
+      ?? (lastMemberSummaries?.length === 1 ? lastMemberSummaries[0]?.outcome : undefined);
+    const requestTask = readOptional(path.join(runDir, "request.md"))
+      .replace(/^# Request\s*/, "")
+      .trim();
+    status.summary = buildActivitySummary({
+      task: clipSummaryText(requestTask || status.title || runtimeStageTask(node), 100) || "运行任务",
+      outcome: clipSummaryText(lastOutcome || "已完成，详见各阶段产物", 300),
+      process: clipSummaryText(nodes.length ? `完成 ${completedStages}/${nodes.length} 个阶段` : "已完成", 200),
+    }, {
+      source: "runtime",
+      origin: "runtime",
+      status: "completed",
+      sourceRef: null,
+      generatedAt: now,
+    });
+  }
   saveStatus(runDir, status);
   appendStageEvent(runDir, "stage.completed", status, stage, { agent });
+}
+
+function parseStageArtifactSummary(
+  runDir: string,
+  node: ReturnType<typeof stageNodeForId>,
+  agentId: string | null,
+  artifactPath: string,
+  now: string,
+  content?: string,
+  trace?: SummaryTrace,
+  origin: "producer" | "aggregator" = "producer",
+): { summary?: StageSummary; warning?: string } {
+  const sourceRef = relativePacketPath(runDir, artifactPath);
+  let text = content;
+  if (text === undefined) {
+    if (!existsSync(artifactPath)) {
+      return { warning: "stage output artifact is missing" };
+    }
+    text = readOptional(artifactPath);
+  }
+  // decide reuses the run-level `agentmesh-summary` block; its task describes the whole run.
+  const parsed = node.type === "decide"
+    ? extractDecisionSummary(text)
+    : extractStageSummary(text);
+  if (parsed.content) {
+    return {
+      summary: buildStageSummary(parsed.content, {
+        sourceRef,
+        nodeId: node.id,
+        agentId,
+        generatedAt: now,
+        origin,
+        status: "completed",
+        ...(trace?.laneId ? { laneId: trace.laneId } : {}),
+        ...(typeof trace?.attempt === "number" ? { attempt: trace.attempt } : {}),
+      }),
+    };
+  }
+  return { warning: parsed.warning ?? "invalid stage summary" };
 }
 
 function recordStageSummaries(
@@ -500,39 +658,48 @@ function recordStageSummaries(
   agent: string,
   now: string,
   attached?: { content: string; artifactPath: string; agent: string },
-): void {
+): StageSummary | undefined {
   const summaries: StageSummary[] = [];
   const warnings: string[] = [];
+  let aggregateSummary: StageSummary | undefined;
   const addSource = (source: {
     agentId: string | null;
     artifactPath: string;
     content?: string;
     label?: string;
+    trace?: SummaryTrace;
   }): void => {
     const sourceRef = relativePacketPath(runDir, source.artifactPath);
-    let content = source.content;
-    if (content === undefined) {
-      if (!existsSync(source.artifactPath)) {
-        warnings.push(`${source.label ?? sourceRef}: stage output artifact is missing`);
-        return;
-      }
-      content = readOptional(source.artifactPath);
-    }
-    // decide reuses the run-level `agentmesh-summary` block; its task describes the whole run.
-    const parsed = node.type === "decide"
-      ? extractDecisionSummary(content)
-      : extractStageSummary(content);
-    if (parsed.content) {
-      summaries.push(buildStageSummary(parsed.content, {
-        sourceRef,
-        nodeId: node.id,
+    if (source.content === undefined && !existsSync(source.artifactPath)) {
+      const warning = source.label
+        ? `${source.label}: stage output artifact is missing`
+        : `${sourceRef}: stage output artifact is missing`;
+      warnings.push(warning);
+      summaries.push(runtimeMissingStageSummary(status, node, {
         agentId: source.agentId,
-        generatedAt: now,
+        taskAgent: source.label ?? source.agentId ?? undefined,
+        trace: source.trace,
+        warning,
+        now,
       }));
       return;
     }
-    const warning = parsed.warning ?? "invalid stage summary";
-    warnings.push(source.label ? `${source.label}: ${warning}` : warning);
+    const parsed = parseStageArtifactSummary(runDir, node, source.agentId, source.artifactPath, now, source.content, source.trace);
+    if (parsed.summary) {
+      summaries.push(parsed.summary);
+      return;
+    }
+    const warning = source.label
+      ? `${source.label}: ${parsed.warning ?? "invalid stage summary"}`
+      : parsed.warning ?? "invalid stage summary";
+    warnings.push(warning);
+    summaries.push(runtimeMissingStageSummary(status, node, {
+      agentId: source.agentId,
+      taskAgent: source.label ?? source.agentId ?? undefined,
+      trace: source.trace,
+      warning,
+      now,
+    }));
   };
   if (attached) {
     addSource({ agentId: attached.agent, artifactPath: attached.artifactPath, content: attached.content });
@@ -542,8 +709,10 @@ function recordStageSummaries(
       addSource({ agentId: null, artifactPath: canonicalStageOutputPath(runDir, status, node.id) });
     } else {
       for (const laneAgent of laneAgents) {
+        const attempt = completedAttempt(status, node.id, laneAgent);
         addSource({
-          agentId: completedAttemptAgent(status, node.id, laneAgent) ?? laneAgent,
+          agentId: attempt?.actual_agent ?? laneAgent,
+          trace: attemptTrace(attempt),
           artifactPath: reviewOutputPathForNode(runDir, node, laneAgent),
           label: laneAgent,
         });
@@ -551,16 +720,63 @@ function recordStageSummaries(
     }
   } else if (node.type === "verify" && stageAgents(status, node.id).length > 1) {
     for (const laneAgent of stageAgents(status, node.id)) {
+      const attempt = completedAttempt(status, node.id, laneAgent);
       addSource({
-        agentId: completedAttemptAgent(status, node.id, laneAgent) ?? laneAgent,
+        agentId: attempt?.actual_agent ?? laneAgent,
+        trace: attemptTrace(attempt),
         artifactPath: stageFanoutOutputPath(runDir, status, node.id, laneAgent),
         label: laneAgent,
       });
     }
+  } else if ((node.type === "plan" || node.type === "decide") && stageAgents(status, node.id).length > 1) {
+    const laneAgents = stageAgents(status, node.id);
+    for (const laneAgent of laneAgents) {
+      const attempt = completedMemberAttempt(status, node.id, laneAgent);
+      addSource({
+        agentId: attempt?.actual_agent ?? laneAgent,
+        trace: attemptTrace(attempt),
+        artifactPath: stageFanoutOutputPath(runDir, status, node.id, laneAgent),
+        label: laneAgent,
+      });
+    }
+    const canonicalPath = canonicalStageOutputPath(runDir, status, node.id);
+    const sourceRef = relativePacketPath(runDir, canonicalPath);
+    const synthesisAttempt = completedLaneAttempt(status, node.id, `${node.id}:synthesis`);
+    const controller = agent.split(",")[0]?.trim() || laneAgents[0] || null;
+    const fallbackAgentId = synthesisAttempt?.actual_agent ?? controller;
+    if (!existsSync(canonicalPath)) {
+      const warning = `${sourceRef}: stage output artifact is missing`;
+      warnings.push(warning);
+      aggregateSummary = runtimeMissingStageResult(status, node, {
+        warning, now, agentId: fallbackAgentId, trace: attemptTrace(synthesisAttempt), memberCount: laneAgents.length,
+      });
+    } else {
+      const parsed = parseStageArtifactSummary(
+        runDir,
+        node,
+        fallbackAgentId,
+        canonicalPath,
+        now,
+        undefined,
+        attemptTrace(synthesisAttempt),
+        "aggregator",
+      );
+      if (parsed.summary) {
+        aggregateSummary = parsed.summary;
+      } else {
+        const warning = parsed.warning ?? "invalid stage summary";
+        warnings.push(`${sourceRef}: ${warning}`);
+        aggregateSummary = runtimeMissingStageResult(status, node, {
+          warning, now, agentId: fallbackAgentId, trace: attemptTrace(synthesisAttempt), memberCount: laneAgents.length,
+        });
+      }
+    }
   } else {
     const producer = agent.split(",")[0]?.trim() || null;
+    const attempt = producer ? completedAttempt(status, node.id, producer) : undefined;
     addSource({
-      agentId: producer ? completedAttemptAgent(status, node.id, producer) ?? producer : null,
+      agentId: producer ? attempt?.actual_agent ?? producer : null,
+      trace: attemptTrace(attempt),
       artifactPath: canonicalStageOutputPath(runDir, status, node.id),
     });
   }
@@ -586,18 +802,52 @@ function recordStageSummaries(
   } else {
     delete status.stage_summary_warnings;
   }
+  return aggregateSummary;
 }
 
-function completedAttemptAgent(
+type SummaryTrace = { laneId?: string; attempt?: number };
+
+function completedAttempt(
   status: PacketStatus,
   nodeId: string,
   laneAgent: string,
-): string | undefined {
+) {
   const attempts = status.stage_attempts[nodeId] ?? [];
   return attempts
     .filter((attempt) => attempt.status === "completed"
+      && attempt.lane_id !== `${nodeId}:stage-summary`
       && (attempt.lane_id === `${nodeId}:${laneAgent}` || attempt.primary_agent === laneAgent))
-    .at(-1)?.actual_agent;
+    .at(-1);
+}
+
+function completedMemberAttempt(
+  status: PacketStatus,
+  nodeId: string,
+  laneAgent: string,
+) {
+  return (status.stage_attempts[nodeId] ?? [])
+    .filter((attempt) => attempt.status === "completed"
+      && attempt.lane_id !== `${nodeId}:stage-summary`
+      && attempt.lane_id !== `${nodeId}:synthesis`
+      && (attempt.lane_id === `${nodeId}:${laneAgent}` || attempt.primary_agent === laneAgent))
+    .at(-1);
+}
+
+function completedLaneAttempt(status: PacketStatus, nodeId: string, laneId: string) {
+  return (status.stage_attempts[nodeId] ?? [])
+    .filter((attempt) => attempt.status === "completed" && attempt.lane_id === laneId)
+    .at(-1);
+}
+
+function attemptTrace(attempt: { lane_id: string; attempt: number } | undefined): SummaryTrace | undefined {
+  return attempt ? { laneId: attempt.lane_id, attempt: attempt.attempt } : undefined;
+}
+
+function failedAttempt(status: PacketStatus, stage: string, detail: StageFailureDetail) {
+  return (status.stage_attempts[stage] ?? [])
+    .filter((attempt) => (attempt.status === "failed" || attempt.status === "timed_out")
+      && (attempt.lane_id === `${stage}:${detail.agent}` || attempt.primary_agent === detail.agent))
+    .at(-1);
 }
 
 function assertRequiredEvidence(status: PacketStatus, stage: string, runDir: string): void {
@@ -617,12 +867,292 @@ function assertRequiredEvidence(status: PacketStatus, stage: string, runDir: str
   }
 }
 
+const RUNTIME_STAGE_TASK_LABELS: Record<string, string> = {
+  plan: "制定计划",
+  execute: "执行任务",
+  verify: "验证结果",
+  review: "审查产物",
+  decide: "汇总结论",
+  scope: "界定范围",
+  gate: "汇总门禁",
+  archive: "整理归档",
+  run: "运行任务",
+};
+
+function clipSummaryText(value: string, max: number): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= max) {
+    return trimmed;
+  }
+  return `${trimmed.slice(0, Math.max(0, max - 1))}…`;
+}
+
+function runtimeStageTask(node: ReturnType<typeof stageNodeForId>, agent?: string): string {
+  const base = node.type.replace(/_\d+$/, "");
+  let label = RUNTIME_STAGE_TASK_LABELS[base] ?? `${base} 阶段`;
+  if (node.occurrence > 1 && base === "verify") {
+    label = "回归验证";
+  } else if (node.occurrence > 1 && base === "review") {
+    label = "复审修复结果";
+  }
+  return clipSummaryText(agent ? `${label}（${agent}）` : label, 100);
+}
+
+function runtimeFailureReason(detail: StageFailureDetail): string {
+  if (detail.timedOut) {
+    return "执行超时";
+  }
+  if (typeof detail.exitCode === "number") {
+    return `退出码 ${detail.exitCode}`;
+  }
+  if (detail.errorKind) {
+    return `执行失败（${detail.errorKind}）`;
+  }
+  return "执行失败";
+}
+
+function runtimeDurationText(ms: number | undefined): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) {
+    return "";
+  }
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+function latestLaneAttempt(status: PacketStatus, nodeId: string, laneId: string) {
+  return (status.stage_attempts[nodeId] ?? []).filter((attempt) => attempt.lane_id === laneId).at(-1);
+}
+
+function runtimeMissingStageSummary(
+  status: PacketStatus,
+  node: ReturnType<typeof stageNodeForId>,
+  options: { agentId: string | null; taskAgent?: string; trace?: SummaryTrace; warning: string; now: string },
+): StageSummary {
+  const attempts = status.stage_attempts[node.id] ?? [];
+  const matching = options.trace?.laneId ? attempts.filter((attempt) => attempt.lane_id === options.trace!.laneId) : attempts;
+  const duration = runtimeDurationText(status.stage_timing[node.id]?.duration_ms);
+  return buildStageSummary({
+    task: runtimeStageTask(node, options.taskAgent),
+    outcome: "已完成，详见产物",
+    process: clipSummaryText(`完成尝试 ${Math.max(matching.length, 1)} 次${duration ? `，耗时 ${duration}` : ""}`, 200),
+  }, {
+    sourceRef: null,
+    nodeId: node.id,
+    agentId: options.agentId,
+    generatedAt: options.now,
+    origin: "runtime",
+    status: "completed",
+    ...(options.trace?.laneId ? { laneId: options.trace.laneId } : {}),
+    ...(typeof options.trace?.attempt === "number" ? { attempt: options.trace.attempt } : {}),
+  });
+}
+
+function runtimeMissingStageResult(
+  status: PacketStatus,
+  node: ReturnType<typeof stageNodeForId>,
+  options: { warning: string; now: string; agentId?: string | null; trace?: SummaryTrace; memberCount?: number },
+): StageSummary {
+  const duration = runtimeDurationText(status.stage_timing[node.id]?.duration_ms);
+  const processParts = [
+    typeof options.memberCount === "number" && options.memberCount > 0 ? `共 ${options.memberCount} 个成员完成` : "",
+    duration ? `耗时 ${duration}` : "",
+  ].filter(Boolean);
+  return buildStageSummary({
+    task: runtimeStageTask(node),
+    outcome: "已完成，详见阶段产物",
+    ...(processParts.length ? { process: clipSummaryText(processParts.join("，"), 200) } : {}),
+  }, {
+    sourceRef: null,
+    nodeId: node.id,
+    agentId: options.agentId ?? null,
+    generatedAt: options.now,
+    origin: "runtime",
+    status: "completed",
+    ...(options.trace?.laneId ? { laneId: options.trace.laneId } : {}),
+    ...(typeof options.trace?.attempt === "number" ? { attempt: options.trace.attempt } : {}),
+  });
+}
+
+function runtimeLaneAttemptCount(status: PacketStatus, stage: string, detail: StageFailureDetail): number {
+  const attempts = status.stage_attempts[stage] ?? [];
+  return attempts.filter((attempt) =>
+    attempt.primary_agent === detail.agent || attempt.lane_id === `${stage}:${detail.agent}`
+  ).length;
+}
+
+function recordFailedStageSummaries(
+  runDir: string,
+  status: PacketStatus,
+  node: ReturnType<typeof stageNodeForId>,
+  failedAgent: string,
+  exitCode: number | undefined,
+  timedOut: boolean,
+  context: StageFailureSummaryContext | undefined,
+  now: string,
+): void {
+  const synthesisFailure = context?.synthesisFailure;
+  const failures: StageFailureDetail[] = context?.failures?.length
+    ? context.failures
+    : synthesisFailure
+      ? []
+      : failedAgent.split(",").map((agent) => agent.trim()).filter(Boolean)
+        .map((agent) => ({ agent, actualAgent: agent, exitCode, timedOut }));
+  if (failures.length === 0 && !synthesisFailure) {
+    failures.push({ agent: failedAgent || "agent", actualAgent: failedAgent || undefined, exitCode, timedOut });
+  }
+  const failureByAgent = new Map<string, StageFailureDetail>();
+  for (const failure of failures) {
+    if (!failureByAgent.has(failure.agent)) {
+      failureByAgent.set(failure.agent, failure);
+    }
+  }
+  const succeeded = new Set(context?.succeededAgents ?? []);
+  const assigned = stageAgents(status, node.id);
+  const ordered: string[] = [];
+  for (const agent of [...assigned, ...succeeded, ...failureByAgent.keys()]) {
+    if (!ordered.includes(agent)) {
+      ordered.push(agent);
+    }
+  }
+  const summaries: StageSummary[] = [];
+  const warnings: string[] = [];
+  const duration = runtimeDurationText(status.stage_timing[node.id]?.duration_ms);
+  let successCount = 0;
+  for (const laneAgent of ordered) {
+    const failure = failureByAgent.get(laneAgent);
+    if (failure) {
+      const attemptCount = Math.max(1, runtimeLaneAttemptCount(status, node.id, failure));
+      const failureAttempt = failedAttempt(status, node.id, failure);
+      summaries.push(buildStageSummary({
+        task: runtimeStageTask(node, failure.agent),
+        outcome: clipSummaryText(`未产出：${runtimeFailureReason(failure)}`, 300),
+        process: clipSummaryText(`失败尝试 ${attemptCount} 次${duration ? `，耗时 ${duration}` : ""}`, 200),
+      }, {
+        sourceRef: null,
+        nodeId: node.id,
+        agentId: failure.actualAgent ?? failure.agent,
+        generatedAt: now,
+        origin: "runtime",
+        status: failure.timedOut ? "timed_out" : "failed",
+        ...(failureAttempt ? { laneId: failureAttempt.lane_id, attempt: failureAttempt.attempt } : {}),
+      }));
+      continue;
+    }
+    if (!succeeded.has(laneAgent)) {
+      continue;
+    }
+    successCount += 1;
+    const supportsLaneSummary = node.type === "review"
+      || ((node.type === "verify" || node.type === "plan" || node.type === "decide") && assigned.length > 1);
+    if (!supportsLaneSummary) {
+      continue;
+    }
+    const artifactPath = node.type === "review"
+      ? reviewOutputPathForNode(runDir, node, laneAgent)
+      : stageFanoutOutputPath(runDir, status, node.id, laneAgent);
+    const attempt = completedAttempt(status, node.id, laneAgent);
+    const agentId = attempt?.actual_agent ?? laneAgent;
+    const parsed = parseStageArtifactSummary(runDir, node, agentId, artifactPath, now, undefined, attemptTrace(attempt));
+    if (parsed.summary) {
+      summaries.push(parsed.summary);
+    } else {
+      const warning = `${laneAgent}: ${parsed.warning ?? "invalid stage summary"}`;
+      warnings.push(warning);
+      summaries.push(runtimeMissingStageSummary(status, node, {
+        agentId,
+        taskAgent: laneAgent,
+        trace: attemptTrace(attempt),
+        warning,
+        now,
+      }));
+    }
+  }
+  const failureDetails = [...failureByAgent.values()];
+  const memberCount = successCount + failureDetails.length;
+  const failureParts = failureDetails.map((failure) => `${failure.agent} ${runtimeFailureReason(failure)}`);
+  const synthesisFailureReason = synthesisFailure ? runtimeFailureReason(synthesisFailure) : "";
+  let resultOutcome: string;
+  if (synthesisFailure) {
+    resultOutcome = `未产出：阶段合成失败（${synthesisFailureReason}）`;
+  } else if (successCount > 0 && failureDetails.length > 0) {
+    resultOutcome = `部分成员失败：成功 ${successCount} 个，失败 ${failureDetails.length} 个（${failureParts.join("，")}）`;
+  } else if (failureDetails.length > 1) {
+    resultOutcome = `阶段失败：${failureParts.join("，")}`;
+  } else {
+    resultOutcome = `未产出：${runtimeFailureReason(failureDetails[0]!)}`;
+  }
+  const attemptCount = status.stage_attempts[node.id]?.length ?? 0;
+  const resultProcess = synthesisFailure
+    ? [
+        memberCount > 0 ? `共 ${memberCount} 个成员完成` : "",
+        `合成尝试 1 次${duration ? `，耗时 ${duration}` : ""}`,
+      ].filter(Boolean).join("，")
+    : [
+        memberCount > 1 ? `共 ${memberCount} 个成员，成功 ${successCount} 个，失败 ${failureDetails.length} 个` : "",
+        `尝试 ${Math.max(attemptCount, failureDetails.length, 1)} 次`,
+        duration ? `耗时 ${duration}` : "",
+      ].filter(Boolean).join("，");
+  const resultSummary = buildStageSummary({
+    task: runtimeStageTask(node),
+    outcome: clipSummaryText(resultOutcome, 300),
+    process: clipSummaryText(resultProcess, 200),
+  }, {
+    sourceRef: null,
+    nodeId: node.id,
+    agentId: synthesisFailure?.actualAgent ?? null,
+    generatedAt: now,
+    origin: "runtime",
+    status: synthesisFailure
+      ? synthesisFailure.timedOut ? "timed_out" : "failed"
+      : successCount > 0 && failureDetails.length > 0
+        ? "partial"
+        : timedOut ? "timed_out" : "failed",
+  });
+  status.stage_summaries = { ...(status.stage_summaries ?? {}), [node.id]: summaries };
+  status.stage_results = { ...(status.stage_results ?? {}), [node.id]: resultSummary };
+  const nextWarnings = { ...(status.stage_summary_warnings ?? {}) };
+  if (warnings.length > 0) {
+    nextWarnings[node.id] = warnings.join("; ");
+  } else {
+    delete nextWarnings[node.id];
+  }
+  if (Object.keys(nextWarnings).length > 0) {
+    status.stage_summary_warnings = nextWarnings;
+  } else {
+    delete status.stage_summary_warnings;
+  }
+  const primaryFailure = synthesisFailure ?? failureDetails[0]!;
+  const firstAttempt = failedAttempt(status, node.id, primaryFailure);
+  const reason = synthesisFailure
+    ? `阶段合成${synthesisFailure.timedOut ? "超时" : "失败"}（${synthesisFailureReason}）`
+    : failureParts.length > 1 ? failureParts.join("，") : runtimeFailureReason(primaryFailure);
+  const runOutcome = `${timedOut ? "运行超时" : "运行失败"}：${node.id} 阶段未完成（${reason}）`;
+  const requestTask = readOptional(path.join(runDir, "request.md"))
+    .replace(/^# Request\s*/, "")
+    .trim();
+  status.summary = buildActivitySummary({
+    task: clipSummaryText(requestTask || status.title || runtimeStageTask(node), 100) || "运行任务",
+    outcome: clipSummaryText(runOutcome, 300),
+    process: clipSummaryText(resultProcess, 200),
+  }, {
+    source: "runtime",
+    origin: "runtime",
+    status: timedOut ? "timed_out" : "failed",
+    ...(firstAttempt ? { laneId: firstAttempt.lane_id, attempt: firstAttempt.attempt } : {}),
+    sourceRef: null,
+    nodeId: node.id,
+    agentId: primaryFailure.actualAgent ?? primaryFailure.agent,
+    generatedAt: now,
+  });
+  delete status.summary_warning;
+}
+
 function failStage(
   runDir: string,
   stage: string,
   agent: string,
   exitCode?: number,
   timedOut = false,
+  summaryContext?: StageFailureSummaryContext,
 ): void {
   const status = loadStatus(runDir);
   const now = touchStatus(status);
@@ -646,6 +1176,16 @@ function failStage(
   status.run_status = timedOut ? "timed_out" : "failed";
   status.current_stage = stage;
   setStageStatus(status, stage, timedOut ? "timed_out" : "failed");
+  recordFailedStageSummaries(
+    runDir,
+    status,
+    stageNodeForId(status, stage),
+    agent,
+    exitCode,
+    timedOut,
+    summaryContext,
+    now,
+  );
   saveStatus(runDir, status);
   appendStageEvent(runDir, "stage.failed", status, stage, {
     agent,
@@ -1802,16 +2342,159 @@ async function synthesizeFanoutStage(
       status: output?.timedOut ? "timed_out" : "failed", startedAt, completedAt: new Date().toISOString(),
       errorKind: output?.timedOut ? "timeout" : "exception", error: errorMessage(error), usage: output?.usage,
     });
-    failStage(runDir, stage, controllerAgent);
+    failStage(runDir, stage, controllerAgent, undefined, Boolean(output?.timedOut), {
+      succeededAgents: agents,
+      synthesisFailure: {
+        agent: controllerAgent,
+        actualAgent: controllerAgent,
+        timedOut: Boolean(output?.timedOut),
+        errorKind: output?.timedOut ? "timeout" : "exception",
+      },
+    });
     throw error;
   }
   if (exitCode !== 0) {
-    failStage(runDir, stage, controllerAgent, exitCode);
+    failStage(runDir, stage, controllerAgent, exitCode, false, {
+      succeededAgents: agents,
+      synthesisFailure: {
+        agent: controllerAgent,
+        actualAgent: controllerAgent,
+        exitCode,
+        errorKind: "exit_code",
+      },
+    });
     throw new Error(
       `stage '${stage}' synthesis failed for agent '${controllerAgent}' with exit code ${exitCode}`,
     );
   }
   recordStageOutput(runDir, status, stage, controllerAgent, outputPath, false);
+}
+
+async function synthesizeFanoutStageSummary(
+  runDir: string,
+  status: PacketStatus,
+  stage: string,
+  agents: string[],
+  options: DispatchOptions,
+  cwd: string,
+): Promise<{ summary?: StageSummary; warning?: string }> {
+  assertInvocationActive();
+  const node = stageNodeForId(status, stage);
+  const controllerAgent = agents[0];
+  if (!controllerAgent) {
+    return { warning: "stage summary skipped: no controller agent is assigned" };
+  }
+  const outputPath = path.join(runDir, "outputs", node.id, "stage-summary.md");
+  const promptPath = path.join(runDir, "prompts", node.id, "stage-summary.md");
+  const relativeOutput = relativePacketPath(runDir, outputPath);
+  mkdirSync(path.dirname(outputPath), { recursive: true });
+  mkdirSync(path.dirname(promptPath), { recursive: true });
+  const prompt = [
+    ...synthesisBaseSections(runDir, status, node.id, controllerAgent, cwd),
+    "## Fanout Outputs",
+    "",
+    ...agents.flatMap((agent) => synthesisFanoutOutputSection(runDir, status, node.id, agent)),
+    "## Synthesis Instructions",
+    "",
+    "Synthesize one concise stage-level result from the member outputs above.",
+    "Aggregate shared conclusions, material disagreements, and the key next action; do not copy raw outputs wholesale.",
+    "Use the request language.",
+    "",
+    stageSummaryContractSection(relativeOutput),
+    "",
+  ].join("\n").trimEnd() + "\n";
+  writeFileAtomic(promptPath, prompt);
+  const readOnly = loadStatus(runDir).stage_lane_modes?.[stage]?.[controllerAgent] === "read";
+  const laneId = `${node.id}:stage-summary`;
+  const startedAt = new Date().toISOString();
+  const timeoutSeconds = options.timeoutSecs ?? null;
+  let call: AgentCallResult;
+  try {
+    assertInvocationActive();
+    const attachments = invocationAttachments(loadStatus(runDir).attachments, runDir);
+    call = await runAgentCallAsync({
+      configPath: options.configPath,
+      cwd,
+      agentName: controllerAgent,
+      promptFile: promptPath,
+      ...(readOnly ? { readOnly: true } : { outputFile: outputPath }),
+      timeoutSecs: options.timeoutSecs,
+      ...(attachments.length ? { attachments } : {}),
+    });
+    assertInvocationActive();
+  } catch (error) {
+    const output = agentCallOutputFromError(error);
+    recordStageAttempt(runDir, stage, {
+      laneId,
+      primaryAgent: controllerAgent,
+      requestedAgent: controllerAgent,
+      actualAgent: controllerAgent,
+      timeoutSeconds,
+      status: output?.timedOut ? "timed_out" : "failed",
+      startedAt,
+      completedAt: new Date().toISOString(),
+      errorKind: output?.timedOut ? "timeout" : "exception",
+      error: errorMessage(error),
+      usage: output?.usage,
+    });
+    if (invocationInterrupted()) throw error;
+    return { warning: boundSummaryWarning(`stage summary failed: ${errorMessage(error)}`) };
+  }
+  const completedAt = new Date().toISOString();
+  if (call.exitCode !== 0) {
+    recordStageAttempt(runDir, stage, {
+      laneId,
+      primaryAgent: controllerAgent,
+      requestedAgent: controllerAgent,
+      actualAgent: controllerAgent,
+      timeoutSeconds,
+      status: "failed",
+      startedAt,
+      completedAt,
+      exitCode: call.exitCode,
+      errorKind: "exit_code",
+      error: `exit code ${call.exitCode}`,
+      usage: call.usage,
+    });
+    return {
+      warning: boundSummaryWarning(`stage summary failed for agent '${controllerAgent}' with exit code ${call.exitCode}`),
+    };
+  }
+  recordStageAttempt(runDir, stage, {
+    laneId,
+    primaryAgent: controllerAgent,
+    requestedAgent: controllerAgent,
+    actualAgent: controllerAgent,
+    timeoutSeconds,
+    status: "completed",
+    startedAt,
+    completedAt,
+    exitCode: call.exitCode,
+    permitWaitMs: call.permitWaitMs,
+    usage: call.usage,
+  });
+  const outputText = readOnly ? call.stdout ?? "" : readOptional(outputPath);
+  if (readOnly && outputText) {
+    writeFileAtomic(outputPath, outputText);
+  }
+  const parsed = extractStageSummary(outputText);
+  if (!parsed.content) {
+    return { warning: boundSummaryWarning(parsed.warning ?? "stage summary is invalid") };
+  }
+  const aggregateAttempt = (loadStatus(runDir).stage_attempts[node.id] ?? [])
+    .filter((attempt) => attempt.lane_id === laneId && attempt.status === "completed")
+    .at(-1);
+  return {
+    summary: buildStageSummary(parsed.content, {
+      sourceRef: relativeOutput,
+      nodeId: node.id,
+      agentId: controllerAgent,
+      generatedAt: completedAt,
+      origin: "aggregator",
+      status: "completed",
+      ...(aggregateAttempt ? { laneId: aggregateAttempt.lane_id, attempt: aggregateAttempt.attempt } : {}),
+    }),
+  };
 }
 
 function writeSynthesisPrompt(
@@ -1928,11 +2611,13 @@ function utf8Suffix(content: string, maxBytes: number): string {
 
 function synthesisBaseSections(
   runDir: string,
-  status: PacketStatus,
+  _status: PacketStatus,
   stage: string,
   controllerAgent: string,
   cwd: string,
 ): string[] {
+  // Re-read after fanout lanes settle so release-summary refreshes never save stale status.
+  const status = loadStatus(runDir);
   const node = stageNodeForId(status, stage);
   if (isReleaseGateWorkflow(status) && (node.type === "review" || node.type === "decide")) {
     refreshReleaseEvidenceSummary(runDir, status);

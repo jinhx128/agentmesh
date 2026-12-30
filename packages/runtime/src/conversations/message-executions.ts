@@ -17,6 +17,15 @@ function reject(code: string): never { throw new ConversationControlError(409, c
 export const messageExecution = (value: Conversation, turn: Pick<Turn, "executionId">) => value.executions?.find(e => e.id === turn.executionId);
 export const coordinatedExecutionRoot = (value: Conversation, execution: ConversationExecution) => value.transport?.messages.find(m => m.id === execution.rootMessageId && m.routing?.mode === "coordinated");
 const edgeTerminal = (state: string) => ["done", "failed", "cancelled"].includes(state);
+const DISPOSITION_RULES = "task.rework 只接受 kind、taskId、request、ownerParticipantId、expectedTaskRevision，不要带 writes 或 dependsOn";
+function failedStepsEvidence(value: Conversation, failed: ConversationExecution["delegations"]): string {
+  const names = new Map(value.participants.map(p => [p.id, p.name]));
+  return failed.map(edge => {
+    const dispatch = value.transport!.messages.find(m => m.id === edge.dispatchMessageId);
+    const attempt = dispatch?.attempts?.find(a => (dispatch.deliveries ?? []).some(d => d.participantId === edge.ownerParticipantId && d.turnId === a.id)) ?? dispatch?.attempts?.at(-1);
+    return `- ${edge.id}（第 ${edge.revision} 版，执行人 ${names.get(edge.ownerParticipantId) ?? edge.ownerParticipantId}）：${edge.failureCode ?? "失败"}；派发 ${edge.dispatchMessageId ?? "无"}；调用 ${attempt?.id ?? "无"}，${attempt?.startedAt ? "已启动" : "未启动"}${attempt?.code ? `，${attempt.code}` : ""}${edge.resultMessageId ? `；已提交结果 ${edge.resultMessageId}` : ""}`;
+  }).join("\n");
+}
 
 /** The request's duration is wall-clock time: members running side by side spend it together. */
 const DEFAULT_REQUEST_MS = DEFAULT_REQUEST_DURATION_MS, SUMMARY_MIN_MS = 45000, SUMMARY_MAX_MS = 120000;
@@ -388,6 +397,41 @@ export function validateMessageExecutionActions(value: Conversation, turn: Turn,
   applyActions(preview, execution, turn, output, "validation-output");
 }
 
+/** One bounded correction for a coordinator disposition reply that failed validation; never replays the original request. */
+function retryInvalidDisposition(value: Conversation, execution: ConversationExecution, turn: Turn): boolean {
+  if (turn.failureCode !== "PROVIDER_RESPONSE_INVALID" || execution.dispositionMessageId !== turn.messageId || execution.dispositionCorrectionUsed
+      || execution.state !== "active" || execution.pendingControl || turn.delegationId || turn.reviewTask
+      || turn.participantId !== execution.ownerParticipantId || !coordinatedExecutionRoot(value, execution)) return false;
+  const failed = execution.delegations.filter(edge => edge.state === "failed");
+  if (!failed.length || !executionBucketHasCapacity(execution, coordinatorBucket(), true)) return false;
+  if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs || !durationForTurn(value, execution, {})) return false;
+  execution.dispositionCorrectionUsed = true;
+  execution.dispositionMessageId = enqueue(value, execution,
+    `上一条处置回复未通过格式校验（actions 格式不符合要求）。请重新提交这一轮的处置回复：只返回合法的 JSON 信封；${DISPOSITION_RULES}；沿用已完成的成员结果，不要重跑已完成的步骤。再次无效本轮将结束。`,
+    execution.ownerParticipantId,
+    [...new Set([execution.rootMessageId, turn.messageId, ...failed.flatMap(edge => [edge.dispatchMessageId, edge.resultMessageId].filter((id): id is string => !!id))])]);
+  return true;
+}
+
+/** Manual in-place retry of a failed disposition turn; keeps the original execution, authorization and finished results. */
+export function queueDispositionRetry(value: Conversation, execution: ConversationExecution): string {
+  const failed = execution.delegations.filter(edge => edge.state === "failed");
+  if (!failed.length || !coordinatedExecutionRoot(value, execution)) throw new ConversationControlError(409, "EXECUTION_RETRY_UNSAFE");
+  if (!executionBucketHasCapacity(execution, coordinatorBucket(), true) || execution.budget.calls >= execution.budget.maxCalls
+      || execution.budget.elapsedMs >= execution.budget.maxDurationMs || !durationForTurn(value, execution, {})) throw new ConversationControlError(409, "EXECUTION_BUDGET_EXHAUSTED");
+  const previous = execution.dispositionMessageId;
+  const id = enqueue(value, execution,
+    `请重试处置以下失败步骤：\n${failedStepsEvidence(value, failed)}\n用 task.rework 处理失败步骤（${DISPOSITION_RULES}；expectedTaskRevision 取上面的版本号；ownerParticipantId 可指定接手人，包括你自己），或说明无法完成的原因。沿用已完成的成员结果，不要重跑已完成的步骤。`,
+    execution.ownerParticipantId,
+    [...new Set([execution.rootMessageId, ...(previous ? [previous] : []), ...failed.flatMap(edge => [edge.dispatchMessageId, edge.resultMessageId].filter((id): id is string => !!id))])]);
+  execution.state = "active";
+  delete execution.waitingReason;
+  execution.dispositionCorrectionUsed = false;
+  execution.dispositionMessageId = id;
+  execution.revision++;
+  return id;
+}
+
 export function failMessageExecutionStep(value: Conversation, turn: Turn, code: string): void {
   const execution = messageExecution(value, turn); if (!execution || terminal(execution.state)) return;
   const edge = execution.delegations.find(d => d.id === turn.delegationId);
@@ -491,7 +535,10 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
     if (execution.state === "active" || execution.state === "waiting") execution.suspendedState ??= execution.state;
     execution.state = "paused"; return;
   }
-  if (state !== "succeeded" || !resultId) { failMessageExecutionStep(value, turn, "DELEGATION_FAILED"); return; }
+  if (state !== "succeeded" || !resultId) {
+    if (state === "failed" && retryInvalidDisposition(value, execution, turn)) return;
+    failMessageExecutionStep(value, turn, "DELEGATION_FAILED"); return;
+  }
   applyAutoTitle(value, turn, execution, output);
   const appliedActions = !toolResults || output?.actions.length ? applyActions(value, execution, turn, output, resultId) : 0;
   const edge = turn.delegationId ? execution.delegations.find(d => d.id === turn.delegationId) : undefined;
@@ -592,6 +639,21 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
       }
       continue;
     }
+    if (coordinatedExecutionRoot(value, execution) && !value.turns?.some(t => t.executionId === execution.id && ["starting", "running", "unknown"].includes(t.state))) {
+      for (const edge of execution.delegations) {
+        if (edge.state !== "failed" || edge.dispositioned || edge.autoRetryUsed) continue;
+        const dispatch = value.transport?.messages.find(m => m.id === edge.dispatchMessageId);
+        const delivery = dispatch?.deliveries?.find(d => d.participantId === edge.ownerParticipantId);
+        const attempt = dispatch?.attempts?.find(a => a.id === delivery?.turnId) ?? dispatch?.attempts?.at(-1);
+        if (attempt?.retryable !== true || attempt.state !== "failed" || !attempt.unspawned || attempt.startedAt !== null) continue;
+        if (!value.participants.some(p => p.id === edge.ownerParticipantId && p.enabled)) continue;
+        if (pendingSessionDecisionForMessage(value, dispatch?.id)?.executionId === execution.id) continue;
+        const reserveClosing = executionReservesClosing(execution) && (coordinated || execution.budget.coordinator !== undefined);
+        if (!executionBucketHasCapacity(execution, memberBucket(edge.ownerParticipantId), reserveClosing)) { budgetBlocked = true; continue; }
+        edge.state = "queued"; edge.revision++; edge.dispatchMessageId = null; edge.resultMessageId = null; edge.autoRetryUsed = true;
+        delete edge.failureCode; delete edge.dispositioned; changed = true;
+      }
+    }
     if (coordinatedExecutionRoot(value, execution) && cancelDependencyBlockedEdges(value, execution)) changed = true;
     for (const edge of execution.delegations) {
       if (!["queued", "waiting", "reviewing"].includes(edge.state)) continue;
@@ -620,14 +682,8 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
       const failed = execution.delegations.filter(edge => edge.state === "failed" && !edge.dispositioned);
       const coordinatorCanDispose = executionBucketHasCapacity(execution, coordinatorBucket(), true);
       if (failed.length && coordinatorCanDispose) {
-        const names = new Map(value.participants.map(p => [p.id, p.name]));
-        const evidence = failed.map(edge => {
-          const dispatch = value.transport!.messages.find(m => m.id === edge.dispatchMessageId);
-          const attempt = dispatch?.attempts?.find(a => (dispatch.deliveries ?? []).some(d => d.participantId === edge.ownerParticipantId && d.turnId === a.id)) ?? dispatch?.attempts?.at(-1);
-          return `- ${edge.id}（第 ${edge.revision} 版，执行人 ${names.get(edge.ownerParticipantId) ?? edge.ownerParticipantId}）：${edge.failureCode ?? "失败"}；派发 ${edge.dispatchMessageId ?? "无"}；调用 ${attempt?.id ?? "无"}，${attempt?.startedAt ? "已启动" : "未启动"}${attempt?.code ? `，${attempt.code}` : ""}${edge.resultMessageId ? `；已提交结果 ${edge.resultMessageId}` : ""}`;
-        });
         execution.dispositionMessageId = enqueue(value, execution,
-          `以下步骤失败，需要你处置：\n${evidence.join("\n")}\n用 task.rework 处理失败步骤（expectedTaskRevision 取上面的版本号；ownerParticipantId 可指定接手人，包括你自己），或说明无法完成的原因。不要重跑已完成的步骤，也不要重复已完成的工作。`,
+          `以下步骤失败，需要你处置：\n${failedStepsEvidence(value, failed)}\n用 task.rework 处理失败步骤（${DISPOSITION_RULES}；expectedTaskRevision 取上面的版本号；ownerParticipantId 可指定接手人，包括你自己），或说明无法完成的原因。不要重跑已完成的步骤，也不要重复已完成的工作。`,
           execution.ownerParticipantId, [execution.rootMessageId, ...failed.flatMap(edge => [edge.dispatchMessageId, edge.resultMessageId].filter((id): id is string => !!id))]);
         for (const edge of failed) edge.dispositioned = true;
         changed = true;

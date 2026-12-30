@@ -12,6 +12,15 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.10",
+    items: [
+      { tag: "新增", text: "Call、Run、Run 阶段与阶段成员统一显示任务、过程、结果，失败、缺失或过期摘要由运行时生成可读兜底" },
+      { tag: "修复", text: "摘要超长自动截断、忽略多余字段；成功 Call 与本机旧记录也能展示概览，主界面不再显示内部摘要警告" },
+      { tag: "优化", text: "最终汇总失败时只重试协调者汇总，无效处置回复自动纠正一次，瞬时启动失败自动重试一次，失败处置可原地重试" },
+      { tag: "优化", text: "被拒绝的回复保留未执行草稿供查看，运行中回合提前显示开始时间和工具，文件预览支持复制，模型选择显示配置标签" },
+    ],
+  },
+  {
     version: "2.1.9",
     items: [
       { tag: "新增", text: "Run 同一节点多 Agent 审查支持只读并行执行，写 lane 保持独占串行，旧运行保持串行兼容" },

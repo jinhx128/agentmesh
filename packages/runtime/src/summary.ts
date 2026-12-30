@@ -6,6 +6,8 @@ import {
   type ActivitySummary,
   type ActivitySummaryContent,
   type StageSummary,
+  type SummaryOrigin,
+  type SummaryStatus,
 } from "@agentmesh/core";
 
 const SUMMARY_FENCE_INFO = "agentmesh-summary";
@@ -24,7 +26,11 @@ export interface SummaryParseResult {
 }
 
 export interface SummaryMeta {
-  source: "decider" | "caller";
+  source: "decider" | "caller" | "runtime";
+  origin?: SummaryOrigin;
+  status?: SummaryStatus;
+  laneId?: string;
+  attempt?: number;
   sourceRef: string | null;
   nodeId?: string;
   agentId?: string | null;
@@ -38,6 +44,47 @@ interface FencedBlock {
   lines: string[];
 }
 
+const SUMMARY_TASK_MAX = 100;
+const SUMMARY_OUTCOME_MAX = 300;
+const SUMMARY_PROCESS_MAX = 200;
+
+function clipSummaryField(value: string, max: number): string {
+  const trimmed = value.trim();
+  return trimmed.length <= max ? trimmed : `${trimmed.slice(0, max - 1)}…`;
+}
+
+function parseSummaryContentValue(parsed: unknown): SummaryParseResult {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return { warning: boundSummaryWarning("invalid summary: expected a JSON object") };
+  }
+  const value = parsed as Record<string, unknown>;
+  const taskText = typeof value.task === "string" ? value.task.trim() : "";
+  const outcomeText = typeof value.outcome === "string" ? value.outcome.trim() : "";
+  const missing = [
+    ...(!taskText ? ["task"] : []),
+    ...(!outcomeText ? ["outcome"] : []),
+  ];
+  if (missing.length > 0) {
+    return { warning: boundSummaryWarning(`invalid summary: ${missing.join(", ")} is required`) };
+  }
+  const processText = typeof value.process === "string" ? value.process.trim() : "";
+  const result = ActivitySummaryContentSchema.safeParse({
+    task: clipSummaryField(taskText, SUMMARY_TASK_MAX),
+    outcome: clipSummaryField(outcomeText, SUMMARY_OUTCOME_MAX),
+    ...(processText ? { process: clipSummaryField(processText, SUMMARY_PROCESS_MAX) } : {}),
+  });
+  if (!result.success) {
+    const detail = result.error.issues.map((issue) => `${issue.path.join(".") || "summary"} ${issue.message}`).join("; ");
+    return { warning: boundSummaryWarning(`invalid summary: ${detail}`) };
+  }
+  return { content: result.data };
+}
+
+/** Accepts producer summary objects field by field: length limits clip and unknown fields are ignored. */
+export function normalizeSummaryContent(value: unknown): SummaryParseResult {
+  return parseSummaryContentValue(value);
+}
+
 /** Parses a pure producer summary JSON file for Call summaries. Invalid input is a warning, never a write failure. */
 export function parseSummaryContentJson(raw: string): SummaryParseResult {
   let parsed: unknown;
@@ -46,12 +93,7 @@ export function parseSummaryContentJson(raw: string): SummaryParseResult {
   } catch {
     return { warning: "summary file is not valid JSON" };
   }
-  const result = ActivitySummaryContentSchema.safeParse(parsed);
-  if (!result.success) {
-    const detail = result.error.issues.map((issue) => `${issue.path.join(".") || "summary"} ${issue.message}`).join("; ");
-    return { warning: boundSummaryWarning(`invalid summary: ${detail}`) };
-  }
-  return { content: result.data };
+  return parseSummaryContentValue(parsed);
 }
 
 /** Reads a caller summary file; unreadable or invalid files become warnings so `calls mark` still updates status. */
@@ -66,23 +108,23 @@ export function readSummaryFile(filePath: string): SummaryParseResult {
   return parseSummaryContentJson(raw);
 }
 
-/** Extracts the single trailing `agentmesh-summary` fenced JSON block from a decision artifact. */
+/** Extracts the single `agentmesh-summary` fenced JSON block from a decision artifact. */
 export function extractDecisionSummary(markdown: string): SummaryParseResult {
-  return extractTrailingSummary(markdown, {
+  return extractSingleSummaryBlock(markdown, {
     fenceInfo: SUMMARY_FENCE_INFO,
     artifactLabel: "decision artifact",
   });
 }
 
-/** Extracts the single trailing `agentmesh-stage-summary` fenced JSON block from a stage artifact. */
+/** Extracts the single `agentmesh-stage-summary` fenced JSON block from a stage artifact. */
 export function extractStageSummary(markdown: string): SummaryParseResult {
-  return extractTrailingSummary(markdown, {
+  return extractSingleSummaryBlock(markdown, {
     fenceInfo: STAGE_SUMMARY_FENCE_INFO,
     artifactLabel: "stage artifact",
   });
 }
 
-function extractTrailingSummary(
+function extractSingleSummaryBlock(
   markdown: string,
   options: { fenceInfo: string; artifactLabel: string },
 ): SummaryParseResult {
@@ -98,11 +140,9 @@ function extractTrailingSummary(
       warning: `${options.artifactLabel} must contain exactly one \`${options.fenceInfo}\` block; found ${blocks.length}`,
     };
   }
-  const block = blocks[0]!;
-  if (lines.slice(block.endLine + 1).join("\n").trim()) {
-    return { warning: `\`${options.fenceInfo}\` block must be the final content in the ${options.artifactLabel}` };
-  }
-  const raw = block.lines.join("\n").trim();
+  // Content outside the single block is ignored: providers may append notes
+  // after a summary block even when the prompt asks them to end with it.
+  const raw = blocks[0]!.lines.join("\n").trim();
   if (!raw) {
     return { warning: `\`${options.fenceInfo}\` block is empty` };
   }
@@ -120,6 +160,10 @@ export function buildActivitySummary(content: ActivitySummaryContent, meta: Summ
     generated_at: meta.generatedAt ?? new Date().toISOString(),
     source_ref: meta.sourceRef,
     ...(process ? { process } : {}),
+    ...(meta.origin ? { origin: meta.origin } : {}),
+    ...(meta.status ? { status: meta.status } : {}),
+    ...(meta.laneId ? { lane_id: meta.laneId } : {}),
+    ...(typeof meta.attempt === "number" ? { attempt: meta.attempt } : {}),
     ...(meta.nodeId ? { node_id: meta.nodeId } : {}),
     ...(meta.agentId ? { agent_id: meta.agentId } : {}),
   };
@@ -131,6 +175,10 @@ export interface StageSummaryMeta {
   nodeId: string;
   agentId?: string | null;
   generatedAt?: string;
+  origin?: SummaryOrigin;
+  status?: SummaryStatus;
+  laneId?: string;
+  attempt?: number;
 }
 
 /** Adds runtime-owned provenance fields around producer stage summary content. */
@@ -145,6 +193,10 @@ export function buildStageSummary(content: ActivitySummaryContent, meta: StageSu
     source_ref: meta.sourceRef,
     node_id: meta.nodeId,
     ...(process ? { process } : {}),
+    ...(meta.origin ? { origin: meta.origin } : {}),
+    ...(meta.status ? { status: meta.status } : {}),
+    ...(meta.laneId ? { lane_id: meta.laneId } : {}),
+    ...(typeof meta.attempt === "number" ? { attempt: meta.attempt } : {}),
     ...(meta.agentId ? { agent_id: meta.agentId } : {}),
   };
   return StageSummarySchema.parse(record);

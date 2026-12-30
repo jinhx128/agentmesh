@@ -143,7 +143,7 @@ export function MemberSourcePicker({ client, tools, mode = "add", pickedPreset, 
 
   return <div className="member-source-picker">
     <div className="member-source-toolbar">
-      <TextInput aria-label="搜索预设" placeholder="搜索名称、模型或 CLI" value={query} onChange={event => setQuery(event.currentTarget.value)} autoFocus/>
+      <TextInput aria-label="搜索预设" placeholder="搜索名称、模型或 CLI" value={query} onChange={event => setQuery(event.currentTarget.value)}/>
       {onManageAgents && <button type="button" className="member-source-manage" onClick={() => setConfirmManage(true)}>管理 Agent</button>}
     </div>
     <div className="member-source-group-head">
