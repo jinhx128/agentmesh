@@ -14,6 +14,7 @@ import { profileHash } from "../packages/runtime/src/conversations/lifecycle.js"
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -71,7 +72,8 @@ function assertProofsMatchAttempts(value: ReturnType<Setup["read"]>, manual: { t
   }
 }
 
-test("a pending session decision persists, blocks only that member's queue, survives a new executor, and refunds its call budget", () => setup(["A", "B"], async f => {
+test("conversation session decisions scenarios", groupedScenarios([
+  ["a pending session decision persists, blocks only that member's queue, survives a new executor, and refunds its call budget", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const runs: string[] = [];
   f.setRun(async ({ turn }) => {
@@ -118,9 +120,8 @@ test("a pending session decision persists, blocks only that member's queue, surv
   assert.equal(runs.filter(item => item === `${a}:${m1}`).length, 2, "one failed preflight attempt and one successful execution");
   assert.equal(runs.filter(item => item === `${a}:${m2}`).length, 1);
   assert.equal(value.executions!.find(item => item.ownerParticipantId === a)!.state, "completed");
-}));
-
-test("multiple direct recipients keep independent executions and decisions", () => setup(["P", "A", "B"], async f => {
+})],
+  ["multiple direct recipients keep independent executions and decisions", () => setup(["P", "A", "B"], async f => {
   const [a, b] = [f.ids[1], f.ids[2]];
   const runs: Array<{ participantId: string; messageId: string }> = [];
   let failParticipant = b;
@@ -161,9 +162,8 @@ test("multiple direct recipients keep independent executions and decisions", () 
   value = f.read();
   assert.equal(value.executions!.find(item => item.id === secondA.id)!.state, "cancelled");
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length, 0);
-}));
-
-test("a failed delegated step waits for the choice without failing its execution or triggering coordinator disposition", () => setup(["A", "B"], async f => {
+})],
+  ["a failed delegated step waits for the choice without failing its execution or triggering coordinator disposition", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let bRuns = 0;
   f.setRun(async ({ turn, conversation }) => {
@@ -193,9 +193,8 @@ test("a failed delegated step waits for the choice without failing its execution
   assert.equal(done.state, "completed");
   assert.equal(done.delegations.find(item => item.id === "step-b")!.state, "done");
   assert.ok(value.transport!.messages.some(item => item.senderParticipantId === b && item.text === "b done"));
-}));
-
-test("a work coordinator and a work step wait for the choice before task or goal failure settlement", () => setup(["A", "B"], async f => {
+})],
+  ["a work coordinator and a work step wait for the choice before task or goal failure settlement", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let coordinatorRuns = 0, bRuns = 0, successful = 0;
   f.setRun(async ({ turn }) => {
@@ -238,9 +237,8 @@ test("a work coordinator and a work step wait for the choice before task or goal
   assert.equal(value.work![0].goal.state, "completed");
   assert.equal(value.work![0].goal.budget.chargedCalls, 3, "only the three successful calls are charged");
   assert.equal(successful, 3);
-}));
-
-test("legacy failed attempts without trusted pre-send evidence do not expose or accept a new-session choice", () => setup(["A"], async f => {
+})],
+  ["legacy failed attempts without trusted pre-send evidence do not expose or accept a new-session choice", () => setup(["A"], async f => {
   f.setRun(async () => legacyFailure());
   const messageId = await f.send("OLD", [f.ids[0]]);
   const value = f.read();
@@ -249,9 +247,8 @@ test("legacy failed attempts without trusted pre-send evidence do not expose or 
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length, 0);
   await assert.rejects(f.answer(messageId, f.ids[0], "replace"), /SESSION_DECISION_NOT_PENDING/);
   assert.deepEqual(f.read(), value, "rejecting an old record does not change the conversation");
-}));
-
-test("session decision and applied-config events stay readable by the strict conversation schema and persist no new participant field", () => setup(["A"], async f => {
+})],
+  ["session decision and applied-config events stay readable by the strict conversation schema and persist no new participant field", () => setup(["A"], async f => {
   const [a] = f.ids;
   f.setRun(async ({ turn }) => turn.participantId === a && f.read().turns!.length <= 1 ? safeFailure("NATIVE_PROFILE_SWITCH_UNSUPPORTED") : success("ok"));
   const sent = await f.client.command(f.workspaceId, f.conversationId, { kind: "member.config", participantId: a,
@@ -267,10 +264,8 @@ test("session decision and applied-config events stay readable by the strict con
   const allowed = new Set(["id", "profileId", "name", "responsibility", "permissionMode", "commandNetwork", "confirmChanges",
     "enabled", "joinedSequence", "leftSequence", "sessionEpoch", "configHash", "toolId", "profile", "configRevision", "pendingConfig"]);
   for (const participant of serialized.participants) assert.deepEqual(Object.keys(participant).filter(key => !allowed.has(key)), []);
-}));
-
-
-test("saving a new configuration supersedes a pending decision and settles its execution", () => setup(["A"], async f => {
+})],
+  ["saving a new configuration supersedes a pending decision and settles its execution", () => setup(["A"], async f => {
   const [a] = f.ids;
   f.setRun(async () => safeFailure());
   const messageId = await f.send("SWITCH", [a]);
@@ -288,9 +283,8 @@ test("saving a new configuration supersedes a pending decision and settles its e
   const evidence = await f.client.messageEvidence(f.workspaceId, f.conversationId, messageId);
   assert.equal(evidence.canRetry, false);
   await f.drain();
-}));
-
-test("an explicit binding replacement on another message cannot invalidate a pending session decision", () => setup(["A"], async f => {
+})],
+  ["an explicit binding replacement on another message cannot invalidate a pending session decision", () => setup(["A"], async f => {
   const [a] = f.ids;
   let call = 0;
   f.setRun(async () => ++call === 1 ? safeFailure("NATIVE_BINDING_CONFIG_CHANGED") : call === 2 ? safeFailure() : success("ok"));
@@ -305,9 +299,8 @@ test("an explicit binding replacement on another message cannot invalidate a pen
   assert.equal(value.participants[0].sessionEpoch, 1);
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length, 1);
   await f.drain();
-}));
-
-test("a pending choice follows executor control cancellation instead of stranding pendingControl", () => setup(["A"], async f => {
+})],
+  ["a pending choice follows executor control cancellation instead of stranding pendingControl", () => setup(["A"], async f => {
   const [a] = f.ids;
   let release!: () => void; const gate = new Promise<void>(resolve => release = resolve);
   let calls = 0;
@@ -326,9 +319,8 @@ test("a pending choice follows executor control cancellation instead of strandin
   assert.equal(settled.pendingControl, undefined);
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
   assert.equal(calls, 1);
-}));
-
-test("a pending work choice follows work cancellation instead of stranding pendingControl", () => setup(["A"], async f => {
+})],
+  ["a pending work choice follows work cancellation instead of stranding pendingControl", () => setup(["A"], async f => {
   const [a] = f.ids;
   let release!: () => void; const gate = new Promise<void>(resolve => release = resolve);
   let calls = 0;
@@ -346,9 +338,8 @@ test("a pending work choice follows work cancellation instead of stranding pendi
   assert.equal(value.work![0].pendingControl, undefined);
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
   assert.equal(calls, 1);
-}));
-
-test("a configuration saved while the call is running turns a pre-send failure into ordinary settlement", () => setup(["A"], async f => {
+})],
+  ["a configuration saved while the call is running turns a pre-send failure into ordinary settlement", () => setup(["A"], async f => {
   const [a] = f.ids;
   let release!: () => void; const gate = new Promise<void>(resolve => release = resolve);
   let calls = 0;
@@ -366,9 +357,8 @@ test("a configuration saved while the call is running turns a pre-send failure i
   assert.notEqual(value.executions!.find(item => item.rootMessageId === receipt.messageId)!.state, "active");
   assert.equal(value.transport!.messages.find(item => item.id === receipt.messageId)!.status, "failed");
   assert.ok(value.participants[0].pendingConfig, "the saved configuration remains pending for the next message");
-}));
-
-test("a paused execution refuses replace until resumed and resume does not enqueue a duplicate continuation", () => setup(["A"], async f => {
+})],
+  ["a paused execution refuses replace until resumed and resume does not enqueue a duplicate continuation", () => setup(["A"], async f => {
   const [a] = f.ids;
   let calls = 0;
   f.setRun(async () => ++calls === 1 ? safeFailure() : success("ok"));
@@ -390,9 +380,8 @@ test("a paused execution refuses replace until resumed and resume does not enque
   assert.equal(value.transport!.messages.find(item => item.id === messageId)!.status, "succeeded");
   assert.equal(calls, 2, "only the failed preflight and the confirmed execution ran");
   assert.equal(value.executions!.find(item => item.id === execution.id)!.state, "completed");
-}));
-
-test("cancelling a plain delegated step settles its parent execution", () => setup(["A", "B"], async f => {
+})],
+  ["cancelling a plain delegated step settles its parent execution", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let bRuns = 0;
   f.setRun(async ({ turn }) => {
@@ -413,9 +402,8 @@ test("cancelling a plain delegated step settles its parent execution", () => set
   assert.equal(settled.state, "failed", "a cancelled step cannot leave the plain parent active forever");
   assert.equal(settled.delegations.find(item => item.id === "step-b")!.state, "cancelled");
   assert.equal(bRuns, 1);
-}));
-
-test("work handoff supersedes the old coordinator's pending choice and protects the new coordinator", () => setup(["A", "B"], async f => {
+})],
+  ["work handoff supersedes the old coordinator's pending choice and protects the new coordinator", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   f.setRun(async () => safeFailure());
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.create", text: "do it", participantIds: [a] }, randomUUID(), f.read().revision);
@@ -434,9 +422,8 @@ test("work handoff supersedes the old coordinator's pending choice and protects 
   await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "sessionDecision.answer", participantId: decision.participantId,
     messageId: decision.messageId, attemptId: decision.attemptId, expectedEpoch: decision.epoch, decision: "cancel" }, randomUUID(), value.revision), /SESSION_DECISION_NOT_FOUND|SESSION_DECISION_NOT_PENDING/);
   await f.drain();
-}));
-
-test("a persisted decision and its answer survive real service restarts without duplicate execution or replay", async () => {
+})],
+  ["a persisted decision and its answer survive real service restarts without duplicate execution or replay", async () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-session-restart-")));
   mkdirSync(root + "/workspace");
   const options = { root: root + "/client-v1", validateProfile: async (p: any) => p };
@@ -515,9 +502,8 @@ test("a persisted decision and its answer survive real service restarts without 
     await service.close();
     rmSync(root, { recursive: true, force: true });
   }
-});
-
-test("a same-member pending choice blocks another message's retry evidence", () => setup(["A"], async f => {
+}],
+  ["a same-member pending choice blocks another message's retry evidence", () => setup(["A"], async f => {
   const [a] = f.ids;
   let call = 0;
   f.setRun(async () => {
@@ -534,9 +520,8 @@ test("a same-member pending choice blocks another message's retry evidence", () 
   const evidence = await f.client.messageEvidence(f.workspaceId, f.conversationId, first);
   assert.equal(evidence.canRetry, false, "retry would be refused because this member already has a pending session choice");
   assert.equal(evidence.nextAction, "answer_session_decision");
-}));
-
-test("two pending decisions for one member are both settled when one is replaced", () => setup(["A", "B"], async f => {
+})],
+  ["two pending decisions for one member are both settled when one is replaced", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let releaseA!: () => void; const gateA = new Promise<void>(resolve => releaseA = resolve);
   const seen = new Map<string, number>();
@@ -574,9 +559,8 @@ test("two pending decisions for one member are both settled when one is replaced
   assert.equal(direct.status, "cancelled");
   const edge = value.executions!.flatMap(item => item.delegations).find(item => item.id === "step-b")!;
   assert.equal(edge.state, "done");
-}));
-
-test("cancelling a plain delegated step stops an in-flight sibling before settling", () => setup(["A", "B", "C"], async f => {
+})],
+  ["cancelling a plain delegated step stops an in-flight sibling before settling", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let cAborted = false;
   f.setRun(async ({ turn, signal }) => {
@@ -611,9 +595,8 @@ test("cancelling a plain delegated step stops an in-flight sibling before settli
   assert.equal(settled.pendingControl, undefined);
   assert.equal(cAborted, true, "the live sibling call was aborted");
   assert.ok(settled.delegations.every(item => item.state === "cancelled" || item.state === "failed"), JSON.stringify(settled.delegations.map(item => item.state)));
-}));
-
-test("work handoff after a pending coordinator choice gives the new coordinator claimable work", () => setup(["A", "B"], async f => {
+})],
+  ["work handoff after a pending coordinator choice gives the new coordinator claimable work", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const runs: string[] = [];
   f.setRun(async ({ turn }) => { runs.push(turn.participantId); return turn.participantId === a ? safeFailure() : success("b completed"); });
@@ -630,9 +613,8 @@ test("work handoff after a pending coordinator choice gives the new coordinator 
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
   assert.equal(runs.filter(item => item === b).length, 1, "the new coordinator receives a continuation");
   assert.equal(value.work![0].goal.state, "completed");
-}));
-
-test("handoff during an in-flight work task leaves no stale decision and config saves cannot move the new goal", () => setup(["A", "B", "C"], async f => {
+})],
+  ["handoff during an in-flight work task leaves no stale decision and config saves cannot move the new goal", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let release!: () => void; const gate = new Promise<void>(resolve => release = resolve);
   f.setRun(async ({ turn }) => {
@@ -660,9 +642,8 @@ test("handoff during an in-flight work task leaves no stale decision and config 
   value = f.read();
   assert.equal(value.work![0].goal.state, before, "a stale member configuration save does not own the new coordinator goal");
   assert.equal(value.work![0].authority.coordinatorParticipantId, c);
-}));
-
-test("intent-routing work.handoff also closes pending choices and queues a continuation", () => setup(["A", "B"], async f => {
+})],
+  ["intent-routing work.handoff also closes pending choices and queues a continuation", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   f.setRun(async () => safeFailure());
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.create", text: "do it", participantIds: [a] }, randomUUID(), f.read().revision);
@@ -680,9 +661,8 @@ test("intent-routing work.handoff also closes pending choices and queues a conti
   assert.equal(sessionDecisionViews(value).length, 0);
   assert.ok(value.transport!.messages.some(message => message.workItemId === work.goal.id && !message.taskId && !message.senderParticipantId
     && message.status === "queued" && message.addressedParticipantIds.includes(b)), "the new coordinator has claimable work");
-}));
-
-test("cancelling a reviewer choice preserves the submitted result and resumes only the review", () => setup(["A", "B", "C"], async f => {
+})],
+  ["cancelling a reviewer choice preserves the submitted result and resumes only the review", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const calls: string[] = [];
   f.setRun(async ({ turn }) => {
@@ -722,9 +702,8 @@ test("cancelling a reviewer choice preserves the submitted result and resumes on
   assert.equal(calls.filter(item => item === "A-delegate").length, 1, "resume does not enqueue a coordinator continuation");
   assert.equal(value.work![0].tasks.find(item => item.id === "task-b")!.state, "done");
   assert.equal(value.work![0].goal.state, "completed");
-}));
-
-test("a paused work refuses replace and resuming it queues no duplicate coordinator call", () => setup(["A", "B"], async f => {
+})],
+  ["a paused work refuses replace and resuming it queues no duplicate coordinator call", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aRuns = 0, bRuns = 0;
   f.setRun(async ({ turn }) => {
@@ -762,9 +741,8 @@ test("a paused work refuses replace and resuming it queues no duplicate coordina
   assert.equal(bRuns, 1);
   assert.equal(value.work![0].goal.budget.chargedCalls, 3);
   assert.equal(value.work![0].goal.state, "completed");
-}));
-
-test("legacy OpenCode provider history handles repeated hashes, cycles and cancelled reusable turns", async () => {
+})],
+  ["legacy OpenCode provider history handles repeated hashes, cycles and cancelled reusable turns", async () => {
   const p1 = { toolId: "opencode-cli", model: "p1/test", reasoningEffort: "none" };
   const p2 = { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "none" };
   const h1 = profileHash(p1), h2 = profileHash(p2);
@@ -795,9 +773,8 @@ test("legacy OpenCode provider history handles repeated hashes, cycles and cance
   ]);
   reusable.transport.messages[0].attempts.unshift({ id: "t1", code: "CANCELLED_SESSION_REUSABLE" });
   await assert.rejects(prepareBindingRetry({ listClientWorkspaces: () => [] } as any, reusable, reusable.transport.messages[0], undefined, {}), /WORKSPACE_UNAVAILABLE/);
-});
-
-test("binding retry uses the accepted OpenCode provider rather than the last failed turn", async () => {
+}],
+  ["binding retry uses the accepted OpenCode provider rather than the last failed turn", async () => {
   const profile = { toolId: "opencode-cli", model: "p2/other", reasoningEffort: "none" };
   const conversation: any = {
     workspaceId: "w",
@@ -834,9 +811,8 @@ test("binding retry uses the accepted OpenCode provider rather than the last fai
   const accepted: any = structuredClone(conversation);
   accepted.transport.events = [{ kind: "session.provider", payload: { schemaVersion: 1, participantId: "a", channel: "control", epoch: 1, toolId: "opencode-cli", provider: "p2" } }];
   await assert.rejects(prepareBindingRetry({ listClientWorkspaces: () => [] } as any, accepted, accepted.transport.messages[0], undefined, {}), /WORKSPACE_UNAVAILABLE/);
-});
-
-test("cancelling a choice and rolling back its configuration settles the same member's other choice", () => setup(["A", "B"], async f => {
+}],
+  ["cancelling a choice and rolling back its configuration settles the same member's other choice", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let releaseA!: () => void; const gateA = new Promise<void>(resolve => releaseA = resolve);
   const seen = new Map<string, number>();
@@ -877,9 +853,8 @@ test("cancelling a choice and rolling back its configuration settles the same me
   const execution = value.executions!.find(item => item.id === stepDecision.executionId)!;
   assert.equal(execution.delegations.find(edge => edge.id === "step-b")?.state, "cancelled");
   assert.notEqual(execution.state, "active");
-}));
-
-test("attachment permission revocation with session replacement settles the old epoch's choice", () => setup(["A"], async f => {
+})],
+  ["attachment permission revocation with session replacement settles the old epoch's choice", () => setup(["A"], async f => {
   const [a] = f.ids;
   f.setRun(async () => safeFailure());
   let value = f.read();
@@ -904,9 +879,8 @@ test("attachment permission revocation with session replacement settles the old 
   assert.equal(value.transport!.messages.find(item => item.id === receipt.messageId)!.status, "cancelled");
   await f.drain(5);
   assert.notEqual(f.read().executions!.find(item => item.id === execution.id)!.state, "active");
-}));
-
-test("cancelling one plain delegated choice settles its pending sibling and blocks its retry", () => setup(["A", "B", "C"], async f => {
+})],
+  ["cancelling one plain delegated choice settles its pending sibling and blocks its retry", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const calls = new Map<string, number>();
   f.setRun(async ({ turn }) => {
@@ -943,9 +917,8 @@ test("cancelling one plain delegated choice settles its pending sibling and bloc
   assert.equal(calls.get(c), 1);
   const after = f.read().executions!.find(item => item.id === execution.id)!;
   assert.notEqual(after.state, "active");
-}));
-
-test("resuming work with one pending choice still restores another interrupted task without duplicate coordination", () => setup(["A", "B", "C"], async f => {
+})],
+  ["resuming work with one pending choice still restores another interrupted task without duplicate coordination", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -988,9 +961,8 @@ test("resuming work with one pending choice still restores another interrupted t
   assert.equal(bCalls, 2);
   assert.equal(cCalls, 2);
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
-}));
-
-test("a coordinator failure notice waiting for a choice stays active and answerable", () => setup(["A", "B"], async f => {
+})],
+  ["a coordinator failure notice waiting for a choice stays active and answerable", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1020,9 +992,8 @@ test("a coordinator failure notice waiting for a choice stays active and answera
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
   await f.drain(6);
   assert.equal(aCalls, 3, "the failure notice is dispatched again after replace");
-}));
-
-test("handing off while a supplement request waits for a choice transfers and consumes the supplement", () => setup(["A", "B"], async f => {
+})],
+  ["handing off while a supplement request waits for a choice transfers and consumes the supplement", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   const waitResult: ConversationTurnResult = { state: "succeeded", code: null, text: "need info", unspawned: false, startedAt: null, endedAt: null,
@@ -1061,9 +1032,8 @@ test("handing off while a supplement request waits for a choice transfers and co
   const bTurn = value.turns!.find(turn => turn.id === consumed.consumedTurnId)!;
   assert.equal(bTurn.participantId, b);
   assert.deepEqual(bTurn.supplementIds, [consumed.id]);
-}));
-
-test("cancelling a rollback choice settles a sibling choice in the same plain execution", () => setup(["A", "B", "C"], async f => {
+})],
+  ["cancelling a rollback choice settles a sibling choice in the same plain execution", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const calls = new Map<string, number>();
   f.setRun(async ({ turn }) => {
@@ -1102,9 +1072,8 @@ test("cancelling a rollback choice settles a sibling choice in the same plain ex
   await f.drain(5);
   assert.equal(calls.get(c), 1);
   assert.notEqual(f.read().executions!.find(item => item.id === execution.id)!.state, "active");
-}));
-
-test("cancelling a decision after a rollback never restores the rejected configuration", () => setup(["A"], async f => {
+})],
+  ["cancelling a decision after a rollback never restores the rejected configuration", () => setup(["A"], async f => {
   const [a] = f.ids;
   let calls = 0;
   f.setRun(async () => ++calls === 1 ? success("ok") : safeFailure());
@@ -1129,9 +1098,8 @@ test("cancelling a decision after a rollback never restores the rejected configu
   await f.answer(decisions[0].messageId, a, "cancel");
   value = f.read();
   assert.equal(value.participants[0].profile!.model, "test");
-}));
-
-test("handoff with a submitted review pending still delivers and consumes a supplement", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["handoff with a submitted review pending still delivers and consumes a supplement", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1173,9 +1141,8 @@ test("handoff with a submitted review pending still delivers and consumes a supp
   const dTurn = value.turns!.find(turn => turn.id === consumed.consumedTurnId)!;
   assert.equal(dTurn.participantId, d);
   assert.deepEqual(dTurn.supplementIds, [consumed.id]);
-}));
-
-test("a plain round failure settles pending choice siblings and blocks retry", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a plain round failure settles pending choice siblings and blocks retry", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const calls = new Map<string, number>();
   f.setRun(async ({ turn }) => {
@@ -1208,9 +1175,8 @@ test("a plain round failure settles pending choice siblings and blocks retry", (
   assert.equal(calls.get(b), 1);
   assert.equal(calls.get(c), 1);
   assert.notEqual(f.read().executions!.find(item => item.id === execution.id)!.state, "active");
-}));
-
-test("rework settles the old task decision and a stale member configuration save does not pause the new owner", () => setup(["A", "B", "C"], async f => {
+})],
+  ["rework settles the old task decision and a stale member configuration save does not pause the new owner", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1250,9 +1216,8 @@ test("rework settles the old task decision and a stale member configuration save
   assert.equal(current.goal.state, "completed");
   assert.equal(cCalls, 1);
   assert.equal(bCalls, 1);
-}));
-
-test("cancelling a work with a pending supplement choice resolves it and blocks retry", () => setup(["A"], async f => {
+})],
+  ["cancelling a work with a pending supplement choice resolves it and blocks retry", () => setup(["A"], async f => {
   const [a] = f.ids;
   let aCalls = 0;
   const waitResult: ConversationTurnResult = { state: "succeeded", code: null, text: "need info", unspawned: false, startedAt: null, endedAt: null,
@@ -1287,9 +1252,8 @@ test("cancelling a work with a pending supplement choice resolves it and blocks 
   await f.drain(6);
   assert.equal(f.read().work![0].goal.state, "cancelled");
   assert.notEqual(f.read().transport!.messages.find(item => item.id === requestReceipt.messageId)!.status, "queued");
-}));
-
-test("cancelling an execution settles its pending choices so evidence matches retry", () => setup(["A", "B", "C"], async f => {
+})],
+  ["cancelling an execution settles its pending choices so evidence matches retry", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   f.setRun(async ({ turn }) => {
     if (turn.participantId === a) return success("delegate", [
@@ -1318,9 +1282,8 @@ test("cancelling an execution settles its pending choices so evidence matches re
     assert.equal(evidence.canRetry, false);
     await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "retry", messageId: decision.messageId }, randomUUID(), value.revision), /RETRY_REQUIRES_UNSPAWNED/);
   }
-}));
-
-test("automatic closing waits for the coordinator's pending choice", () => setup(["A", "B"], async f => {
+})],
+  ["automatic closing waits for the coordinator's pending choice", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1355,9 +1318,8 @@ test("automatic closing waits for the coordinator's pending choice", () => setup
   assert.equal(value.work![0].goal.state, "completed");
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
   assert.equal(aCalls, 3, "delegation, failed supplement turn, then the replacement completes the work");
-}));
-
-test("closing consumption clears the queued supplement so primary change is not blocked", () => setup(["A", "B"], async f => {
+})],
+  ["closing consumption clears the queued supplement so primary change is not blocked", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1388,9 +1350,8 @@ test("closing consumption clears the queued supplement so primary change is not 
   await f.client.command(f.workspaceId, f.conversationId, { kind: "primary.set", targetParticipantId: b,
     expectedPrimaryRevision: value.primaryRevision }, randomUUID(), value.revision);
   assert.equal(f.read().primaryParticipantId, b);
-}));
-
-test("handoff after a pending closing choice supersedes the closing message", () => setup(["A", "B"], async f => {
+})],
+  ["handoff after a pending closing choice supersedes the closing message", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1425,9 +1386,8 @@ test("handoff after a pending closing choice supersedes the closing message", ()
   assert.equal(work.goal.state, "completed");
   assert.equal(work.supplements![0].state, "consumed");
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
-}));
-
-test("retry is refused when a plain round sibling was cancelled", () => setup(["A", "B", "C"], async f => {
+})],
+  ["retry is refused when a plain round sibling was cancelled", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const calls = new Map<string, number>();
   f.setRun(async ({ turn }) => {
@@ -1455,9 +1415,8 @@ test("retry is refused when a plain round sibling was cancelled", () => setup(["
   value = f.read();
   assert.equal(calls.get(c), 1);
   assert.equal(value.executions!.find(item => item.id === execution.id)!.state, "failed");
-}));
-
-test("cancelled execution rejects a late pre-send failure receipt instead of retrying", () => setup(["A", "B", "C"], async f => {
+})],
+  ["cancelled execution rejects a late pre-send failure receipt instead of retrying", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let releaseC!: () => void; const gateC = new Promise<void>(resolve => releaseC = resolve);
   let cCalls = 0;
@@ -1499,9 +1458,8 @@ test("cancelled execution rejects a late pre-send failure receipt instead of ret
   await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "retry", messageId: cMessage.id }, randomUUID(), value.revision), /RETRY_REQUIRES_UNSPAWNED/);
   await f.drain(5);
   assert.equal(cCalls, 1);
-}));
-
-test("cancelled work rejects a late pre-send failure receipt instead of retrying", () => setup(["A", "B"], async f => {
+})],
+  ["cancelled work rejects a late pre-send failure receipt instead of retrying", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let releaseB!: () => void; const gateB = new Promise<void>(resolve => releaseB = resolve);
   let bCalls = 0;
@@ -1535,9 +1493,8 @@ test("cancelled work rejects a late pre-send failure receipt instead of retrying
   await f.drain(5);
   assert.equal(bCalls, 1);
   assert.equal(f.read().work![0].goal.state, "cancelled");
-}));
-
-test("manually closing a work settles its pending supplement choice", () => setup(["A"], async f => {
+})],
+  ["manually closing a work settles its pending supplement choice", () => setup(["A"], async f => {
   const [a] = f.ids;
   let aCalls = 0;
   const waitResult: ConversationTurnResult = { state: "succeeded", code: null, text: "need info", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString(),
@@ -1566,9 +1523,8 @@ test("manually closing a work settles its pending supplement choice", () => setu
   assertProofsMatchAttempts(value, work.manualClose!);
   assert.equal((await f.client.messageEvidence(f.workspaceId, f.conversationId, decision.messageId)).canRetry, false);
   await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "retry", messageId: decision.messageId }, randomUUID(), value.revision), /RETRY_REQUIRES_UNSPAWNED/);
-}));
-
-test("manually closing an execution settles its pending choices", () => setup(["A", "B", "C"], async f => {
+})],
+  ["manually closing an execution settles its pending choices", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   f.setRun(async ({ turn }) => {
     if (turn.participantId === a) return { ...success("delegate", [
@@ -1594,9 +1550,8 @@ test("manually closing an execution settles its pending choices", () => setup(["
     assert.equal((await f.client.messageEvidence(f.workspaceId, f.conversationId, decision.messageId)).canRetry, false);
     await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "retry", messageId: decision.messageId }, randomUUID(), value.revision), /RETRY_REQUIRES_UNSPAWNED/);
   }
-}));
-
-test("a configuration proven in an older epoch does not offer rollback after session replacement", () => setup(["A"], async f => {
+})],
+  ["a configuration proven in an older epoch does not offer rollback after session replacement", () => setup(["A"], async f => {
   const [a] = f.ids;
   let calls = 0;
   f.setRun(async () => { calls++; return calls <= 2 ? success("ok") : safeFailure(); });
@@ -1621,4 +1576,5 @@ test("a configuration proven in an older epoch does not offer rollback after ses
   assert.equal(decisions[0].previousConfig, undefined, "a configuration already proven with this revision stays proven across epochs");
   await f.answer(decisions[0].messageId, a, "cancel");
   assert.equal(f.read().participants[0].profile!.model, "new");
-}));
+})],
+]));

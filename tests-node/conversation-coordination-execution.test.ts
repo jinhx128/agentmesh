@@ -6,13 +6,15 @@ import { ConversationExecutor, type ConversationTurnRunner } from "../packages/r
 import { controlMessageExecution, rejectMessageExecutionActions, retryMessageExecution } from "../packages/runtime/src/conversations/message-executions.js";
 import { readConversationWorkOutput } from "../packages/runtime/src/conversations/output.js";
 import { DEFAULT_REQUEST_DURATION_MS } from "../packages/core/src/conversations.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const done = (text: string, actions: any[] = []) => ({ state: "succeeded" as const, text, code: null, unspawned: false, startedAt: null, endedAt: null, workOutput: { text, disposition: "done" as const, actions } });
 const delegate = (id: string, ownerParticipantId = id, dependsOn: string[] = []) => ({ kind: "task.delegate", id, ownerParticipantId, title: id, request: `work-${id}`, dependsOn });
 const held = () => { let release!: () => void; const promise = new Promise<void>(resolve => release = resolve); return { promise, release }; };
 const send = (client: Parameters<Parameters<typeof coordinationFixture>[0]>[0]["client"], workspace: string, members = ["b", "c"]) => client.send(workspace, "conversation", "coordinate", "root", members, { routingVersion: 1, expectedPrimaryRevision: 0 });
 
-test("a coordinator's blank progress line still dispatches both greetings and returns to the coordinator once", () => coordinationFixture(async ({ api, value, client }) => {
+test("conversation coordination execution scenarios (part 1)", groupedScenarios([
+  ["a coordinator's blank progress line still dispatches both greetings and returns to the coordinator once", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId), calls: string[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     calls.push(turn.participantId);
@@ -25,9 +27,8 @@ test("a coordinator's blank progress line still dispatches both greetings and re
     assert.deepEqual(calls, ["a", "b", "c", "a"]);
     assert.equal(api.store.read(value.workspaceId, value.id).executions![0].state, "completed");
   } finally { await executor.stop(); }
-}));
-
-test("one coordinated root runs B/C concurrently, reserves A's FIFO through waiting, then summarizes before the later A request", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["one coordinated root runs B/C concurrently, reserves A's FIFO through waiting, then summarizes before the later A request", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId), wait = held(), calls: Parameters<ConversationTurnRunner["run"]>[0][] = [];
   const executor = new ConversationExecutor(api, { async run(input) {
     calls.push(input);
@@ -51,7 +52,8 @@ test("one coordinated root runs B/C concurrently, reserves A's FIFO through wait
     assert.ok(!calls[3].context.messages.some(m => m.text === "later-a"));
     const current = api.store.read(value.workspaceId, value.id); assert.equal(current.executions![0].state, "completed"); assert.equal(current.executions![0].budget.calls, 4);
   } finally { wait.release(); await executor.stop(); }
-}));
+})],
+]));
 
 for (const target of ["a", "d"]) test(`coordinator rejects delegation outside the selected children (${target}) atomically`, () => coordinationFixture(async ({ api, value, client }) => {
   await send(client, value.workspaceId); let calls = 0;
@@ -60,7 +62,8 @@ for (const target of ["a", "d"]) test(`coordinator rejects delegation outside th
   finally { await executor.stop(); }
 }));
 
-test("a coordinated child cannot delegate, while an independent sibling completes and A reports the partial failure", () => coordinationFixture(async ({ api, value, client }) => {
+test("conversation coordination execution scenarios (part 2)", groupedScenarios([
+  ["a coordinated child cannot delegate, while an independent sibling completes and A reports the partial failure", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId); const calls: string[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     calls.push(turn.participantId);
@@ -76,9 +79,8 @@ test("a coordinated child cannot delegate, while an independent sibling complete
     const disposition = current.transport!.messages.find(m => m.id === e.dispositionMessageId)!;
     assert.match(disposition.text, /以下步骤失败/); assert.match(disposition.text, /b/); assert.deepEqual(disposition.addressedParticipantIds, ["a"]);
   } finally { await executor.stop(); }
-}));
-
-test("a failed child only cancels dependent branches, and the reserved last call summarizes actual outcomes", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["a failed child only cancels dependent branches, and the reserved last call summarizes actual outcomes", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId, ["b", "c", "d"]), calls: string[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     calls.push(turn.participantId);
@@ -96,9 +98,8 @@ test("a failed child only cancels dependent branches, and the reserved last call
     assert.match(reasons.get("d") ?? "", /所依赖的委派未执行/);
     assert.equal(e.nonParticipation?.some(entry => entry.participantId === "c") ?? false, false);
   } finally { await executor.stop(); }
-}));
-
-test("cross-root waiting cycles are rejected before the new delegation batch starts", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["cross-root waiting cycles are rejected before the new delegation batch starts", () => coordinationFixture(async ({ api, value, client }) => {
   // Simulate an existing snapshot with two frozen coordinators. Both started
   // before either issued its delegation; changing primary now will be guarded in P10.4.
   const root = await send(client, value.workspaceId), wait = held(), bWait = held(); let aCalls = 0, bCalls = 0;
@@ -116,9 +117,8 @@ test("cross-root waiting cycles are rejected before the new delegation batch sta
     assert.ok(current.transport!.messages.flatMap(m => m.attempts ?? []).some(a => a.code === "DELEGATION_WAIT_CYCLE"));
     assert.equal(aCalls, 1); assert.equal(bCalls, 1);
   } finally { wait.release(); bWait.release(); await executor.stop(); }
-}));
-
-test("a rejected delegation plan gets one direct-answer retry and never loops", () => {
+})],
+  ["a rejected delegation plan gets one direct-answer retry and never loops", () => {
   const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", revision: 1, state: "active",
     budget: testExecutionBudget(1, 8, 0, 1000), delegations: [], resultMessageId: null, closingMessageId: null };
   const value: any = { primaryRevision: 0, participants: [{ id: "a", name: "A", enabled: true }], turns: [],
@@ -140,9 +140,8 @@ test("a rejected delegation plan gets one direct-answer retry and never loops", 
   assert.equal(value.transport.messages.filter((message: any) => message.text.startsWith("Runtime拒绝本次分工：")).length, 1, "the second rejection ends the round without another retry");
   assert.equal(execution.state, "failed");
   assert.equal(value.transport.messages.find((message: any) => message.id === "second").internal, undefined, "the best available answer remains visible");
-});
-
-test("paused and budget-waiting coordinated roots retain A's queue until explicit cancellation", () => coordinationFixture(async ({ api, value, client }) => {
+}],
+  ["paused and budget-waiting coordinated roots retain A's queue until explicit cancellation", () => coordinationFixture(async ({ api, value, client }) => {
   await send(client, value.workspaceId); let calls = 0;
   const executor = new ConversationExecutor(api, { async run() { calls++; return { ...done("needs user"), workOutput: { text: "needs user", disposition: "wait", actions: [] } }; } });
   try {
@@ -152,9 +151,8 @@ test("paused and budget-waiting coordinated roots retain A's queue until explici
     await api.update(value.workspaceId, value.id, v => controlMessageExecution(v, v.executions![0].id, "cancel", v.executions![0].revision), "fixture.cancel");
     await executor.tick(); await executor.idle(); assert.equal(calls, 2);
   } finally { await executor.stop(); }
-}));
-
-test("reserved summary budget waits without failing undispatched children and resumes only after an explicit allowance", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["reserved summary budget waits without failing undispatched children and resumes only after an explicit allowance", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId); const calls: string[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     calls.push(turn.participantId);
@@ -170,9 +168,8 @@ test("reserved summary budget waits without failing undispatched children and re
     for (let i = 0; i < 4; i++) { await executor.tick(); await executor.idle(); }
     e = api.store.read(value.workspaceId, value.id).executions![0]; assert.deepEqual(calls, ["a", "b", "c", "a"]); assert.equal(e.state, "completed"); assert.equal(e.budget.calls, 4);
   } finally { await executor.stop(); }
-}));
-
-test("cancel waits for all child exits, preserves unknown, and never accepts a late delegation", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["cancel waits for all child exits, preserves unknown, and never accepts a late delegation", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId), wait = held();
   const executor = new ConversationExecutor(api, { async run({ turn, signal }) {
     if (turn.messageId === root.messageId) return done("plan", [delegate("b"), delegate("c")]);
@@ -188,9 +185,8 @@ test("cancel waits for all child exits, preserves unknown, and never accepts a l
     const current = api.store.read(value.workspaceId, value.id); e = current.executions![0];
     assert.equal(e.pendingControl, "cancel"); assert.notEqual(e.state, "completed"); assert.equal(e.delegations.length, 2); assert.equal(current.turns!.filter(t => t.state === "unknown").length, 1); assert.equal(current.transport!.queue.frozen, true);
   } finally { wait.release(); await assert.rejects(executor.stop(), /WAITING_RECONCILE/); }
-}));
-
-test('two unstarted child steps can retry after an unstarted summary without replaying the coordinator plan', () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ['two unstarted child steps can retry after an unstarted summary without replaying the coordinator plan', () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId);
   let repaired = false, plans = 0;
   const replies: string[] = [];
@@ -210,9 +206,8 @@ test('two unstarted child steps can retry after an unstarted summary without rep
     assert.equal(after.state, 'completed'); assert.notEqual(after.closingMessageId, previous.closingMessageId);
     assert.equal(plans, 1); assert.deepEqual(replies.sort(), ['a', 'b', 'c']);
   } finally { await executor.stop(); }
-}));
-
-test("with coordination off B and C receive the same message concurrently even after the switch is turned back on", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["with coordination off B and C receive the same message concurrently even after the switch is turned back on", () => coordinationFixture(async ({ api, value, client }) => {
   const command = (enabled: boolean, revision: number) => client.command(value.workspaceId, value.id, { kind: "coordination.set", enabled }, `set-${enabled}`, revision);
   const off = await command(false, value.revision);
   const root = await client.send(value.workspaceId, value.id, "answer independently", "both", ["b", "c"], { routingVersion: 1, expectedPrimaryRevision: 0, expectedPrimaryCoordination: false });
@@ -234,9 +229,8 @@ test("with coordination off B and C receive the same message concurrently even a
     assert.deepEqual(stored.transport!.messages.filter(item => item.senderParticipantId).map(item => item.text).sort(), ["reply-b", "reply-c"]);
     assert.deepEqual(stored.executions!.map(item => [item.ownerParticipantId, item.state]).sort(), [["b", "completed"], ["c", "completed"]]);
   } finally { barrier.release(); await executor.stop(); }
-}));
-
-test("with coordination on a single @B is answered directly by B", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["with coordination on a single @B is answered directly by B", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId, ["b"]), calls: string[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     calls.push(turn.participantId);
@@ -250,9 +244,8 @@ test("with coordination on a single @B is answered directly by B", () => coordin
     assert.equal(stored.transport!.messages[0].routing?.mode, "direct");
     assert.deepEqual(stored.executions!.map(item => [item.ownerParticipantId, item.state]), [["b", "completed"]]);
   } finally { await executor.stop(); }
-}));
-
-test("removing B from a queued direct message cancels only its B delivery", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["removing B from a queued direct message cancels only its B delivery", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId, ["b", "c"]);
   await client.command(value.workspaceId, value.id, { kind: "member.remove", participantId: "b", pendingMessages: { kind: "cancel" } }, "remove", root.revision);
   const calls: string[] = [];
@@ -262,9 +255,8 @@ test("removing B from a queued direct message cancels only its B delivery", () =
     assert.deepEqual(calls, ["c"]);
     assert.deepEqual(api.store.read(value.workspaceId, value.id).transport!.messages[0].deliveries!.map(d => [d.participantId, d.state]), [["b", "cancelled"], ["c", "succeeded"]]);
   } finally { await executor.stop(); }
-}, { primaryCoordination: false }));
-
-test("retry of a partially summarized round goes to the current primary once and only missing work can be delegated", () => coordinationFixture(async ({ api, value, client }) => {
+}, { primaryCoordination: false })],
+  ["retry of a partially summarized round goes to the current primary once and only missing work can be delegated", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId);
   const read = () => api.store.read(value.workspaceId, value.id);
   const recipients: string[] = [];
@@ -289,9 +281,8 @@ test("retry of a partially summarized round goes to the current primary once and
     recipients.length = 0; await executor.tick(); await executor.idle(); assert.deepEqual(recipients, ["d"]);
     assert.equal(read().executions![0].resultMessageId, prior.resultMessageId);
   } finally { await executor.stop(); }
-}));
-
-test("if the missing contributor has since left, the primary can complete the retry alone", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["if the missing contributor has since left, the primary can complete the retry alone", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId, ["c", "d"]);
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     if (turn.messageId === root.messageId) return done("plan", [delegate("c"), delegate("d")]);
@@ -307,9 +298,8 @@ test("if the missing contributor has since left, the primary can complete the re
     const e = read().executions!.find(e => e.rootMessageId === retry.messageId)!;
     assert.equal(e.ownerParticipantId, "a"); assert.equal(e.state, "completed");
   } finally { await executor.stop(); }
-}));
-
-test("a peer coordinates its own round, delegates and summarizes, then keeps the retry after settings change", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["a peer coordinates its own round, delegates and summarizes, then keeps the retry after settings change", () => coordinationFixture(async ({ api, value, client }) => {
   const read = () => api.store.read(value.workspaceId, value.id);
   const root = await client.send(value.workspaceId, value.id, "compare", "peer", ["b", "c"], { routingVersion: 2, coordinatorParticipantId: "c", expectedPrimaryRevision: 0 });
   const calls: string[] = [];
@@ -330,9 +320,8 @@ test("a peer coordinates its own round, delegates and summarizes, then keeps the
     assert.deepEqual(msg.routing, read().transport!.messages[0].routing);
     await executor.tick(); await executor.idle(); assert.deepEqual(calls, ["c", "b", "c", "c", "c"]);
   } finally { await executor.stop(); }
-}, { primaryCoordination: false }));
-
-test("a failed child is handed back once and the coordinator can take the step over in the same round", () => coordinationFixture(async ({ api, value, client }) => {
+}, { primaryCoordination: false })],
+  ["a failed child is handed back once and the coordinator can take the step over in the same round", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId), calls: string[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn, context }) {
     calls.push(`${turn.participantId}:${turn.delegationId ?? "root"}`);
@@ -350,7 +339,8 @@ test("a failed child is handed back once and the coordinator can take the step o
     assert.equal(execution.delegations.find(d => d.id === "b")!.state, "done");
     assert.equal(execution.state, "completed");
   } finally { await executor.stop(); }
-}));
+})],
+]));
 
 for (const partial of [false, true]) test(`selected members each contribute once when a v2 coordinator ${partial ? "assigns only one member" : "answers hello without assignments"}`, () => coordinationFixture(async ({ api, value, client }) => {
   const selected = partial ? ["a", "b", "c"] : ["a", "b", "c", "d"];
@@ -377,7 +367,8 @@ for (const partial of [false, true]) test(`selected members each contribute once
   } finally { await executor.stop(); }
 }));
 
-test("parallel members each get the remaining duration and leave time for the coordinator's summary", () => coordinationFixture(async ({ api, value, client }) => {
+test("conversation coordination execution scenarios (part 3)", groupedScenarios([
+  ["parallel members each get the remaining duration and leave time for the coordinator's summary", () => coordinationFixture(async ({ api, value, client }) => {
   // A short request, so the summary's share decides the members' limit.
   await client.command(value.workspaceId, value.id, { kind: "request.duration.set", durationMs: 300000 }, "short", api.store.read(value.workspaceId, value.id).revision);
   const root = await send(client, value.workspaceId), gate = held();
@@ -400,9 +391,8 @@ test("parallel members each get the remaining duration and leave time for the co
     assert.ok(members[0].limit - members[1].limit < 2000, `${members[0].limit} vs ${members[1].limit}`);
     assert.ok(members[0].limit > 140000 && members[0].limit <= 287000 - 45000, String(members[0].limit));
   } finally { gate.release(); await executor.stop(); }
-}));
-
-test("granting more time after children settle dispatches only the actual summary", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["granting more time after children settle dispatches only the actual summary", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId), calls: string[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     calls.push(turn.messageId);
@@ -420,9 +410,8 @@ test("granting more time after children settle dispatches only the actual summar
     assert.equal(result.state, "completed");
     assert.deepEqual(calls.slice(3), [result.closingMessageId]);
   } finally { await executor.stop(); }
-}));
-
-test("calls running side by side are charged once against the request's time", async () => {
+})],
+  ["calls running side by side are charged once against the request's time", async () => {
   const { settleMessageExecution } = await import("../packages/runtime/src/conversations/message-executions.js");
   const at = (s: number) => new Date(Date.UTC(2026, 10, 30, 6, 0, s)).toISOString();
   const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", revision: 1, state: "failed", budget: testExecutionBudget(0, 8, 0, 300000), delegations: [] };
@@ -436,9 +425,8 @@ test("calls running side by side are charged once against the request's time", a
   // A call without timestamps is charged its own duration, as before.
   settleMessageExecution(value, { executionId: "x" } as any, "succeeded", null, undefined, undefined, 5000);
   assert.equal(execution.budget.elapsedMs, (57 + 61 + 68 + 5) * 1000);
-});
-
-test("requests run up to 30 minutes by default, a new setting applies to later requests, and each call may use the request's remaining time", () => coordinationFixture(async ({ api, value, client }) => {
+}],
+  ["requests run up to 30 minutes by default, a new setting applies to later requests, and each call may use the request's remaining time", () => coordinationFixture(async ({ api, value, client }) => {
   assert.equal(api.store.read(value.workspaceId, value.id).requestDurationMs, undefined, "nothing chosen: the default applies");
   const root = await send(client, value.workspaceId), limits: number[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
@@ -457,9 +445,8 @@ test("requests run up to 30 minutes by default, a new setting applies to later r
     await client.command(value.workspaceId, value.id, { kind: "request.duration.set", durationMs: 1800000 }, "reset", api.store.read(value.workspaceId, value.id).revision);
     assert.equal(api.store.read(value.workspaceId, value.id).requestDurationMs, undefined, "back to the default");
   } finally { await executor.stop(); }
-}));
-
-test("when no member step can get time after the summary's share, the request waits for more time instead of hanging", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["when no member step can get time after the summary's share, the request waits for more time instead of hanging", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId, ["b", "c"]), calls: string[] = [];
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     calls.push(turn.participantId);
@@ -482,9 +469,8 @@ test("when no member step can get time after the summary's share, the request wa
     assert.equal(resumed.budget.maxCalls, 12); assert.equal(resumed.budget.maxDurationMs, DEFAULT_REQUEST_DURATION_MS + 300000);
     assert.deepEqual(calls, ["a", "b", "c", "a"]); assert.equal(resumed.state, "completed");
   } finally { await executor.stop(); }
-}));
-
-test("a step dropped with its dependency reports that reason instead of the coordinator's choice", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["a step dropped with its dependency reports that reason instead of the coordinator's choice", () => coordinationFixture(async ({ api, value, client }) => {
   await api.update(value.workspaceId, value.id, (v: any) => {
     for (const id of ["e", "f", "g"]) v.participants.push({ ...structuredClone(v.participants[1]), id, name: id });
   }, "fixture.dependent-members");
@@ -503,9 +489,8 @@ test("a step dropped with its dependency reports that reason instead of the coor
     assert.match(reasons.get("f") ?? "", /上限/);
     assert.match(reasons.get("g") ?? "", /所依赖的委派未执行/);
   } finally { await executor.stop(); }
-}));
-
-test("an assigned reviewer that never ran is reported as an unexecuted review", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["an assigned reviewer that never ran is reported as an unexecuted review", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "compare", participantIds: ["b", "c"], routingVersion: 1, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true } as any, "review-root");
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     if (turn.messageId === root.messageId) return done("plan", [{ ...delegate("b"), reviewerParticipantId: "c" }]);
@@ -518,9 +503,8 @@ test("an assigned reviewer that never ran is reported as an unexecuted review", 
     const reviewer = execution.nonParticipation?.find(entry => entry.participantId === "c");
     assert.match(reviewer?.reason ?? "", /复核未执行/);
   } finally { await executor.stop(); }
-}));
-
-test("auto participation caps a round at four distinct members and records the dropped candidate", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["auto participation caps a round at four distinct members and records the dropped candidate", () => coordinationFixture(async ({ api, value, client }) => {
   await api.update(value.workspaceId, value.id, (v: any) => {
     for (const id of ["e", "f"]) v.participants.push({ ...structuredClone(v.participants[1]), id, name: id });
   }, "fixture.more-members");
@@ -538,9 +522,8 @@ test("auto participation caps a round at four distinct members and records the d
     assert.deepEqual(execution.nonParticipation?.map(p => p.participantId), ["f"]);
     assert.match(execution.nonParticipation![0].reason, /上限/);
   } finally { await executor.stop(); }
-}));
-
-test("a waiting child can be continued while a sibling call is still running", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["a waiting child can be continued while a sibling call is still running", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId), release = held(), calls: Parameters<ConversationTurnRunner["run"]>[0][] = [];
   let bCalls = 0, cStarted!: () => void;
   const siblingStarted = new Promise<void>(resolve => cStarted = resolve);
@@ -578,9 +561,8 @@ test("a waiting child can be continued while a sibling call is still running", (
     for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
     assert.equal(api.store.read(value.workspaceId, value.id).executions![0].state, "completed");
   } finally { release.release(); await executor.stop(); }
-}));
-
-test("a wait before planning cannot freeze generic reasons over the round's real cap and dependency", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["a wait before planning cannot freeze generic reasons over the round's real cap and dependency", () => coordinationFixture(async ({ api, value, client }) => {
   await api.update(value.workspaceId, value.id, (v: any) => {
     for (const id of ["e", "f", "g"]) v.participants.push({ ...structuredClone(v.participants[1]), id, name: id });
   }, "fixture.wait-members");
@@ -607,9 +589,8 @@ test("a wait before planning cannot freeze generic reasons over the round's real
     assert.doesNotMatch(reasons.get("f") ?? "", /无需参与/);
     assert.ok(["completed", "failed"].includes(execution.state));
   } finally { await executor.stop(); }
-}));
-
-test("a reviewer that started and failed is not recorded as never having run", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["a reviewer that started and failed is not recorded as never having run", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "compare", participantIds: ["b", "c"], routingVersion: 1, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true } as any, "review-fail-root");
   const executor = new ConversationExecutor(api, { async run({ turn }) {
     if (turn.messageId === root.messageId) return done("plan", [{ ...delegate("b"), reviewerParticipantId: "c" }]);
@@ -623,9 +604,8 @@ test("a reviewer that started and failed is not recorded as never having run", (
     assert.equal(execution.nonParticipation?.some(entry => entry.participantId === "c") ?? false, false);
     assert.equal(execution.state, "failed");
   } finally { await executor.stop(); }
-}));
-
-test("a cancelled delegated step resumes without inheriting cancelled history from the member session", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["a cancelled delegated step resumes without inheriting cancelled history from the member session", () => coordinationFixture(async ({ api, value, client }) => {
   await api.update(value.workspaceId, value.id, v => {
     v.transport!.messages.push(
       { id: "old-step", sequence: v.transport!.messages.length + 1, text: "old step", addressedParticipantIds: ["b"], primaryRevision: 0, status: "cancelled", internal: true },
@@ -660,9 +640,8 @@ test("a cancelled delegated step resumes without inheriting cancelled history fr
     assert.equal(execution.state, "completed");
     assert.equal(current.transport!.messages.find(m => m.id === recoveryId)!.attempts?.at(-1)?.code ?? null, null);
   } finally { await executor.stop(); }
-}));
-
-test("repeated cancellations and resumes keep the original delegation assignment in context", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["repeated cancellations and resumes keep the original delegation assignment in context", () => coordinationFixture(async ({ api, value, client }) => {
   await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto", (await client.show(value.workspaceId, value.id)).revision);
   const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "plan teams", participantIds: ["b", "c"], routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true } as any, "double-resume-root");
   const dispatches: string[] = [], contexts: string[][] = [];
@@ -699,9 +678,8 @@ test("repeated cancellations and resumes keep the original delegation assignment
     assert.equal(execution.state, "completed");
     assert.ok(contexts[2]!.includes("work-b-step"), "the second resumed call still sees the original delegation request");
   } finally { await executor.stop(); }
-}));
-
-test("a member whose started step is taken over stays recorded as having taken part", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["a member whose started step is taken over stays recorded as having taken part", () => coordinationFixture(async ({ api, value, client }) => {
   await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto", (await client.show(value.workspaceId, value.id)).revision);
   const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "compare", participantIds: ["b", "c"], routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true } as any, "takeover-root");
   const executor = new ConversationExecutor(api, { async run({ conversation, turn }) {
@@ -719,9 +697,8 @@ test("a member whose started step is taken over stays recorded as having taken p
     assert.equal(execution.nonParticipation?.some(entry => entry.participantId === "b") ?? false, false, "an actually started member is never listed as skipped");
     assert.match(execution.nonParticipation?.find(entry => entry.participantId === "c")?.reason ?? "", /协调者判断该成员无需参与/);
   } finally { await executor.stop(); }
-}));
-
-test("rework cannot reach a member omitted by the auto-participation cap", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["rework cannot reach a member omitted by the auto-participation cap", () => coordinationFixture(async ({ api, value, client }) => {
   await api.update(value.workspaceId, value.id, v => { for (const id of ["e", "f"]) v.participants.push({ ...v.participants[1], id, name: id }); }, "fixture.more-members");
   await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto", (await client.show(value.workspaceId, value.id)).revision);
   const root = await client.command(value.workspaceId, value.id, { kind: "send", text: "compare", participantIds: ["b", "c", "d", "e", "f"], routingVersion: 2, expectedPrimaryRevision: 0, expectedPrimaryCoordination: true, expectedCoordinatorAutoParticipation: true } as any, "cap-rework-root");
@@ -740,9 +717,8 @@ test("rework cannot reach a member omitted by the auto-participation cap", () =>
     assert.ok(execution.delegations.every(d => d.ownerParticipantId !== "f"));
     assert.ok(current.transport!.messages.flatMap(m => m.attempts ?? []).some(a => a.code === "DELEGATION_PARTICIPANT_SCOPE"));
   } finally { await executor.stop(); }
-}));
-
-test("a coordinator-only failure can be retried as a fresh coordinated request", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["a coordinator-only failure can be retried as a fresh coordinated request", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId), calls: string[] = [];
   let retryId = "";
   const executor = new ConversationExecutor(api, { async run({ turn }) {
@@ -767,10 +743,8 @@ test("a coordinator-only failure can be retried as a fresh coordinated request",
     assert.equal(current.executions!.find(e => e.rootMessageId === retryId)!.state, "completed");
     assert.ok(calls.includes("child:b"), "the retried coordinator can still delegate");
   } finally { await executor.stop(); }
-}));
-
-
-test("a coordinated retry blocks plain retry of the original execution and keeps the original request across consecutive retries", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["a coordinated retry blocks plain retry of the original execution and keeps the original request across consecutive retries", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId);
   const read = () => api.store.read(value.workspaceId, value.id);
   const executor = new ConversationExecutor(api, { async run() {
@@ -799,9 +773,8 @@ test("a coordinated retry blocks plain retry of the original execution and keeps
     assert.ok(secondMessage.inputMessageIds?.includes(root.messageId!), "a consecutive retry still includes the original request");
     assert.ok(secondMessage.inputMessageIds?.includes(first.messageId!), "a consecutive retry also includes the previous retry request");
   } finally { await executor.stop(); }
-}));
-
-test("coordinator retry does not keep addressing members who already left", () => coordinationFixture(async ({ api, value, client }) => {
+})],
+  ["coordinator retry does not keep addressing members who already left", () => coordinationFixture(async ({ api, value, client }) => {
   const root = await send(client, value.workspaceId);
   const read = () => api.store.read(value.workspaceId, value.id);
   const executor = new ConversationExecutor(api, { async run() {
@@ -818,4 +791,5 @@ test("coordinator retry does not keep addressing members who already left", () =
     assert.ok(message.addressedParticipantIds.includes("b"));
     assert.ok(!message.addressedParticipantIds.includes("c"), "departed members must not stay addressed on the retry");
   } finally { await executor.stop(); }
-}));
+})],
+]));

@@ -11,6 +11,7 @@ import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { scheduleConversationTasks } from "../packages/runtime/src/conversations/delegation.js";
 import { setupClosure, type Setup, waitForCondition, waitUntil } from "./helpers/session-decision-closure.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -85,7 +86,8 @@ for (const mode of ["cancel", "edit"] as const) test(`withdrawing or editing a s
   assert.equal(last.some(text => text.includes("WITHDRAWN_SECRET_XYZ") || text.includes("EDITED_SECRET_XYZ")), false, "withdrawn or edited user text is not sent");
 }));
 
-test("two consecutive closing replacements keep the original tool evidence", () => setup(["A", "B"], async f => {
+test("conversation session decision closure round19 scenarios", groupedScenarios([
+  ["two consecutive closing replacements keep the original tool evidence", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -128,9 +130,8 @@ test("two consecutive closing replacements keep the original tool evidence", () 
   const last = contexts.at(-1)!;
   assert.ok(last.some(text => text.includes("chainReceiptXYZ")), "the original tool receipt survives two replacements");
   assert.ok(last.some(text => text.includes("SUPP_A")) && last.some(text => text.includes("SUPP_B")));
-}));
-
-test("review tool evidence survives an intermediate supplement turn", () => setup(["A", "B", "C"], async f => {
+})],
+  ["review tool evidence survives an intermediate supplement turn", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   const contexts: string[][] = [];
@@ -162,9 +163,8 @@ test("review tool evidence survives an intermediate supplement turn", () => setu
   assert.equal(value.transport!.messages.find(message => message.id === supplement.messageId!)!.status, "succeeded");
   assert.ok(contexts.at(-1)!.some(text => text.includes("evidencePathXYZ")), "the final closing keeps the reviewed tool receipt");
   assert.ok(contexts.at(-1)!.some(text => text.includes("REVIEW_SUPP")));
-}));
-
-test("review tool evidence survives a rework coordinator turn", () => setup(["A", "B", "C"], async f => {
+})],
+  ["review tool evidence survives a rework coordinator turn", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   const contexts: string[][] = [];
@@ -193,9 +193,8 @@ test("review tool evidence survives a rework coordinator turn", () => setup(["A"
   value = f.read();
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.ok(contexts.at(-1)!.some(text => text.includes("evidenceReworkXYZ")), "the final closing keeps the reviewed tool receipt after rework");
-}));
-
-test("review resolves a pending closing decision and keeps its receipt", () => setup(["A", "B", "C"], async f => {
+})],
+  ["review resolves a pending closing decision and keeps its receipt", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, cCalls = 0;
@@ -228,9 +227,8 @@ test("review resolves a pending closing decision and keeps its receipt", () => s
   value = f.read();
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.ok(contexts.at(-1)!.some(text => text.includes("decisionEvidenceXYZ")), "tool evidence is preserved after reviewing the pending choice");
-}));
-
-test("withdrawing the only activating supplement restores the waiting state", () => setup(["A", "B", "C"], async f => {
+})],
+  ["withdrawing the only activating supplement restores the waiting state", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -267,9 +265,8 @@ test("withdrawing the only activating supplement restores the waiting state", ()
   assert.equal(bCalls, 1);
   assert.equal(cCalls, 1);
   assert.equal(value.transport!.messages.find(message => message.id === readResult.id)!.status, "queued");
-}));
-
-test("a waiting work with a valid closing choice is not exhausted by the waiting sweep", () => setup(["A", "B"], async f => {
+})],
+  ["a waiting work with a valid closing choice is not exhausted by the waiting sweep", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0;
@@ -296,9 +293,8 @@ test("a waiting work with a valid closing choice is not exhausted by the waiting
   await f.answer(decision.messageId, a, "replace");
   await until(f, () => f.read().work![0].goal.state === "completed" && aCalls === 3, 30);
   assert.equal(f.read().work![0].goal.budget.chargedCalls, 8);
-}));
-
-test("a legacy waiting state with a pending supplement is repaired instead of exhausted", () => setup(["A", "B"], async f => {
+})],
+  ["a legacy waiting state with a pending supplement is repaired instead of exhausted", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -344,9 +340,8 @@ test("a legacy waiting state with a pending supplement is repaired instead of ex
   assert.equal(finished.supplements![0].state, "consumed");
   assert.equal(value.transport!.messages.find(message => message.id === supplement.messageId!)!.status, "succeeded");
   assert.equal(value.transport!.events.filter(event => event.kind === "work.budget_exhausted").length, 0);
-}));
-
-test("a closing delegate filtered by the auto-participation cap still completes the execution", () => setup(["A", "B", "C", "D", "E", "F"], async f => {
+})],
+  ["a closing delegate filtered by the auto-participation cap still completes the execution", () => setup(["A", "B", "C", "D", "E", "F"], async f => {
   const [a, b, c, d, e, g] = f.ids;
   let aCalls = 0, fCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -369,9 +364,8 @@ test("a closing delegate filtered by the auto-participation cap still completes 
   assert.equal(execution.delegations.length, 4);
   assert.ok(execution.participationOmitted?.includes(g), JSON.stringify({ omitted: execution.participationOmitted, nonParticipation: execution.nonParticipation, delegations: execution.delegations.map(d => d.ownerParticipantId) }));
   assert.ok(execution.nonParticipation?.some(entry => entry.participantId === g && /上限/.test(entry.reason)));
-}));
-
-test("work.review on a ready_for_user result reactivates review and accepts the refreshed result", () => setup(["A", "B", "C"], async f => {
+})],
+  ["work.review on a ready_for_user result reactivates review and accepts the refreshed result", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -401,9 +395,8 @@ test("work.review on a ready_for_user result reactivates review and accepts the 
     expectedWorkRevision: finished.goal.revision, expectedResultRevision: finished.resultRevision! }, randomUUID(), value.revision);
   assert.equal(f.read().work![0].goal.state, "completed");
   assert.equal(bCalls, 1);
-}));
-
-test("tool result exhaustion records one event and keeps the specialized task note", () => setup(["A", "B"], async f => {
+})],
+  ["tool result exhaustion records one event and keeps the specialized task note", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   f.setRun(async ({ turn }) => {
@@ -425,9 +418,8 @@ test("tool result exhaustion records one event and keeps the specialized task no
   value = f.read();
   assert.equal(value.transport!.events.filter(event => event.kind === "work.budget_exhausted").length, 1);
   assert.equal(value.work![0].tasks.find(task => task.id === "t6")!.nextStep, note);
-}));
-
-test("a ready_for_user supplement with only the reserve call schedules a fresh closing", () => setup(["A", "B"], async f => {
+})],
+  ["a ready_for_user supplement with only the reserve call schedules a fresh closing", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -454,9 +446,8 @@ test("a ready_for_user supplement with only the reserve call schedules a fresh c
   assert.equal(value.transport!.messages.find(message => message.id === supplement.messageId!)!.status, "succeeded");
   assert.equal(value.transport!.events.filter(event => event.kind === "work.budget_exhausted").length, 0);
   assert.ok(contexts.at(-1)!.some(text => text.includes("SUPP_RESERVED")));
-}));
-
-test("a waiting step receives the supplement answer on redispatch", () => setup(["A", "B"], async f => {
+})],
+  ["a waiting step receives the supplement answer on redispatch", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0, sawAnswer = false;
   f.setRun(async ({ turn, context }) => {
@@ -483,4 +474,5 @@ test("a waiting step receives the supplement answer on redispatch", () => setup(
   assert.equal(value.work![0].goal.budget.chargedCalls, 5);
   assert.equal(value.work![0].supplements![0].state, "consumed");
   assert.equal(value.transport!.messages.find(message => message.id === supplement.messageId!)!.status, "succeeded");
-}));
+})],
+]));

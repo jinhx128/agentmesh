@@ -33,6 +33,7 @@ import {
   shouldRotateForContext,
   upsertReviewerSession,
 } from "../packages/runtime/src/reviewer-sessions/registry.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const HOUR = 60 * 60 * 1_000;
 const START = "2026-07-17T00:00:00.000Z";
@@ -163,7 +164,8 @@ function createSession(registryPath: string, overrides: Record<string, unknown> 
   return { ids, entry: result.entry };
 }
 
-test("registry keys normalize set-like invocation inputs and never include environment values", () => {
+test("reviewer session registry scenarios", groupedScenarios([
+  ["registry keys normalize set-like invocation inputs and never include environment values", () => {
   const secretValue = `secret-${Buffer.alloc(16, 9).toString("hex")}`;
   const firstInvocation = invocation({
     capabilities: ["resume", "structured-session-id", "resume"],
@@ -202,9 +204,8 @@ test("registry keys normalize set-like invocation inputs and never include envir
     () => reviewerSessionInvocationFingerprint(invocation({ environmentVariableNames: [`TOKEN=${secretValue}`] })),
     /environment variable names are invalid/,
   );
-});
-
-test("scope, worktree, model, and invocation changes rotate the registry key while argument order remains significant", () => {
+}],
+  ["scope, worktree, model, and invocation changes rotate the registry key while argument order remains significant", () => {
   const base = {
     conversationScopeRef: "cs-1111111111111111",
     workspaceId: "ws-2222222222222222",
@@ -227,9 +228,8 @@ test("scope, worktree, model, and invocation changes rotate the registry key whi
     assert.notEqual(sessionRegistryKey(changed), key);
   }
   assert.throws(() => sessionRegistryKey({ ...base, conversationScopeRef: undefined }), /conversation scope is required/);
-});
-
-test("explicit correction impacts normalize without placing correction text in session fingerprints", () => {
+}],
+  ["explicit correction impacts normalize without placing correction text in session fingerprints", () => {
   const first = reviewerSessionInvocationFingerprint(invocation({
     correctionSessionImpact: ["active:system:system-contract", "active:persona:review-contract", "active:persona:review-contract"],
   }));
@@ -242,9 +242,8 @@ test("explicit correction impacts normalize without placing correction text in s
     /correction session impact is invalid/,
   );
   assert.doesNotMatch(first, /Use the approved reviewer persona|session-test-123/);
-});
-
-test("safe summary reviewer id cannot equal opaque identities visible to the upsert", () => {
+}],
+  ["safe summary reviewer id cannot equal opaque identities visible to the upsert", () => {
   const registryPath = registryDirectory();
   try {
     const ids = identity();
@@ -270,9 +269,8 @@ test("safe summary reviewer id cannot equal opaque identities visible to the ups
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("new registry state is user-only and provider identity is confined to the entry file", () => {
+}],
+  ["new registry state is user-only and provider identity is confined to the entry file", () => {
   const registryPath = registryDirectory();
   const providerId = providerSessionId();
   try {
@@ -296,9 +294,8 @@ test("new registry state is user-only and provider identity is confined to the e
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("unsafe existing directory and entry permissions refuse reads and writes without repair", () => {
+}],
+  ["unsafe existing directory and entry permissions refuse reads and writes without repair", () => {
   const registryPath = registryDirectory();
   try {
     mkdirSync(registryPath, { recursive: true, mode: 0o755 });
@@ -333,9 +330,8 @@ test("unsafe existing directory and entry permissions refuse reads and writes wi
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("symlink and non-regular entries are unavailable without following their targets", () => {
+}],
+  ["symlink and non-regular entries are unavailable without following their targets", () => {
   const registryPath = registryDirectory();
   const outside = path.join(mkdtempSync(path.join(os.tmpdir(), "agentmesh-session-outside-")), "outside.json");
   try {
@@ -351,9 +347,8 @@ test("symlink and non-regular entries are unavailable without following their ta
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
     rmSync(path.dirname(outside), { recursive: true, force: true });
   }
-});
-
-test("atomic entries ignore incomplete temporary artifacts and strict schema rejects corrupt or newer JSON", () => {
+}],
+  ["atomic entries ignore incomplete temporary artifacts and strict schema rejects corrupt or newer JSON", () => {
   const registryPath = registryDirectory();
   try {
     const { ids } = createSession(registryPath);
@@ -382,9 +377,8 @@ test("atomic entries ignore incomplete temporary artifacts and strict schema rej
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("epoch CAS rejects stale updates and close cannot be undone by a stale writer", () => {
+}],
+  ["epoch CAS rejects stale updates and close cannot be undone by a stale writer", () => {
   const registryPath = registryDirectory();
   try {
     const { ids, entry } = createSession(registryPath);
@@ -450,9 +444,8 @@ test("epoch CAS rejects stale updates and close cannot be undone by a stale writ
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("expired or unsuccessful existing attempts cannot refresh idle TTL", () => {
+}],
+  ["expired or unsuccessful existing attempts cannot refresh idle TTL", () => {
   const registryPath = registryDirectory();
   try {
     const created = createSession(registryPath);
@@ -479,9 +472,8 @@ test("expired or unsuccessful existing attempts cannot refresh idle TTL", () => 
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("marker-first interruption is recoverable without reopening an old epoch", () => {
+}],
+  ["marker-first interruption is recoverable without reopening an old epoch", () => {
   const registryPath = registryDirectory();
   try {
     const created = createSession(registryPath);
@@ -528,9 +520,8 @@ test("marker-first interruption is recoverable without reopening an old epoch", 
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("purge advances a tombstone before deleting an entry whose marker is missing", () => {
+}],
+  ["purge advances a tombstone before deleting an entry whose marker is missing", () => {
   const registryPath = registryDirectory();
   try {
     const created = createSession(registryPath);
@@ -556,9 +547,8 @@ test("purge advances a tombstone before deleting an entry whose marker is missin
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("purge advances a minimally readable newer marker without ancient epoch collision", () => {
+}],
+  ["purge advances a minimally readable newer marker without ancient epoch collision", () => {
   const registryPath = registryDirectory();
   try {
     const created = createSession(registryPath);
@@ -585,9 +575,8 @@ test("purge advances a minimally readable newer marker without ancient epoch col
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("purge uses a deterministic terminal tombstone when no epoch is recoverable", () => {
+}],
+  ["purge uses a deterministic terminal tombstone when no epoch is recoverable", () => {
   const registryPath = registryDirectory();
   try {
     const created = createSession(registryPath);
@@ -623,9 +612,8 @@ test("purge uses a deterministic terminal tombstone when no epoch is recoverable
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("purge normalizes an unadvanceable future epoch into a terminal tombstone", () => {
+}],
+  ["purge normalizes an unadvanceable future epoch into a terminal tombstone", () => {
   const registryPath = registryDirectory();
   try {
     const created = createSession(registryPath);
@@ -649,9 +637,8 @@ test("purge normalizes an unadvanceable future epoch into a terminal tombstone",
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("an unadvanceable valid entry is unavailable and purgeable", () => {
+}],
+  ["an unadvanceable valid entry is unavailable and purgeable", () => {
   const registryPath = registryDirectory();
   try {
     const created = createSession(registryPath);
@@ -672,9 +659,8 @@ test("an unadvanceable valid entry is unavailable and purgeable", () => {
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("mutation lock reclaims a dead owner but never steals from a live owner", () => {
+}],
+  ["mutation lock reclaims a dead owner but never steals from a live owner", () => {
   const deadRegistry = registryDirectory();
   const liveRegistry = registryDirectory();
   try {
@@ -702,9 +688,8 @@ test("mutation lock reclaims a dead owner but never steals from a live owner", (
     rmSync(path.dirname(deadRegistry), { recursive: true, force: true });
     rmSync(path.dirname(liveRegistry), { recursive: true, force: true });
   }
-});
-
-test("an empty stale lock can be reclaimed while its original creator abandons the lost inode", () => {
+}],
+  ["an empty stale lock can be reclaimed while its original creator abandons the lost inode", () => {
   const registryPath = registryDirectory();
   try {
     mkdirSync(registryPath, { recursive: true, mode: 0o700 });
@@ -740,9 +725,8 @@ test("an empty stale lock can be reclaimed while its original creator abandons t
     setReviewerSessionRegistryTestHooks(undefined);
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("directory fsync ignores only explicit unsupported errors and propagates durability failures", () => {
+}],
+  ["directory fsync ignores only explicit unsupported errors and propagates durability failures", () => {
   const unsupportedRegistry = registryDirectory();
   const failingRegistry = registryDirectory();
   try {
@@ -768,9 +752,8 @@ test("directory fsync ignores only explicit unsupported errors and propagates du
     rmSync(path.dirname(unsupportedRegistry), { recursive: true, force: true });
     rmSync(path.dirname(failingRegistry), { recursive: true, force: true });
   }
-});
-
-test("directory replacement between validation and atomic rename aborts without redirection", () => {
+}],
+  ["directory replacement between validation and atomic rename aborts without redirection", () => {
   const registryPath = registryDirectory();
   const movedPath = `${registryPath}-moved`;
   try {
@@ -801,9 +784,8 @@ test("directory replacement between validation and atomic rename aborts without 
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
     rmSync(movedPath, { recursive: true, force: true });
   }
-});
-
-test("cross-process update and close competition has one CAS winner and no inconsistent entry", async () => {
+}],
+  ["cross-process update and close competition has one CAS winner and no inconsistent entry", async () => {
   const registryPath = registryDirectory();
   try {
     const created = createSession(registryPath);
@@ -822,9 +804,8 @@ test("cross-process update and close competition has one CAS winner and no incon
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("idle and absolute TTL boundaries are deterministic and shorter provider retention wins", () => {
+}],
+  ["idle and absolute TTL boundaries are deterministic and shorter provider retention wins", () => {
   const registryPath = registryDirectory();
   try {
     const local = createSession(registryPath);
@@ -875,9 +856,8 @@ test("idle and absolute TTL boundaries are deterministic and shorter provider re
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("eight completed resumes remain valid state but the ninth reuse is refused", () => {
+}],
+  ["eight completed resumes remain valid state but the ninth reuse is refused", () => {
   const registryPath = registryDirectory();
   try {
     const created = createSession(registryPath);
@@ -905,9 +885,8 @@ test("eight completed resumes remain valid state but the ninth reuse is refused"
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("purge removes expired, corrupt, and temporary artifacts without following symlinks or unrelated files", () => {
+}],
+  ["purge removes expired, corrupt, and temporary artifacts without following symlinks or unrelated files", () => {
   const registryPath = registryDirectory();
   const outsideDirectory = mkdtempSync(path.join(os.tmpdir(), "agentmesh-session-gc-outside-"));
   const outside = path.join(outsideDirectory, "outside.json");
@@ -936,9 +915,8 @@ test("purge removes expired, corrupt, and temporary artifacts without following 
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
     rmSync(outsideDirectory, { recursive: true, force: true });
   }
-});
-
-test("purge removes only dead stale registry temps while preserving active and unrelated files", () => {
+}],
+  ["purge removes only dead stale registry temps while preserving active and unrelated files", () => {
   const registryPath = registryDirectory();
   try {
     const active = createSession(registryPath);
@@ -970,9 +948,8 @@ test("purge removes only dead stale registry temps while preserving active and u
   } finally {
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
   }
-});
-
-test("purge removes only dead stale management atomic temps without following symlinks", () => {
+}],
+  ["purge removes only dead stale management atomic temps without following symlinks", () => {
   const registryPath = registryDirectory();
   const outsideDirectory = mkdtempSync(path.join(os.tmpdir(), "agentmesh-session-management-gc-outside-"));
   const outside = path.join(outsideDirectory, "outside.tmp");
@@ -1021,9 +998,8 @@ test("purge removes only dead stale management atomic temps without following sy
     rmSync(path.dirname(registryPath), { recursive: true, force: true });
     rmSync(outsideDirectory, { recursive: true, force: true });
   }
-});
-
-test("context headroom validates inputs and uses exact 60 percent warning and 80 percent rotation thresholds", () => {
+}],
+  ["context headroom validates inputs and uses exact 60 percent warning and 80 percent rotation thresholds", () => {
   const base = { currentPacket: 100, reservedOutput: 100, reasoningHeadroom: 100, providerLimit: 1_000 };
   assert.equal(shouldRotateForContext({ ...base, estimatedHistory: 299 }), "keep");
   assert.equal(shouldRotateForContext({ ...base, estimatedHistory: 300 }), "warn");
@@ -1042,4 +1018,5 @@ test("context headroom validates inputs and uses exact 60 percent warning and 80
       new RegExp(`${field} must be non-negative finite`),
     );
   }
-});
+}],
+]));

@@ -17,6 +17,7 @@ import { loadAgents } from "../packages/runtime/src/adapters.js";
 import { agentsAdd } from "../packages/cli/src/commands/agents.js";
 import { runCommand } from "../packages/cli/src/commands/run.js";
 import { captureCliRun, captureSideRuntimeCli } from "./helpers/cli-in-process.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const cliPath = fileURLToPath(new URL("../packages/cli/src/cli.js", import.meta.url));
 
@@ -78,7 +79,8 @@ function addedAgentId(output: string): string {
   return match[1];
 }
 
-test("top-level help exits successfully", () => {
+test("cli surface scenarios", groupedScenarios([
+  ["top-level help exits successfully", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
@@ -110,9 +112,8 @@ test("top-level help exits successfully", () => {
   assert.equal(agentsAddHelpAfterOption.status, 0, agentsAddHelpAfterOption.stderr);
   assert.match(agentsAddHelpAfterOption.stderr, /usage: agentmesh agents add --adapter <adapter>/);
   assert.doesNotMatch(agentsAddHelpAfterOption.stderr, /unknown help topic/);
-});
-
-test("workflow run rejects invalid reviewer session inputs without echoing sensitive values", async () => {
+}],
+  ["workflow run rejects invalid reviewer session inputs without echoing sensitive values", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const rawScope = "amscope_v1:11111111-1111-4111-8111-111111111111";
@@ -154,18 +155,16 @@ test("workflow run rejects invalid reviewer session inputs without echoing sensi
   ]));
   assert.equal(rawScopeResult.status, 2, rawScopeResult.stderr);
   assert.doesNotMatch(`${rawScopeResult.stdout}\n${rawScopeResult.stderr}`, new RegExp(rawScope));
-});
-
-test("skill install rejects the removed Copilot target", async () => {
+}],
+  ["skill install rejects the removed Copilot target", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
   const result = await captureSideRuntimeCli(workspace, ["skill", "install", "--target", "copilot"]);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /unsupported skill target: copilot/);
-});
-
-test("agents list treats a missing first-run config as an empty registry", async () => {
+}],
+  ["agents list treats a missing first-run config as an empty registry", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
@@ -179,9 +178,8 @@ test("agents list treats a missing first-run config as an empty registry", async
   assert.deepEqual(JSON.parse(jsonList.stdout), []);
   assert.equal(jsonList.stderr, "");
   assert.equal(existsSync(userConfig(workspace)), false);
-});
-
-test("agents list surfaces missing explicit config overlays", async () => {
+}],
+  ["agents list surfaces missing explicit config overlays", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const missingConfig = path.join(workspace, "missing.toml");
@@ -199,9 +197,8 @@ test("agents list surfaces missing explicit config overlays", async () => {
   assert.match(envList.stderr, /no config found; searched:/);
   assert.match(envList.stderr, /missing\.toml/);
   assert.equal(envList.stdout, "");
-});
-
-test("init, agents, and adapters commands are served by the TS CLI", async () => {
+}],
+  ["init, agents, and adapters commands are served by the TS CLI", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -331,9 +328,8 @@ test("init, agents, and adapters commands are served by the TS CLI", async () =>
   assert.doesNotMatch(adapters.stdout, /cursor-agent\tCursor Agent/);
   assert.match(adapters.stdout, /antigravity-cli\tAntigravity CLI/);
   assert.doesNotMatch(adapters.stdout, /gemini-cli\tGemini CLI/);
-});
-
-test("antigravity model discovery feeds the selected label into calls", async () => {
+}],
+  ["antigravity model discovery feeds the selected label into calls", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -369,9 +365,8 @@ test("antigravity model discovery feeds the selected label into calls", async ()
   assert.equal(called.status, 0, called.stderr);
   const calls = readFileSync(logFile, "utf-8").trimEnd().split("\n");
   assert.equal(calls.at(-1), "--model Claude Sonnet 4.6 (Thinking) -p 只回复 OK");
-});
-
-test("cli detect reports supported provider CLIs through the shared resolver", async () => {
+}],
+  ["cli detect reports supported provider CLIs through the shared resolver", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const opencodePath = path.join(workspace, ".home", ".opencode", "bin", "opencode");
@@ -415,9 +410,8 @@ test("cli detect reports supported provider CLIs through the shared resolver", a
   assert.equal(opencode?.source, "well_known");
   assert.equal(opencode?.path, opencodePath);
   assert.equal(opencode?.version, "opencode 9.9.9");
-});
-
-test("init keeps agentmesh gitignore entries idempotent and migrates legacy runs ignore", async () => {
+}],
+  ["init keeps agentmesh gitignore entries idempotent and migrates legacy runs ignore", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeFileSync(path.join(workspace, ".gitignore"), ".agentmesh/\n");
@@ -469,9 +463,8 @@ test("init keeps agentmesh gitignore entries idempotent and migrates legacy runs
     readFileSync(path.join(duplicateWorkspace, ".gitignore"), "utf-8"),
     ".agentmesh/\n",
   );
-});
-
-test("agents add preserves existing user config comments", async () => {
+}],
+  ["agents add preserves existing user config comments", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -502,9 +495,8 @@ test("agents add preserves existing user config comments", async () => {
   assert.match(content, /# keep this operator note/);
   assert.match(content, new RegExp(`\\[agents\\.${plannerId}\\]`));
   assert.doesNotMatch(content, /aliases =/);
-});
-
-test("agents add defaults to user config and env config overlays remain visible", async () => {
+}],
+  ["agents add defaults to user config and env config overlays remain visible", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -552,9 +544,8 @@ test("agents add defaults to user config and env config overlays remain visible"
   assert.equal(envList.status, 0, envList.stderr);
   assert.match(envList.stdout, /env_planner/);
   assert.match(envList.stdout, new RegExp(`${plannerId}\\tCodex CLI`));
-});
-
-test("agents add rejects explicit scope flags because agents are global", async () => {
+}],
+  ["agents add rejects explicit scope flags because agents are global", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -585,9 +576,8 @@ test("agents add rejects explicit scope flags because agents are global", async 
   ]);
   assert.equal(invalid.status, 2);
   assert.match(invalid.stderr, /agents are global user-level resources; --scope is not supported/);
-});
-
-test("agents add generates a short id and probes before writing", async () => {
+}],
+  ["agents add generates a short id and probes before writing", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -627,9 +617,8 @@ test("agents add generates a short id and probes before writing", async () => {
   assert.equal(probeCommands.filter((command) => command === "login status").length, 1);
   assert.doesNotMatch(probeCommands.join("\n"), /exec --skip-git-repo-check -m gpt-5\.5/);
   assert.equal(readFileSync(stdinFile, "utf-8"), "");
-});
-
-test("agents add resolves user model aliases after adapter discovery misses", async () => {
+}],
+  ["agents add resolves user model aliases after adapter discovery misses", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -662,9 +651,8 @@ test("agents add resolves user model aliases after adapter discovery misses", as
   assert.match(content, /\[model_aliases\.mimo\]/);
   assert.match(content, new RegExp(`\\[agents\\.${agentId}\\]`));
   assert.match(content, /model = "gpt-5.5"/);
-});
-
-test("agents add rejects positional agent ids", async () => {
+}],
+  ["agents add rejects positional agent ids", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -683,9 +671,8 @@ test("agents add rejects positional agent ids", async () => {
   assert.equal(add.status, 2);
   assert.match(add.stderr, /usage: agentmesh agents add --adapter <adapter>/);
   assert.equal(existsSync(userConfig(workspace)), false);
-});
-
-test("agents add rejects the removed capability flag", async () => {
+}],
+  ["agents add rejects the removed capability flag", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -698,9 +685,8 @@ test("agents add rejects the removed capability flag", async () => {
   assert.equal(add.status, 2);
   assert.match(add.stderr, /usage: agentmesh agents add/);
   assert.equal(existsSync(userConfig(workspace)), false);
-});
-
-test("agents add and update select any of the three context levels and reject the removed boolean flag", async () => {
+}],
+  ["agents add and update select any of the three context levels and reject the removed boolean flag", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -721,9 +707,8 @@ test("agents add and update select any of the three context levels and reject th
   const removed = await captureCliRun(workspace, env, () => agentsAdd(["--adapter", "codex", "--model", "gpt55", "--lean-context", "on"], userConfig(workspace)));
   assert.equal(removed.status, 2);
   assert.match(removed.stderr, /usage: agentmesh agents add/);
-});
-
-test("agents add rejects invalid static metadata before writing", async () => {
+}],
+  ["agents add rejects invalid static metadata before writing", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -743,9 +728,8 @@ test("agents add rejects invalid static metadata before writing", async () => {
   const invalidAlias = await captureCliRun(workspace, env, () => agentsAdd(["--adapter", "codex", "--model", "gpt55", "--alias", "legacy"], userConfig(workspace)));
   assert.equal(invalidAlias.status, 2);
   assert.match(invalidAlias.stderr, /usage: agentmesh agents add --adapter <adapter>/);
-});
-
-test("agent aliases are no longer accepted in CLI or config", async () => {
+}],
+  ["agent aliases are no longer accepted in CLI or config", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -781,9 +765,8 @@ test("agent aliases are no longer accepted in CLI or config", async () => {
   assert.match(add.stderr, /usage: agentmesh agents add --adapter <adapter>/);
   const content = readFileSync(userConfig(workspace), "utf-8");
   assert.doesNotMatch(content, /label = "Codex CLI \(gpt-5\.5\)"/);
-});
-
-test("agents add skips generated id collisions before writing", async () => {
+}],
+  ["agents add skips generated id collisions before writing", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -816,9 +799,8 @@ test("agents add skips generated id collisions before writing", async () => {
   const content = readFileSync(userConfig(workspace), "utf-8");
   assert.match(content, /\[agents\.a-00000001\]/);
   assert.match(content, new RegExp(`\\[agents\\.${agentId}\\]`));
-});
-
-test("agents add gates writes on readiness and keeps skip verify diagnostic-only", async () => {
+}],
+  ["agents add gates writes on readiness and keeps skip verify diagnostic-only", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -861,9 +843,8 @@ test("agents add gates writes on readiness and keeps skip verify diagnostic-only
   assert.equal(skipped.status, 2);
   assert.match(skipped.stderr, /--skip-verify is diagnostic-only and does not write config/);
   assert.equal(existsSync(userConfig(workspace)), false);
-});
-
-test("agents add reports usage for positional ids and unknown adapters", async () => {
+}],
+  ["agents add reports usage for positional ids and unknown adapters", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
@@ -892,9 +873,8 @@ test("agents add reports usage for positional ids and unknown adapters", async (
   assert.match(unknown.stderr, /unknown adapter: unknown/);
   assert.match(unknown.stderr, /Supported adapters:/);
   assert.equal(existsSync(userConfig(workspace)), false);
-});
-
-test("agents add rejects model names that cannot be resolved", async () => {
+}],
+  ["agents add rejects model names that cannot be resolved", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -912,9 +892,8 @@ test("agents add rejects model names that cannot be resolved", async () => {
   assert.equal(add.status, 2);
   assert.match(add.stderr, /could not resolve --model: gpt-6/);
   assert.equal(existsSync(userConfig(workspace)), false);
-});
-
-test("agents add reports ambiguous model candidates without writing config", async () => {
+}],
+  ["agents add reports ambiguous model candidates without writing config", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -934,9 +913,8 @@ test("agents add reports ambiguous model candidates without writing config", asy
   assert.match(add.stderr, /gpt-5\.4/);
   assert.match(add.stderr, /gpt-5\.5/);
   assert.equal(existsSync(userConfig(workspace)), false);
-});
-
-test("call invokes a configured command adapter from the TS CLI", async () => {
+}],
+  ["call invokes a configured command adapter from the TS CLI", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   mkdirSync(path.join(workspace, ".agentmesh"), { recursive: true });
@@ -1017,9 +995,8 @@ test("call invokes a configured command adapter from the TS CLI", async () => {
   ]);
   assert.equal(stdoutResult.status, 0, stdoutResult.stderr);
   assert.equal(readFileSync(stdoutOutputFile, "utf-8"), "stdout output\n");
-});
-
-test("call invokes built-in AI CLI adapters with model args and prompt content", async () => {
+}],
+  ["call invokes built-in AI CLI adapters with model args and prompt content", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   mkdirSync(path.join(workspace, ".agentmesh"), { recursive: true });
@@ -1075,9 +1052,8 @@ test("call invokes built-in AI CLI adapters with model args and prompt content",
   assert.equal(readFileSync(stdinFile, "utf-8"), "hello ai\n");
   assert.equal(readFileSync(envFile, "utf-8"), "present\n");
   assert.equal(readFileSync(outputFile, "utf-8"), "ai output\n");
-});
-
-test("call rejects current with host-only guidance", () => {
+}],
+  ["call rejects current with host-only guidance", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
@@ -1093,9 +1069,8 @@ test("call rejects current with host-only guidance", () => {
   assert.match(result.stderr, /current is host-only/);
   assert.match(result.stderr, /flow prompt/);
   assert.match(result.stderr, /flow attach/);
-});
-
-test("run create, prompt, attach, status, and events use frozen node files", async () => {
+}],
+  ["run create, prompt, attach, status, and events use frozen node files", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const run = await captureSideRuntimeCli(workspace, [
@@ -1129,4 +1104,5 @@ test("run create, prompt, attach, status, and events use frozen node files", asy
   assert.match(unsupportedTail.stderr, /unsupported option/);
   const runDir = path.join(workspace, ".agentmesh", "runs", "typed-run");
   assert.equal(readFileSync(path.join(runDir, "plan.md"), "utf-8"), "# Plan\n\nDo it.\n");
-});
+}],
+]));

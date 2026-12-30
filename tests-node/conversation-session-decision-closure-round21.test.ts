@@ -11,6 +11,7 @@ import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { scheduleConversationTasks } from "../packages/runtime/src/conversations/delegation.js";
 import { setupClosure, type Setup, waitForCondition, waitUntil } from "./helpers/session-decision-closure.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -25,7 +26,8 @@ const setup = (names: string[], body: (f: Setup) => Promise<void>) => setupClosu
 const until = (f: Setup, predicate: ClosurePredicate, rounds = 45) => waitUntil(f, predicate, rounds);
 const waitFor = (f: Setup, predicate: ClosurePredicate, rounds = 60) => waitForCondition(f, predicate, rounds);
 
-test("work cancel settles after a retired closing finishes successfully", () => setup(["A", "B", "C"], async f => {
+test("conversation session decision closure round21 scenarios", groupedScenarios([
+  ["work cancel settles after a retired closing finishes successfully", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -57,9 +59,8 @@ test("work cancel settles after a retired closing finishes successfully", () => 
   } finally { releaseClosing(); }
   await until(f, () => f.read().work![0].goal.state === "cancelled" && !f.read().work![0].pendingControl, 35);
   assert.equal(f.read().work![0].goal.state, "cancelled");
-}));
-
-test("conversation pause settles after a retired closing safe failure", () => setup(["A", "B", "C"], async f => {
+})],
+  ["conversation pause settles after a retired closing safe failure", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -92,9 +93,8 @@ test("conversation pause settles after a retired closing safe failure", () => se
   value = f.read();
   assert.equal(value.state, "paused");
   assert.equal(value.work![0].goal.state, "paused");
-}));
-
-test("a supplement submitted before a step wait receipt keeps that step held", () => setup(["A", "B"], async f => {
+})],
+  ["a supplement submitted before a step wait receipt keeps that step held", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0, sawAnswer = false;
   let releaseB!: () => void;
@@ -129,9 +129,8 @@ test("a supplement submitted before a step wait receipt keeps that step held", (
   value = f.read();
   assert.equal(value.work![0].supplements![0].state, "consumed");
   assert.equal(value.work![0].goal.budget.chargedCalls, 5);
-}));
-
-test("a handoff continuation denied history fails once into a stable waiting state", () => setup(["A", "B"], async f => {
+})],
+  ["a handoff continuation denied history fails once into a stable waiting state", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, dCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -171,9 +170,8 @@ test("a handoff continuation denied history fails once into a stable waiting sta
   assert.equal(dCalls, 0);
   assert.equal(f.read().work![0].goal.state, "waiting_user");
   assert.equal(f.read().transport!.messages.find(message => message.id === supplement.messageId!)!.status, "cancelled");
-}));
-
-test("an accepted supplement replacement and a pending review share the last non-closing call", () => setup(["A", "B", "C"], async f => {
+})],
+  ["an accepted supplement replacement and a pending review share the last non-closing call", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, cCalls = 0;
@@ -209,9 +207,8 @@ test("an accepted supplement replacement and a pending review share the last non
   assert.equal(value.work![0].supplements![0].state, "consumed");
   assert.equal(value.transport!.messages.find(message => message.id === supplement.messageId!)!.status, "succeeded");
   assert.ok(contexts.at(-1)!.some(text => text.includes("M4_SUPP")));
-}));
-
-test("a handoff continuation is promoted to closing instead of spending another call", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a handoff continuation is promoted to closing instead of spending another call", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, cCalls = 0, dCalls = 0;
@@ -248,9 +245,8 @@ test("a handoff continuation is promoted to closing instead of spending another 
   assert.equal(value.work![0].supplements![0].state, "consumed");
   assert.ok(value.transport!.messages.find(message => message.id === supplement.messageId!)!.status !== "queued");
   assert.ok(dContexts[0]!.some(text => text.includes("HANDOFF_ONCE_SUPP")));
-}));
-
-test("cancelling a supplement after a review rolls back the waiting step it activated", () => setup(["A", "B", "E", "C"], async f => {
+})],
+  ["cancelling a supplement after a review rolls back the waiting step it activated", () => setup(["A", "B", "E", "C"], async f => {
   const [a, b, e, c] = f.ids;
   let aCalls = 0, bCalls = 0, eCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -292,9 +288,8 @@ test("cancelling a supplement after a review rolls back the waiting step it acti
   assert.equal(value.work![0].goal.budget.chargedCalls, 4);
   assert.equal(bCalls, 1);
   assert.equal(cCalls, 1);
-}));
-
-test("a supplement submitted after a queued closing replaces that closing", () => setup(["A", "B"], async f => {
+})],
+  ["a supplement submitted after a queued closing replaces that closing", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0;
@@ -325,9 +320,8 @@ test("a supplement submitted after a queued closing replaces that closing", () =
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.equal(value.work![0].supplements![0].state, "consumed");
   assert.ok(contexts.at(-1)!.some(text => text.includes("LATE_SUPP_XYZ")));
-}));
-
-test("two supplements submitted before the last closing starts both enter it", () => setup(["A", "B"], async f => {
+})],
+  ["two supplements submitted before the last closing starts both enter it", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -364,9 +358,8 @@ test("two supplements submitted before the last closing starts both enter it", (
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.accept", workItemId: value.work![0].goal.id,
     expectedWorkRevision: value.work![0].goal.revision, expectedResultRevision: value.work![0].resultRevision! }, randomUUID(), value.revision);
   assert.equal(f.read().work![0].goal.state, "completed");
-}));
-
-test("review is rejected while an eighth-call closing is running", () => setup(["A", "B", "C"], async f => {
+})],
+  ["review is rejected while an eighth-call closing is running", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0, cCalls = 0;
@@ -401,9 +394,8 @@ test("review is rejected while an eighth-call closing is running", () => setup([
   await until(f, () => f.read().work![0].goal.state === "completed", 30);
   assert.equal(f.read().work![0].goal.budget.chargedCalls, 8);
   assert.equal(cCalls, 0);
-}));
-
-test("a late closing success rolls back a review that relied on its refund", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a late closing success rolls back a review that relied on its refund", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0, cCalls = 0;
@@ -438,9 +430,8 @@ test("a late closing success rolls back a review that relied on its refund", () 
   assert.equal(value.work![0].goal.budget.chargedCalls, 7);
   assert.equal(value.work![0].tasks.find(item => item.id === "t1")!.state, "done");
   assert.equal(cCalls, 0, "the review is rolled back when the expected refund does not arrive");
-}));
-
-test("consecutive reviews count accepted pending reviews against the budget", () => setup(["A", "B", "C", "E"], async f => {
+})],
+  ["consecutive reviews count accepted pending reviews against the budget", () => setup(["A", "B", "C", "E"], async f => {
   const [a, b, c, e] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, cCalls = 0, eCalls = 0;
@@ -473,9 +464,8 @@ test("consecutive reviews count accepted pending reviews against the budget", ()
   assert.equal(eCalls, 0);
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.equal(value.work![0].tasks.find(item => item.id === "t1")!.state, "done");
-}));
-
-test("a review during a paused conversation resumes as active", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a review during a paused conversation resumes as active", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -506,9 +496,8 @@ test("a review during a paused conversation resumes as active", () => setup(["A"
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.accept", workItemId: value.work![0].goal.id,
     expectedWorkRevision: value.work![0].goal.revision, expectedResultRevision: value.work![0].resultRevision! }, randomUUID(), value.revision);
   assert.equal(f.read().work![0].goal.state, "completed");
-}));
-
-test("a retired closing failed turn cannot be retried manually", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a retired closing failed turn cannot be retried manually", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0, cCalls = 0;
@@ -543,9 +532,8 @@ test("a retired closing failed turn cannot be retried manually", () => setup(["A
   await until(f, () => f.read().work![0].goal.state === "completed" && cCalls === 1 && aCalls === 3, 45);
   value = f.read();
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
-}));
-
-test("a handoff closing is not repeated when starting from a 3/8 ready_for_user result", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a handoff closing is not repeated when starting from a 3/8 ready_for_user result", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, cCalls = 0, dCalls = 0;
   const dContexts: string[][] = [];
@@ -581,7 +569,8 @@ test("a handoff closing is not repeated when starting from a 3/8 ready_for_user 
   assert.equal(value.work![0].supplements![0].state, "consumed");
   assert.ok(value.transport!.messages.find(message => message.id === supplement.messageId!)!.status !== "queued");
   assert.ok(dContexts[0]!.some(text => text.includes("HANDOFF_SMALL_SUPP")));
-}));
+})],
+]));
 
 for (const mode of ["waiting", "ready"] as const) test(`editing the only activating supplement cancels its queued closing (${mode})`, () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;

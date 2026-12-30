@@ -10,6 +10,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { setupClosure, type Setup, waitForCondition, waitUntil } from "./helpers/session-decision-closure.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -23,7 +24,8 @@ const setup = (names: string[], body: (f: Setup) => Promise<void>) => setupClosu
 const until = (f: Setup, predicate: ClosurePredicate, rounds = 30) => waitUntil(f, predicate, rounds);
 const waitFor = (f: Setup, predicate: ClosurePredicate, rounds = 40) => waitForCondition(f, predicate, rounds);
 
-test("a coordinator tool continuation can spend the last call when no delegation reserves closing", () => setup(["A", "B"], async f => {
+test("conversation session decision closure round15 scenarios", groupedScenarios([
+  ["a coordinator tool continuation can spend the last call when no delegation reserves closing", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -48,9 +50,8 @@ test("a coordinator tool continuation can spend the last call when no delegation
   const followUp = await f.client.send(f.workspaceId, f.conversationId, "follow up", randomUUID(), [a], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => f.read().turns?.some(turn => turn.messageId === followUp.messageId && turn.state === "succeeded") ?? false, 25);
   assert.equal(aCalls, 9);
-}));
-
-test("a closing tool continuation keeps the reserved call and completes the round", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a closing tool continuation keeps the reserved call and completes the round", () => setup(["A", "B", "C", "D"], async f => {
   const [a, c, d] = [f.ids[0], f.ids[2], f.ids[3]];
   const taskIds = ["d1", "d2", "d3", "d4", "d5"];
   let aCalls = 0, dCalls = 0;
@@ -80,9 +81,8 @@ test("a closing tool continuation keeps the reserved call and completes the roun
   const followUp = await f.client.send(f.workspaceId, f.conversationId, "follow up", randomUUID(), [a], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => f.read().turns?.some(turn => turn.messageId === followUp.messageId && turn.state === "succeeded") ?? false, 25);
   assert.equal(aCalls, 4);
-}));
-
-test("a supplement added while the final closing runs settles as undelivered after exhaustion", () => setup(["A", "B"], async f => {
+})],
+  ["a supplement added while the final closing runs settles as undelivered after exhaustion", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0, closingStarted = false;
@@ -121,9 +121,8 @@ test("a supplement added while the final closing runs settles as undelivered aft
     await until(f, () => f.read().turns?.some(turn => turn.messageId === followUp.messageId && turn.state === "succeeded") ?? false, 25);
     assert.equal(aCalls, 3);
   } finally { releaseClosing(); }
-}));
-
-test("a supplement submitted after replacing a closing enters the fresh closing", () => setup(["A", "B"], async f => {
+})],
+  ["a supplement submitted after replacing a closing enters the fresh closing", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0;
@@ -162,9 +161,8 @@ test("a supplement submitted after replacing a closing enters the fresh closing"
   const followUp = await f.client.send(f.workspaceId, f.conversationId, "follow up", randomUUID(), [a], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => f.read().turns?.some(turn => turn.messageId === followUp.messageId && turn.state === "succeeded") ?? false, 25);
   assert.equal(aCalls, 4);
-}));
-
-test("cancelling a closing choice settles a carried supplement without auto-resuming", () => setup(["A", "B"], async f => {
+})],
+  ["cancelling a closing choice settles a carried supplement without auto-resuming", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, supplementId = "";
   f.setRun(async ({ turn }) => {
@@ -197,9 +195,8 @@ test("cancelling a closing choice settles a carried supplement without auto-resu
   assert.equal(value.work![0].supplements![0].state, "undelivered");
   assert.equal(aCalls, 2, "the cancelled closing is not replayed and the supplement is not auto-consumed");
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
-}));
-
-test("cancelling a budget-stalled closing choice releases its carried supplement from the queue", () => setup(["A", "B"], async f => {
+})],
+  ["cancelling a budget-stalled closing choice releases its carried supplement from the queue", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0, supplementId = "";
@@ -232,9 +229,8 @@ test("cancelling a budget-stalled closing choice releases its carried supplement
   assert.equal(value.transport!.messages.filter(message => message.workItemId === value.work![0].goal.id && message.status === "queued").length, 0);
   const followUp = await f.client.send(f.workspaceId, f.conversationId, "follow up", randomUUID(), [a], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => f.read().turns?.some(turn => turn.messageId === followUp.messageId && turn.state === "succeeded") ?? false, 25);
-}));
-
-test("tool results returned after exhaustion deferral are persisted but not queued", () => setup(["A", "B"], async f => {
+})],
+  ["tool results returned after exhaustion deferral are persisted but not queued", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"];
   let t6Started = false;
@@ -271,9 +267,8 @@ test("tool results returned after exhaustion deferral are persisted but not queu
     const followUp = await f.client.send(f.workspaceId, f.conversationId, "follow up", randomUUID(), [b], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
     await until(f, () => f.read().turns?.some(turn => turn.messageId === followUp.messageId && turn.state === "succeeded") ?? false, 25);
   } finally { releaseT6(); }
-}));
-
-test("a refundable running call defers exhaustion so a pending choice and replacement stay usable", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a refundable running call defers exhaustion so a pending choice and replacement stay usable", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let t6Started = false, cCalls = 0;
   let releaseT6!: () => void;
@@ -318,9 +313,8 @@ test("a refundable running call defers exhaustion so a pending choice and replac
       messageId: bDecision.messageId, attemptId: bDecision.attemptId, expectedEpoch: bDecision.epoch, decision: "replace" }, randomUUID(), f.read().revision);
     assert.equal(cCalls, 1);
   } finally { releaseT6(); }
-}));
-
-test("exhaustion with only pending-decision steps settles the work and releases the queue", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["exhaustion with only pending-decision steps settles the work and releases the queue", () => setup(["A", "B", "C", "D"], async f => {
   const [a, c, d] = [f.ids[0], f.ids[2], f.ids[3]];
   let cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -343,9 +337,8 @@ test("exhaustion with only pending-decision steps settles the work and releases 
   const followUp = await f.client.send(f.workspaceId, f.conversationId, "follow up", randomUUID(), [c], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => f.read().turns?.some(turn => turn.messageId === followUp.messageId && turn.state === "succeeded") ?? false, 25);
   assert.equal(cCalls, 2);
-}));
-
-test("replacing a waiting-user closing choice reactivates the work even without an unread supplement", () => setup(["A", "B"], async f => {
+})],
+  ["replacing a waiting-user closing choice reactivates the work even without an unread supplement", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -368,4 +361,5 @@ test("replacing a waiting-user closing choice reactivates the work even without 
   value = f.read();
   assert.equal(value.work![0].goal.state, "completed");
   assert.equal(aCalls, 3);
-}));
+})],
+]));

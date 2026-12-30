@@ -10,6 +10,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { setupClosure, type Setup, waitForCondition, waitUntil } from "./helpers/session-decision-closure.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -28,7 +29,8 @@ const waitFor = (f: Setup, predicate: ClosurePredicate, rounds = 60) => waitForC
 const reviewPass = (): ConversationTurnResult => ({ ...success("review pass"), workOutput: { text: "review pass", disposition: "done" as const, actions: [], review: "pass" as const } });
 
 
-test("a reopened dependency preserves a queued task tool continuation and its receipt", () => setup(["A", "B", "C"], async f => {
+test("conversation session decision closure round29 scenarios", groupedScenarios([
+  ["a reopened dependency preserves a queued task tool continuation and its receipt", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, cCalls = 0, t2Calls = 0;
   const t2Contexts: string[][] = [];
@@ -84,9 +86,8 @@ test("a reopened dependency preserves a queued task tool continuation and its re
   assert.equal(value.work![0].tasks.find(task => task.id === "t2")!.state, "done");
   assert.equal(cCalls, 1);
   assert.equal(aCalls, 2);
-}));
-
-test("a reopened dependency preserves a queued review tool continuation", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a reopened dependency preserves a queued review tool continuation", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, cCalls = 0, dCalls = 0;
   const dContexts: string[][] = [];
@@ -146,9 +147,8 @@ test("a reopened dependency preserves a queued review tool continuation", () => 
   assert.equal(dCalls, 2);
   assert.equal(aCalls, 3);
   assert.equal(value.work![0].goal.state, "ready_for_user");
-}));
-
-test("a pending review choice keeps its dispatch association across an upstream review", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a pending review choice keeps its dispatch association across an upstream review", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, cCalls = 0, dCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -192,9 +192,8 @@ test("a pending review choice keeps its dispatch association across an upstream 
   assert.equal(cCalls, 1);
   const independent = await f.client.send(f.workspaceId, f.conversationId, "independent d after replace", randomUUID(), [d], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => (f.read().turns ?? []).some(turn => turn.messageId === independent.messageId && turn.state === "succeeded"), 30);
-}));
-
-test("a dependency reopened after the second snapshot is retried without recording a preflight failure", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a dependency reopened after the second snapshot is retried without recording a preflight failure", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, cCalls = 0, dCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -257,9 +256,8 @@ test("a dependency reopened after the second snapshot is retried without recordi
   assert.equal(reviewMessages.filter(message => message.status === "succeeded").length, 1);
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.equal(value.transport!.messages.some(message => message.workItemId === value.work![0].goal.id && message.text.includes("复核失败")), false);
-}));
-
-test("a cancelled execution decision and supplement require supplement handling before review admission", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a cancelled execution decision and supplement require supplement handling before review admission", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0, cCalls = 0, t5Calls = 0;
@@ -308,9 +306,8 @@ test("a cancelled execution decision and supplement require supplement handling 
   assert.equal(t5Calls, 2);
   assert.equal(cCalls, 0);
   assert.equal(aCalls, 3);
-}));
-
-test("a paused supplement wait keeps delegated steps waiting when another review runs", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a paused supplement wait keeps delegated steps waiting when another review runs", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0, t2Calls = 0;
   let releaseSupp!: () => void;
@@ -364,9 +361,8 @@ test("a paused supplement wait keeps delegated steps waiting when another review
   assert.equal(bCalls, 2);
   assert.equal(cCalls, 1);
   assert.equal(aCalls, 2);
-}));
-
-test("a second supplement after a paused wait forwards the new supplement and reply to the waiting step", () => setup(["A", "B"], async f => {
+})],
+  ["a second supplement after a paused wait forwards the new supplement and reply to the waiting step", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, t2Calls = 0;
   const t2Contexts: string[][] = [];
@@ -423,9 +419,8 @@ test("a second supplement after a paused wait forwards the new supplement and re
   assert.equal(lastContext.some(text => text.includes("SECOND_SUPP")), true);
   assert.equal(lastContext.some(text => text.includes("ANSWER_TWO")), true);
   assert.equal(aCalls, 4);
-}));
-
-test("a retired closing billed failure during pause keeps its retirement and allows a fresh closing", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a retired closing billed failure during pause keeps its retirement and allows a fresh closing", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, cCalls = 0;
   let releaseClosing!: () => void;
@@ -470,9 +465,8 @@ test("a retired closing billed failure during pause keeps its retirement and all
   assert.ok(value.work![0].closingMessageId);
   assert.equal(cCalls, 1);
   assert.equal(aCalls, 3);
-}));
-
-test("a queued task tool continuation is counted once for review admission", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a queued task tool continuation is counted once for review admission", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, cCalls = 0, t4Calls = 0;
@@ -519,9 +513,8 @@ test("a queued task tool continuation is counted once for review admission", () 
   assert.equal(cCalls, 1);
   assert.equal(t4Calls, 2);
   assert.ok(t4Contexts.some(messages => messages.some(text => text.includes("S1_TASK_TOOL"))));
-}));
-
-test("a queued review tool continuation is not double counted with its review", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a queued review tool continuation is not double counted with its review", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, cCalls = 0, dCalls = 0;
   const cContexts: string[][] = [];
@@ -580,4 +573,5 @@ test("a queued review tool continuation is not double counted with its review", 
   assert.ok(cContexts.some(messages => messages.some(text => text.includes("S1_REVIEW_TOOL"))));
   assert.equal(aCalls, 3);
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
-}));
+})],
+]));

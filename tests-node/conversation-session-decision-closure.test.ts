@@ -9,6 +9,7 @@ import { ConversationExecutor, type ConversationTurnResult, type ConversationTur
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -60,7 +61,8 @@ async function until(f: Setup, predicate: () => boolean | Promise<boolean>, roun
   throw new Error("condition was not met before the round limit");
 }
 
-test("replacing a closing choice with a pending supplement creates a fresh closing summary", () => setup(["A", "B"], async f => {
+test("conversation session decision closure scenarios (part 1)", groupedScenarios([
+  ["replacing a closing choice with a pending supplement creates a fresh closing summary", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -98,9 +100,8 @@ test("replacing a closing choice with a pending supplement creates a fresh closi
   assert.ok(aCalls >= 4, `expected a fresh closing call, got ${aCalls}`);
   await f.drain(4);
   assert.equal(f.read().work![0].goal.state, "completed");
-}));
-
-test("a review rework notice waits for the coordinator's pending choice", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a review rework notice waits for the coordinator's pending choice", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -142,9 +143,8 @@ test("a review rework notice waits for the coordinator's pending choice", () => 
   value = f.read();
   assert.equal(value.transport!.messages.filter(message => message.text === noticeText).length, 1, "the notice is not duplicated");
   assert.notEqual(value.work![0].goal.state, "waiting_user");
-}));
-
-test("cancelling one supplement choice does not resend that supplement", () => setup(["A"], async f => {
+})],
+  ["cancelling one supplement choice does not resend that supplement", () => setup(["A"], async f => {
   const [a] = f.ids;
   let aCalls = 0;
   const contexts: string[][] = [];
@@ -182,9 +182,8 @@ test("cancelling one supplement choice does not resend that supplement", () => s
   assert.equal(contexts.at(-1)!.includes("第一条补充"), false, "the cancelled supplement is not in the next prompt context");
   assert.equal(contexts.at(-1)!.includes("第二条补充"), true);
   void secondId;
-}));
-
-test("retrying a plain review restores its review stage and clears the old failure", () => setup(["A", "B", "C"], async f => {
+})],
+  ["retrying a plain review restores its review stage and clears the old failure", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -224,9 +223,8 @@ test("retrying a plain review restores its review stage and clears the old failu
   assert.equal(value.executions!.find(item => item.id === execution.id)!.delegations.find(item => item.id === "step")!.state, "done");
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
   assert.equal(cCalls, 3);
-}));
-
-test("retrying a child supersedes a coordinated closing choice and runs one summary", () => setup(["A", "B"], async f => {
+})],
+  ["retrying a child supersedes a coordinated closing choice and runs one summary", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -267,7 +265,8 @@ test("retrying a child supersedes a coordinated closing choice and runs one summ
   assert.equal(bCalls, 2);
   await f.drain(5);
   assert.equal(f.read().executions!.find(item => item.id === execution.id)!.state, "completed");
-}));
+})],
+]));
 
 const closingBlocksRetry = (kind: "request.close" | "work.control") => async (f: Setup) => {
   const [a, b] = f.ids;
@@ -306,10 +305,10 @@ const closingBlocksRetry = (kind: "request.close" | "work.control") => async (f:
   assert.equal(bCalls, 1);
 };
 
-test("manually closing a work blocks retrying its previously failed step", () => setup(["A", "B"], closingBlocksRetry("request.close")));
-test("cancelling a work blocks retrying its previously failed step", () => setup(["A", "B"], closingBlocksRetry("work.control")));
-
-test("manual close of a coordinated execution keeps evidence and retry in agreement", () => setup(["A", "B", "C"], async f => {
+test("conversation session decision closure scenarios (part 2)", groupedScenarios([
+  ["manually closing a work blocks retrying its previously failed step", () => setup(["A", "B"], closingBlocksRetry("request.close"))],
+  ["cancelling a work blocks retrying its previously failed step", () => setup(["A", "B"], closingBlocksRetry("work.control"))],
+  ["manual close of a coordinated execution keeps evidence and retry in agreement", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   f.setRun(async ({ turn }) => {
     if (turn.participantId === a) return timedSuccess("delegate", [
@@ -337,9 +336,8 @@ test("manual close of a coordinated execution keeps evidence and retry in agreem
   await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "retry", messageId: cMessage.id }, randomUUID(), valueAfter.revision), /RETRY_REQUIRES_UNSPAWNED/);
   value = f.read();
   assert.equal(value.transport!.messages.find(message => message.id === cMessage.id)!.status, "failed");
-}));
-
-test("a fresh closing summary carries the consumed supplement and updated result", () => setup(["A", "B"], async f => {
+})],
+  ["a fresh closing summary carries the consumed supplement and updated result", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   const contexts: string[][] = [];
@@ -383,9 +381,8 @@ test("a fresh closing summary carries the consumed supplement and updated result
   assert.ok(contexts[4].includes("补充要求：加入新章节"), "replaced new-session closing includes the supplement text");
   assert.ok(contexts[4].includes("updated after supplement"), "replaced new-session closing includes the updated result");
   assert.equal(bCalls, 1);
-}));
-
-test("a second review changes_requested creates a new rework notice", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a second review changes_requested creates a new rework notice", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -415,9 +412,8 @@ test("a second review changes_requested creates a new rework notice", () => setu
   value = f.read();
   assert.equal(value.work![0].tasks.find(task => task.id === "task-b")!.state, "needs_revision");
   assert.notEqual(value.work![0].goal.state, "waiting_user");
-}));
-
-test("delayed rework notices reference each task's own review output", () => setup(["A", "B", "C"], async f => {
+})],
+  ["delayed rework notices reference each task's own review output", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -460,9 +456,8 @@ test("delayed rework notices reference each task's own review output", () => set
   assert.deepEqual(firstNotice.inputMessageIds, [firstReview.id]);
   assert.deepEqual(secondNotice.inputMessageIds, [secondReview.id]);
   assert.notEqual(firstNotice.inputMessageIds![0], secondReview.id);
-}));
-
-test("retrying a failed work step restores the task and supersedes its failure notice choice", () => setup(["A", "B"], async f => {
+})],
+  ["retrying a failed work step restores the task and supersedes its failure notice choice", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -496,9 +491,8 @@ test("retrying a failed work step restores the task and supersedes its failure n
     attemptId: decision.attemptId, expectedEpoch: decision.epoch, decision: "replace" }, randomUUID(), value.revision), /SESSION_DECISION_NOT_PENDING/);
   assert.equal(aCalls, 3);
   assert.equal(bCalls, 2);
-}));
-
-test("retrying a child invalidates an old closing failure without a decision", () => setup(["A", "B"], async f => {
+})],
+  ["retrying a child invalidates an old closing failure without a decision", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   const aContextIds: string[][] = [];
@@ -541,9 +535,8 @@ test("retrying a child invalidates an old closing failure without a decision", (
   assert.equal(value.executions!.find(item => item.id === execution.id)!.delegations.find(edge => edge.id === "step-b")!.state, "done");
   assert.equal(bCalls, 2);
   assert.equal(aCalls, 4, "delegation, disposition, old closing, new closing");
-}));
-
-test("retrying a child supersedes the pending disposition choice", () => setup(["A", "B"], async f => {
+})],
+  ["retrying a child supersedes the pending disposition choice", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   const aContextIds: string[][] = [], aContextTexts: string[][] = [];
@@ -586,9 +579,8 @@ test("retrying a child supersedes the pending disposition choice", () => setup([
     attemptId: decision.attemptId, expectedEpoch: decision.epoch, decision: "replace" }, randomUUID(), value.revision), /SESSION_DECISION_NOT_PENDING/);
   assert.equal(aCalls, 3, "delegation, failed disposition, new closing");
   assert.equal(bCalls, 2);
-}));
-
-test("a running coordinated closing blocks retrying its failed child", () => setup(["A", "B"], async f => {
+})],
+  ["a running coordinated closing blocks retrying its failed child", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   let releaseClosing!: () => void; const closingGate = new Promise<void>(resolve => releaseClosing = resolve);
@@ -628,9 +620,8 @@ test("a running coordinated closing blocks retrying its failed child", () => set
     value = f.read();
     assert.equal(value.executions!.find(item => item.id === execution.id)!.delegations.find(edge => edge.id === "step-b")!.state, "failed");
   } finally { releaseClosing(); await f.executor.idle(); }
-}));
-
-test("a delegated action validation failure reports failed in the settlement event", () => setup(["A", "B"], async f => {
+})],
+  ["a delegated action validation failure reports failed in the settlement event", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   f.setRun(async () => success("bad", [
     { kind: "task.delegate", id: "dup", ownerParticipantId: b, title: "B1", request: "first", dependsOn: [] },
@@ -645,9 +636,8 @@ test("a delegated action validation failure reports failed in the settlement eve
   assert.equal(attempt.state, "failed");
   const event = value.transport!.events.find(item => item.kind === "turn.settled" && item.payload.turnId === turn.id)!;
   assert.equal(event.payload.state, "failed", "the settlement event matches the persisted failed turn");
-}));
-
-test("a reworked work step cannot retry the old dispatch message", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a reworked work step cannot retry the old dispatch message", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -683,9 +673,8 @@ test("a reworked work step cannot retry the old dispatch message", () => setup([
   assert.equal(cCalls, 1);
   assert.equal(f.read().work![0].tasks.find(task => task.id === "task-b")!.state, "failed");
   assert.equal(f.read().transport!.messages.find(message => message.id === currentMessage.id)!.status, "failed");
-}));
-
-test("a coordinated rework cannot retry the historical dispatch message", () => setup(["A", "B"], async f => {
+})],
+  ["a coordinated rework cannot retry the historical dispatch message", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -722,9 +711,8 @@ test("a coordinated rework cannot retry the historical dispatch message", () => 
   const edge = f.read().executions!.find(item => item.id === execution.id)!.delegations.find(item => item.id === "step-b")!;
   assert.equal(edge.state, "failed");
   assert.equal(f.read().transport!.messages.find(message => message.id === currentMessage.id)!.status, "failed");
-}));
-
-test("retrying one work failure restores the shared notice for other failed steps", () => setup(["A", "B", "C"], async f => {
+})],
+  ["retrying one work failure restores the shared notice for other failed steps", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0, bStarted = 0, cStarted = 0;
   let release!: () => void; const gate = new Promise<void>(resolve => release = resolve);
@@ -786,9 +774,8 @@ test("retrying one work failure restores the shared notice for other failed step
   assert.ok(value.transport!.events.some(event => event.kind === "session.decision.resolved" && event.payload.decisionId === firstDecision.id && event.payload.state === "superseded"));
   assert.equal(bCalls, 2);
   assert.equal(cCalls, 1);
-}));
-
-test("retrying one coordinated failure restores disposition for other failed steps", () => setup(["A", "B", "C"], async f => {
+})],
+  ["retrying one coordinated failure restores disposition for other failed steps", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -838,9 +825,8 @@ test("retrying one coordinated failure restores disposition for other failed ste
   assert.ok(value.transport!.events.some(event => event.kind === "session.decision.resolved" && event.payload.decisionId === firstDecision.id && event.payload.state === "superseded"));
   assert.equal(bCalls, 2);
   assert.equal(cCalls, 1);
-}));
-
-test("resuming after cancelling a closing choice keeps the supplement context", () => setup(["A", "B"], async f => {
+})],
+  ["resuming after cancelling a closing choice keeps the supplement context", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   const contexts: string[][] = [];
@@ -882,9 +868,8 @@ test("resuming after cancelling a closing choice keeps the supplement context", 
   assert.ok(contexts[5].includes("updated after supplement"), "replaced new-session closing after resume includes the updated result");
   currentWork = f.read().work![0];
   assert.equal(currentWork.goal.state, "ready_for_user");
-}));
-
-test("work step retry respects the reserved closing call budget", () => setup(["A", "B"], async f => {
+})],
+  ["work step retry respects the reserved closing call budget", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, bCalls = 0;
@@ -925,9 +910,8 @@ test("work step retry respects the reserved closing call budget", () => setup(["
   assert.equal(value.work![0].tasks.find(task => task.id === failedTask.id)!.state, "failed");
   assert.equal(bCalls, 4);
   assert.equal(value.transport!.messages.find(message => message.id === failedDispatch.id)!.status, "failed");
-}));
-
-test("a coordinated retry restores dependency-cancelled branches", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a coordinated retry restores dependency-cancelled branches", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -966,9 +950,8 @@ test("a coordinated retry restores dependency-cancelled branches", () => setup([
   assert.equal(bCalls, 2);
   assert.equal(cCalls, 1, "the dependency-cancelled branch is dispatched after its dependency recovers");
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
-}));
-
-test("execution budget exhaustion blocks evidence and retry consistently", () => setup(["A", "B"], async f => {
+})],
+  ["execution budget exhaustion blocks evidence and retry consistently", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1005,9 +988,8 @@ test("execution budget exhaustion blocks evidence and retry consistently", () =>
   await f.drain(3);
   assert.equal(bCalls, 1);
   assert.equal(aCalls, 3);
-}));
-
-test("consecutive work retries keep the reserved closing call", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["consecutive work retries keep the reserved closing call", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0, dCalls = 0, bStarted = 0, cStarted = 0;
   let release!: () => void; const gate = new Promise<void>(resolve => release = resolve);
@@ -1081,9 +1063,8 @@ test("consecutive work retries keep the reserved closing call", () => setup(["A"
   const after = f.read();
   assert.equal(after.work![0].goal.state, "waiting_user");
   assert.equal(after.transport!.events.filter(event => event.kind === "work.budget_exhausted").length, exhaustedEvents, "continued scheduling does not repeat exhausted events");
-}));
-
-test("a coordinated child retry is blocked when only the closing call budget remains", () => setup(["A", "B"], async f => {
+})],
+  ["a coordinated child retry is blocked when only the closing call budget remains", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["s1", "s2", "s3", "s4", "s5", "s6"];
   let aCalls = 0, bCalls = 0;
@@ -1121,9 +1102,8 @@ test("a coordinated child retry is blocked when only the closing call budget rem
   assert.equal(current.delegations.find(item => item.id === "s6")!.state, "failed");
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions![0].id, decision.id, "the closing choice remains answerable");
   assert.equal(bCalls, 6);
-}));
-
-test("a coordinated child retry keeps time for the closing call", () => setup(["A", "B"], async f => {
+})],
+  ["a coordinated child retry keeps time for the closing call", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1161,9 +1141,8 @@ test("a coordinated child retry keeps time for the closing call", () => setup(["
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 1);
   await f.drain(3);
   assert.equal(bCalls, 1);
-}));
-
-test("retrying after a successful disposition does not re-disposition other failed steps", () => setup(["A", "B", "C"], async f => {
+})],
+  ["retrying after a successful disposition does not re-disposition other failed steps", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1218,9 +1197,8 @@ test("retrying after a successful disposition does not re-disposition other fail
   assert.equal(aCalls, 4);
   assert.equal(bCalls, 2);
   assert.equal(cCalls, 1);
-}));
-
-test("consecutive coordinated child retries keep the non-closing call reserve", () => setup(["A", "B"], async f => {
+})],
+  ["consecutive coordinated child retries keep the non-closing call reserve", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["s1", "s2", "s3", "s4", "s5"];
   let aCalls = 0, bCalls = 0;
@@ -1274,9 +1252,8 @@ test("consecutive coordinated child retries keep the non-closing call reserve", 
   assert.equal(value.transport!.messages.find(message => message.id === current.closingMessageId)!.status, "succeeded");
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
   assert.ok(value.transport!.events.some(event => event.kind === "session.decision.resolved" && event.payload.decisionId === decision.id && event.payload.state === "superseded"));
-}));
-
-test("discarding a newer disposition preserves earlier dispositioned steps", () => setup(["A", "B", "C"], async f => {
+})],
+  ["discarding a newer disposition preserves earlier dispositioned steps", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1348,9 +1325,8 @@ test("discarding a newer disposition preserves earlier dispositioned steps", () 
   assert.equal(aCalls, 5);
   assert.equal(bCalls, 3);
   assert.equal(cCalls, 1);
-}));
-
-test("a coordinated retry rejects a session replacement that would spend the closing reserve", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a coordinated retry rejects a session replacement that would spend the closing reserve", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0, dCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1399,9 +1375,8 @@ test("a coordinated retry rejects a session replacement that would spend the clo
   assert.equal(current.budget.calls, 7);
   assert.equal(bCalls, 2);
   assert.equal(cCalls, 1);
-}));
-
-test("a session replacement keeps the last non-closing call from a following retry", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a session replacement keeps the last non-closing call from a following retry", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0, dCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1457,9 +1432,8 @@ test("a session replacement keeps the last non-closing call from a following ret
   assert.equal(bCalls, 1);
   assert.equal(cCalls, 2);
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
-}));
-
-test("a work retry rejects a session replacement that would spend the closing reserve", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a work retry rejects a session replacement that would spend the closing reserve", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let bCalls = 0, cCalls = 0, dCalls = 0, bStarted = 0, cStarted = 0;
   let releaseB!: () => void, releaseC!: () => void;
@@ -1517,9 +1491,8 @@ test("a work retry rejects a session replacement that would spend the closing re
   value = f.read();
   assert.equal(value.work![0].goal.budget.chargedCalls, 7);
   assert.equal(cCalls, 1);
-}));
-
-test("a work session replacement keeps the last non-closing call from a following retry", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a work session replacement keeps the last non-closing call from a following retry", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let bCalls = 0, cCalls = 0, dCalls = 0, bStarted = 0, cStarted = 0;
   let releaseB!: () => void, releaseC!: () => void;
@@ -1578,9 +1551,8 @@ test("a work session replacement keeps the last non-closing call from a followin
   assert.equal(value.work![0].tasks.find(task => task.id === "task-b")!.state, "failed");
   assert.equal(value.work![0].goal.state, "waiting_user");
   assert.equal(bCalls, 1);
-}));
-
-test("replacing a coordinator supplement keeps the last non-closing call from a follow-up retry", () => setup(["A", "B", "D"], async f => {
+})],
+  ["replacing a coordinator supplement keeps the last non-closing call from a follow-up retry", () => setup(["A", "B", "D"], async f => {
   const [a, b, d] = f.ids;
   let aCalls = 0, bCalls = 0, dCalls = 0, bStarted = 0;
   let releaseB!: () => void; const gateB = new Promise<void>(resolve => releaseB = resolve);
@@ -1637,9 +1609,8 @@ test("replacing a coordinator supplement keeps the last non-closing call from a 
   value = f.read();
   assert.equal(value.work![0].supplements![0].state, "consumed");
   assert.equal(bCalls, 1);
-}));
-
-test("a closing message carrying a pending supplement runs within the reserved call", () => setup(["A", "B"], async f => {
+})],
+  ["a closing message carrying a pending supplement runs within the reserved call", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0, bCalls = 0;
@@ -1679,9 +1650,8 @@ test("a closing message carrying a pending supplement runs within the reserved c
   assert.ok(consumed.supplementIds?.includes(work.supplements![0].id));
   assert.equal(value.transport!.messages.find(message => message.id === supplementReceipt.messageId)!.status, "succeeded");
   assert.equal(value.transport!.events.filter(event => event.kind === "work.budget_exhausted").length, 0);
-}));
-
-test("budget exhaustion releases queued task dispatches for the member queue", () => setup(["A", "B"], async f => {
+})],
+  ["budget exhaustion releases queued task dispatches for the member queue", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"];
   let aCalls = 0;
@@ -1720,9 +1690,8 @@ test("budget exhaustion releases queued task dispatches for the member queue", (
   await until(f, () => f.read().turns?.some(turn => turn.messageId === receipt.messageId && turn.state === "succeeded") ?? false, 25);
   value = f.read();
   assert.equal(value.turns!.find(turn => turn.messageId === receipt.messageId)!.state, "succeeded");
-}));
-
-test("cancelling the last blocking choice lets a waiting coordinated round close", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["cancelling the last blocking choice lets a waiting coordinated round close", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0, dCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1778,9 +1747,8 @@ test("cancelling the last blocking choice lets a waiting coordinated round close
   assert.equal(bCalls, 2);
   assert.equal(cCalls, 1);
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
-}));
-
-test("a scheduler budget stop releases dependent dispatches and the member queue", () => setup(["A", "B"], async f => {
+})],
+  ["a scheduler budget stop releases dependent dispatches and the member queue", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"];
   f.setRun(async ({ turn }) => {
@@ -1800,9 +1768,8 @@ test("a scheduler budget stop releases dependent dispatches and the member queue
   await until(f, () => f.read().turns?.some(turn => turn.messageId === receipt.messageId && turn.state === "succeeded") ?? false, 25);
   value = f.read();
   assert.equal(value.turns!.find(turn => turn.messageId === receipt.messageId)!.state, "succeeded");
-}));
-
-test("resuming an exhausted work releases the coordinator continuation", () => setup(["A", "B"], async f => {
+})],
+  ["resuming an exhausted work releases the coordinator continuation", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"];
   let aCalls = 0;
@@ -1827,9 +1794,8 @@ test("resuming an exhausted work releases the coordinator continuation", () => s
   const receipt = await f.client.send(f.workspaceId, f.conversationId, "a follow up", randomUUID(), [a], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => f.read().turns?.some(turn => turn.messageId === receipt.messageId && turn.state === "succeeded") ?? false, 25);
   assert.equal(aCalls, 2);
-}));
-
-test("a late supplement after budget exhaustion leaves the coordinator queue free", () => setup(["A", "B"], async f => {
+})],
+  ["a late supplement after budget exhaustion leaves the coordinator queue free", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"];
   let aCalls = 0;
@@ -1854,9 +1820,8 @@ test("a late supplement after budget exhaustion leaves the coordinator queue fre
   const receipt = await f.client.send(f.workspaceId, f.conversationId, "a follow up", randomUUID(), [a], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => f.read().turns?.some(turn => turn.messageId === receipt.messageId && turn.state === "succeeded") ?? false, 25);
   assert.equal(aCalls, 2);
-}));
-
-test("replacing a closing choice with a supplement folds into a fresh closing within budget", () => setup(["A", "B"], async f => {
+})],
+  ["replacing a closing choice with a supplement folds into a fresh closing within budget", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0;
@@ -1897,9 +1862,8 @@ test("replacing a closing choice with a supplement folds into a fresh closing wi
   assert.equal(consumed.messageId, value.work![0].closingMessageId);
   assert.ok(consumed.supplementIds?.includes(value.work![0].supplements![0].id));
   assert.equal(value.transport!.events.filter(event => event.kind === "work.budget_exhausted").length, 0);
-}));
-
-test("tool result continuation is stored but not left queued after exhaustion", () => setup(["A", "B"], async f => {
+})],
+  ["tool result continuation is stored but not left queued after exhaustion", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   f.setRun(async ({ turn }) => {
@@ -1923,9 +1887,8 @@ test("tool result continuation is stored but not left queued after exhaustion", 
   const receipt = await f.client.send(f.workspaceId, f.conversationId, "follow up", randomUUID(), [b], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => f.read().turns?.some(turn => turn.messageId === receipt.messageId && turn.state === "succeeded") ?? false, 25);
   assert.equal(value.transport!.messages.filter(message => message.runtime === "read-result" && message.status === "queued").length, 0);
-}));
-
-test("cancelling a blocking choice cancels downstream dependencies before closing", () => setup(["A", "B", "C", "D", "E"], async f => {
+})],
+  ["cancelling a blocking choice cancels downstream dependencies before closing", () => setup(["A", "B", "C", "D", "E"], async f => {
   const [a, b, c, d, e] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0, dCalls = 0, eCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -1980,9 +1943,8 @@ test("cancelling a blocking choice cancels downstream dependencies before closin
   assert.equal(current.delegations.find(edge => edge.id === "step-d")!.failureCode, "DELEGATION_DEPENDENCY_FAILED");
   assert.equal(aCalls, 2);
   assert.equal(eCalls, 0);
-}));
-
-test("budget exhaustion settles a pending work decision and its delivery", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["budget exhaustion settles a pending work decision and its delivery", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   f.setRun(async ({ turn }) => {
     if (turn.participantId === a) return success("delegate", [
@@ -2015,9 +1977,8 @@ test("budget exhaustion settles a pending work decision and its delivery", () =>
   assert.equal(resolved.length, 1);
   assert.equal(resolved[0].payload.state, "cancelled");
   assert.equal((await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions?.length ?? 0, 0);
-}));
-
-test("one budget exhaustion writes one event for queued steps", () => setup(["A", "B"], async f => {
+})],
+  ["one budget exhaustion writes one event for queued steps", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"];
   f.setRun(async ({ turn }) => {
@@ -2032,9 +1993,8 @@ test("one budget exhaustion writes one event for queued steps", () => setup(["A"
   value = f.read();
   assert.equal(value.transport!.events.filter(event => event.kind === "work.budget_exhausted").length, 1);
   assert.equal(value.work![0].goal.state, "waiting_user");
-}));
-
-test("a fresh coordinated dispatch defers to an accepted session replacement", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a fresh coordinated dispatch defers to an accepted session replacement", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let bCalls = 0, cCalls = 0, dCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -2085,9 +2045,8 @@ test("a fresh coordinated dispatch defers to an accepted session replacement", (
   assert.equal(current.state, "waiting");
   assert.equal(current.waitingReason, "budget");
   assert.ok(bEdge.dispatchMessageId);
-}));
-
-test("a fresh work dispatch defers to an accepted session replacement", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a fresh work dispatch defers to an accepted session replacement", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let bCalls = 0, cCalls = 0, dCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -2133,4 +2092,5 @@ test("a fresh work dispatch defers to an accepted session replacement", () => se
   assert.equal(value.work![0].tasks.find(task => task.id === "task-b")!.state, "waiting_user");
   assert.equal(value.work![0].goal.state, "waiting_user");
   assert.equal(value.work![0].goal.budget.chargedCalls, 7);
-}));
+})],
+]));

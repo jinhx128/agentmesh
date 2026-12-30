@@ -36,6 +36,7 @@ import {
   sessionRegistryKey,
   upsertReviewerSession,
 } from "../packages/runtime/src/reviewer-sessions/registry.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const KEY = "rk-0123456789abcdef0123456789abcdef";
 const OWNER = { pid: 4242, startIdentity: "linux-proc-start:111" };
@@ -112,7 +113,8 @@ function setLeaseHooks(
   });
 }
 
-test("lease defaults are 5s wait and 10s heartbeat and lock order is documented", async () => {
+test("reviewer session lease scenarios", groupedScenarios([
+  ["lease defaults are 5s wait and 10s heartbeat and lock order is documented", async () => {
   const registryPath = registryDirectory();
   test.after(() => {
     resetHooks();
@@ -132,9 +134,8 @@ test("lease defaults are 5s wait and 10s heartbeat and lock order is documented"
   assert.deepEqual(observed, { waitMs: 5_000, heartbeatMs: 10_000 });
   const lease = await import("../packages/runtime/src/reviewer-sessions/lease.js");
   assert.deepEqual(lease.REVIEWER_SESSION_LOCK_ORDER, ["run-mutation", "entry-lease", "provider-spawn"]);
-});
-
-test("unique candidates elect one owner and serialize contenders", async () => {
+}],
+  ["unique candidates elect one owner and serialize contenders", async () => {
   const registryPath = registryDirectory();
   test.after(() => {
     resetHooks();
@@ -173,9 +174,8 @@ test("unique candidates elect one owner and serialize contenders", async () => {
   const second = await withReviewerSessionLease(KEY, async () => order.push("second"), { registryPath });
   assert.equal(second.acquired, true);
   assert.deepEqual(order, ["first-start", "first-end", "second"]);
-});
-
-test("registry directory replacement cannot split one key lease or redirect owner cleanup", async () => {
+}],
+  ["registry directory replacement cannot split one key lease or redirect owner cleanup", async () => {
   const registryPath = registryDirectory();
   const movedRegistryPath = `${registryPath}-moved`;
   test.after(() => {
@@ -230,9 +230,8 @@ test("registry directory replacement cannot split one key lease or redirect owne
   release();
   assert.deepEqual(await first, { acquired: true, value: "first" });
   assert.equal(existsSync(redirectedSuccessor), true, "the old owner release must not delete a pathname successor");
-});
-
-test("real and ancestor-symlink registry aliases share one physical lease namespace", async () => {
+}],
+  ["real and ancestor-symlink registry aliases share one physical lease namespace", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "agentmesh-session-lease-alias-"));
   const physicalParent = path.join(root, "physical");
   const stateDirectory = path.join(physicalParent, "state");
@@ -274,9 +273,8 @@ test("real and ancestor-symlink registry aliases share one physical lease namesp
   assert.equal(overlap, false);
   release();
   assert.equal((await first).acquired, true);
-});
-
-test("coordination identity anchor is private, fail-closed, and recoverable only while empty", async () => {
+}],
+  ["coordination identity anchor is private, fail-closed, and recoverable only while empty", async () => {
   const registryPath = registryDirectory();
   const coordinationPath = reviewerSessionLeaseCoordinationPathForTest(registryPath);
   const anchorPath = `${coordinationPath}.identity.json`;
@@ -302,9 +300,8 @@ test("coordination identity anchor is private, fail-closed, and recoverable only
   unlinkSync(unexplainedEvidence);
   assert.equal((await withReviewerSessionLease(KEY, async () => "recovered", { registryPath })).acquired, true);
   assert.equal(statSync(anchorPath).mode & 0o777, 0o600);
-});
-
-test("coordination directory replacement or symlink substitution fails closed", async () => {
+}],
+  ["coordination directory replacement or symlink substitution fails closed", async () => {
   const registryPath = registryDirectory();
   const coordinationPath = reviewerSessionLeaseCoordinationPathForTest(registryPath);
   const movedCoordinationPath = `${coordinationPath}-moved`;
@@ -330,9 +327,8 @@ test("coordination directory replacement or symlink substitution fails closed", 
   assert.deepEqual(result, { acquired: false, reason: "busy" });
   assert.equal(actionCalls, 0);
   assert.equal(lstatSync(coordinationPath).isSymbolicLink(), true);
-});
-
-test("candidate metadata is complete and 0600 before atomic publication", async () => {
+}],
+  ["candidate metadata is complete and 0600 before atomic publication", async () => {
   const registryPath = registryDirectory();
   test.after(() => {
     resetHooks();
@@ -359,9 +355,8 @@ test("candidate metadata is complete and 0600 before atomic publication", async 
   assert.equal(unpublishedMetadata?.heartbeat_monotonic_ns, "12345");
   assert.equal(unpublishedMetadata?.lease_ticket, 1);
   assert.equal(unpublishedMetadata?.boot_fingerprint, BOOT_A);
-});
-
-test("automatic and manual heartbeats publish monotonic owner pulses while active", async () => {
+}],
+  ["automatic and manual heartbeats publish monotonic owner pulses while active", async () => {
   const registryPath = registryDirectory();
   test.after(() => {
     resetHooks();
@@ -384,9 +379,8 @@ test("automatic and manual heartbeats publish monotonic owner pulses while activ
 
   assert.deepEqual(result, { acquired: true, value: "ok" });
   assert.deepEqual(heartbeatNames(registryPath), []);
-});
-
-test("three monotonic heartbeat misses plus proven death reclaims; live and unknown do not", async () => {
+}],
+  ["three monotonic heartbeat misses plus proven death reclaims; live and unknown do not", async () => {
   for (const item of [
     { name: "dead", state: { status: "dead" } as const, acquired: true },
     { name: "different", state: { status: "different", actualStartIdentity: "linux-proc-start:999" } as const, acquired: true },
@@ -412,9 +406,8 @@ test("three monotonic heartbeat misses plus proven death reclaims; live and unkn
       rmSync(path.dirname(registryPath), { recursive: true, force: true });
     }
   }
-});
-
-test("wall-clock jumps never create heartbeat misses, including dead and reused owners", async () => {
+}],
+  ["wall-clock jumps never create heartbeat misses, including dead and reused owners", async () => {
   const originalNow = Date.now;
   Date.now = () => Number.MAX_SAFE_INTEGER;
   try {
@@ -444,9 +437,8 @@ test("wall-clock jumps never create heartbeat misses, including dead and reused 
   } finally {
     Date.now = originalNow;
   }
-});
-
-test("cross-boot candidates recover after three intervals without trusting incomparable old ticks", async () => {
+}],
+  ["cross-boot candidates recover after three intervals without trusting incomparable old ticks", async () => {
   for (const uptime of [29_999_999_999n, 30_000_000_000n]) {
     const registryPath = registryDirectory();
     try {
@@ -477,9 +469,8 @@ test("cross-boot candidates recover after three intervals without trusting incom
       rmSync(path.dirname(registryPath), { recursive: true, force: true });
     }
   }
-});
-
-test("missing boot fingerprint fails closed before publishing a candidate", async () => {
+}],
+  ["missing boot fingerprint fails closed before publishing a candidate", async () => {
   const registryPath = registryDirectory();
   test.after(() => {
     resetHooks();
@@ -494,9 +485,8 @@ test("missing boot fingerprint fails closed before publishing a candidate", asyn
 
   assert.deepEqual(result, { acquired: false, reason: "busy" });
   assert.deepEqual(candidatePaths(registryPath), []);
-});
-
-test("boot fingerprint lookup cannot publish after the monotonic wait deadline", async () => {
+}],
+  ["boot fingerprint lookup cannot publish after the monotonic wait deadline", async () => {
   const registryPath = registryDirectory();
   test.after(() => {
     resetHooks();
@@ -518,9 +508,8 @@ test("boot fingerprint lookup cannot publish after the monotonic wait deadline",
 
   assert.deepEqual(result, { acquired: false, reason: "busy" });
   assert.deepEqual(candidatePaths(registryPath), []);
-});
-
-test("saved heartbeat is permanently inert after release and cannot touch a reused descriptor", async () => {
+}],
+  ["saved heartbeat is permanently inert after release and cannot touch a reused descriptor", async () => {
   const registryPath = registryDirectory();
   const unrelated = path.join(path.dirname(registryPath), "unrelated.txt");
   test.after(() => {
@@ -543,9 +532,8 @@ test("saved heartbeat is permanently inert after release and cannot touch a reus
 
   assert.equal(statSync(unrelated).mtimeMs, before);
   assert.deepEqual(candidatePaths(registryPath), []);
-});
-
-test("release deletes only its unique candidate when a successor appears", async () => {
+}],
+  ["release deletes only its unique candidate when a successor appears", async () => {
   const registryPath = registryDirectory();
   const successorToken = "b".repeat(32);
   test.after(() => {
@@ -563,9 +551,8 @@ test("release deletes only its unique candidate when a successor appears", async
 
   assert.deepEqual(result, { acquired: true, value: "primary" });
   assert.deepEqual(candidatePaths(registryPath), [candidatePath(registryPath, successorToken)]);
-});
-
-test("release preserves a same-path successor with a different file identity", async () => {
+}],
+  ["release preserves a same-path successor with a different file identity", async () => {
   const registryPath = registryDirectory();
   let successorPath = "";
   test.after(() => {
@@ -586,9 +573,8 @@ test("release preserves a same-path successor with a different file identity", a
 
   assert.deepEqual(result, { acquired: true, value: "primary" });
   assert.equal(readFileSync(successorPath, "utf-8"), "successor");
-});
-
-test("a reclaimer cannot delete a new owner created after its stale-candidate check", async () => {
+}],
+  ["a reclaimer cannot delete a new owner created after its stale-candidate check", async () => {
   const registryPath = registryDirectory();
   const stale = writeCandidate(registryPath, { ownerToken: "a".repeat(32) });
   const successorToken = "b".repeat(32);
@@ -624,9 +610,8 @@ test("a reclaimer cannot delete a new owner created after its stale-candidate ch
   assert.equal(interleaved, true);
   assert.deepEqual(result, { acquired: false, reason: "busy" });
   assert.equal(existsSync(candidatePath(registryPath, successorToken)), true);
-});
-
-test("cleanup failure is swallowed but leaves concrete owner evidence", async () => {
+}],
+  ["cleanup failure is swallowed but leaves concrete owner evidence", async () => {
   const registryPath = registryDirectory();
   const coordinationPath = reviewerSessionLeaseCoordinationPathForTest(registryPath);
   test.after(() => {
@@ -644,9 +629,8 @@ test("cleanup failure is swallowed but leaves concrete owner evidence", async ()
 
   assert.deepEqual(result, { acquired: true, value: "primary" });
   assert.equal(candidatePaths(registryPath).length, 1, "unlink really failed instead of the test merely replacing the path");
-});
-
-test("monotonic deadline is checked after expensive owner inspection", async () => {
+}],
+  ["monotonic deadline is checked after expensive owner inspection", async () => {
   const registryPath = registryDirectory();
   const stale = writeCandidate(registryPath);
   test.after(() => {
@@ -673,9 +657,8 @@ test("monotonic deadline is checked after expensive owner inspection", async () 
   assert.deepEqual(result, { acquired: false, reason: "busy" });
   assert.ok(observedBudget > 0 && observedBudget <= 5);
   assert.equal(existsSync(stale), true, "expired inspection cannot mutate lease state after the deadline");
-});
-
-test("Linux parser handles parenthesized commands and Darwin uses absolute ps but stays unknown", () => {
+}],
+  ["Linux parser handles parenthesized commands and Darwin uses absolute ps but stays unknown", () => {
   const linuxStat = `123 (command ) with spaces) S ${Array.from({ length: 18 }, (_, index) => index + 1).join(" ")} 987654 0 0`;
   assert.equal(parseLinuxProcessStartIdentityForTest(linuxStat), "linux-proc-start:987654");
 
@@ -711,9 +694,8 @@ test("Linux parser handles parenthesized commands and Darwin uses absolute ps bu
       remainingMs: 10,
     }), { status: "same" });
   }
-});
-
-test("boot fingerprint uses trusted Linux proc or absolute Darwin sysctl and rejects malformed evidence", () => {
+}],
+  ["boot fingerprint uses trusted Linux proc or absolute Darwin sysctl and rejects malformed evidence", () => {
   const linux = readReviewerSessionBootFingerprintForTest({
     platform: "linux",
     remainingMs: 10,
@@ -741,9 +723,8 @@ test("boot fingerprint uses trusted Linux proc or absolute Darwin sysctl and rej
     remainingMs: 8,
     execFile: () => "malformed",
   }), undefined);
-});
-
-test("lease exposes epoch evidence and close prevents an old action from writing back", async () => {
+}],
+  ["lease exposes epoch evidence and close prevents an old action from writing back", async () => {
   const registryPath = registryDirectory();
   test.after(() => {
     resetHooks();
@@ -775,9 +756,8 @@ test("lease exposes epoch evidence and close prevents an old action from writing
 
   assert.equal(result.acquired, true);
   if (result.acquired) assert.equal(result.value.status, "conflict");
-});
-
-test("busy caller can choose fresh isolated without registry mutation or provider identity access", async () => {
+}],
+  ["busy caller can choose fresh isolated without registry mutation or provider identity access", async () => {
   const registryPath = registryDirectory();
   writeCandidate(registryPath, { heartbeatMonotonicNs: 1_000_000_000n });
   test.after(() => {
@@ -801,4 +781,5 @@ test("busy caller can choose fresh isolated without registry mutation or provide
   assert.equal(providerActionCalls, 0);
   assert.equal(registryEvidenceReads, 0);
   assert.doesNotMatch(readdirSync(registryPath).join("\n"), /provider-sensitive-id/);
-});
+}],
+]));

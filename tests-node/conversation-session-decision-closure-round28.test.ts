@@ -10,6 +10,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { setupClosure, type Setup, waitForCondition, waitUntil } from "./helpers/session-decision-closure.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -96,7 +97,8 @@ test(`a review dependency chain through an in-review intermediary lets the coord
 }));
 }
 
-test("a cancelled review decision followed by a supplement keeps waiting instead of sticking active", () => setup(["A", "B", "C"], async f => {
+test("conversation session decision closure round28 scenarios", groupedScenarios([
+  ["a cancelled review decision followed by a supplement keeps waiting instead of sticking active", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2"];
   let aCalls = 0, cCalls = 0;
@@ -135,9 +137,8 @@ test("a cancelled review decision followed by a supplement keeps waiting instead
   assert.equal(aCalls, 2);
   const independent = await f.client.send(f.workspaceId, f.conversationId, "independent after supplement while waiting", randomUUID(), [a], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => (f.read().turns ?? []).some(turn => turn.messageId === independent.messageId && turn.state === "succeeded"), 30);
-}));
-
-test("a retired closing released while pause settles does not commit or consume its supplement", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a retired closing released while pause settles does not commit or consume its supplement", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0;
   const freshClosingContexts: string[][] = [];
@@ -209,9 +210,8 @@ test("a retired closing released while pause settles does not commit or consume 
   assert.ok(freshClosingContexts.length > 0);
   assert.equal(freshClosingContexts.every(messages => messages.some(text => text.includes("SUPP_IN_BODY"))), true);
   assert.equal(freshClosingContexts.some(messages => messages.some(text => text.includes("STALE_CLOSING"))), false);
-}));
-
-test("a queued supplement tool continuation blocks review admission before resume", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a queued supplement tool continuation blocks review admission before resume", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3"];
   let aCalls = 0, cCalls = 0, t3Calls = 0;
@@ -264,9 +264,8 @@ test("a queued supplement tool continuation blocks review admission before resum
   assert.equal(t3Calls, 2);
   assert.equal(value.transport!.messages.find(message => message.id === toolContinuation.id)!.status, "succeeded");
   assert.equal((value.turns ?? []).some(turn => turn.messageId === toolContinuation.id && turn.state === "succeeded"), true);
-}));
-
-test("a paused interrupted step with a pending supplement counts supplement handling before review admission", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a paused interrupted step with a pending supplement counts supplement handling before review admission", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, bCalls = 0, cCalls = 0, t4Calls = 0;
@@ -311,9 +310,8 @@ test("a paused interrupted step with a pending supplement counts supplement hand
   value = f.read();
   assert.equal(value.work![0].supplements![0].state, "consumed");
   assert.equal(value.work![0].tasks.find(task => task.id === "t4")!.state, "done");
-}));
-
-test("a closing wait receipt paused while running restores waiting_user on resume", () => setup(["A", "B"], async f => {
+})],
+  ["a closing wait receipt paused while running restores waiting_user on resume", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   let releaseClosing!: () => void;
@@ -346,9 +344,8 @@ test("a closing wait receipt paused while running restores waiting_user on resum
   assert.equal(value.work![0].goal.state, "waiting_user");
   assert.equal(value.work![0].goal.budget.chargedCalls, 3);
   assert.equal(aCalls, 2);
-}));
-
-test("a supplement handler wait receipt paused while running restores waiting_user without rerunning the step", () => setup(["A", "B"], async f => {
+})],
+  ["a supplement handler wait receipt paused while running restores waiting_user without rerunning the step", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   let releaseSupp!: () => void;
@@ -388,9 +385,8 @@ test("a supplement handler wait receipt paused while running restores waiting_us
   assert.equal(value.work![0].goal.budget.chargedCalls, 3);
   assert.equal(aCalls, 2);
   assert.equal(bCalls, 1);
-}));
-
-test("a queued downstream review is withdrawn when an upstream dependency reopens", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a queued downstream review is withdrawn when an upstream dependency reopens", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, cCalls = 0, dCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -447,9 +443,8 @@ test("a queued downstream review is withdrawn when an upstream dependency reopen
   const t2Input = value.work![0].taskInputs?.["t2"];
   assert.equal(t2Input?.dispatchMessageId, null);
   assert.equal(value.work![0].goal.budget.chargedCalls, 7);
-}));
-
-test("cancelling a supplement after admitting an immediate review keeps the review running", () => setup(["A", "B", "C"], async f => {
+})],
+  ["cancelling a supplement after admitting an immediate review keeps the review running", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2"];
   let aCalls = 0, cCalls = 0;
@@ -494,4 +489,5 @@ test("cancelling a supplement after admitting an immediate review keeps the revi
   assert.equal(cCalls, 1);
   assert.equal(value.transport!.messages.find(message => message.id === supplementId)!.status, "cancelled");
   assert.equal(value.work![0].supplements![0].state, "undelivered");
-}));
+})],
+]));

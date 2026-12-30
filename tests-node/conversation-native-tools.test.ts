@@ -18,6 +18,7 @@ import { codexAppServerArgs } from "../packages/runtime/src/conversations/native
 import { withWriteBoundary, writeBoundaryAvailable } from "../packages/runtime/src/conversations/native/boundary.js";
 import { effectiveCommandNetwork, stepCommandNetwork } from "../packages/runtime/src/conversations/permission-settings.js";
 import { conversationProviderArgs } from "../packages/runtime/src/conversations/provider.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 /** A private home, workspace and member state directory; the user's real home is never read. */
 function fixture(body: (f: { root: string; home: string; cwd: string; state: string; input: (over: Partial<NativeLaunchInput>) => NativeLaunchInput }) => void) {
@@ -35,7 +36,8 @@ function fixture(body: (f: { root: string; home: string; cwd: string; state: str
 /** What the worker is told: its start line. */
 const start = (launch: { stdin: string }) => JSON.parse(launch.stdin.trim());
 
-test("command network follows the team level, member overrides and what each tool can enforce", () => {
+test("conversation native tools scenarios (part 1)", groupedScenarios([
+  ["command network follows the team level, member overrides and what each tool can enforce", () => {
   assert.deepEqual(nativeNetworkPlan("codex-cli", "full-access", false), { network: true, runnable: true });
   assert.deepEqual(nativeNetworkPlan("codex-cli", "workspace-write", false), { network: false, runnable: true });
   assert.deepEqual(nativeNetworkPlan("codex-cli", "read-only", true), { network: false, runnable: true });
@@ -64,9 +66,8 @@ test("command network follows the team level, member overrides and what each too
   assert.equal(nativeWebAllowed("read-only", true), true); assert.equal(nativeWebAllowed("read-only", undefined), false);
   assert.equal(nativeWebAllowed("workspace-write", undefined), true); assert.equal(nativeWebAllowed("workspace-write", false), false);
   assert.equal(nativeWebAllowed("full-access", false), true);
-});
-
-test("Agent preset arguments, environment overrides and all three context levels reach the native launch", () => fixture(({ input, state: fixtureState }) => {
+}],
+  ["Agent preset arguments, environment overrides and all three context levels reach the native launch", () => fixture(({ input, state: fixtureState }) => {
   assert.deepEqual(conversationProviderArgs("codex-cli", ["exec", "--skip-git-repo-check", "-c", "model_provider=fixture"]), ["-c", "model_provider=fixture"]);
   assert.deepEqual(conversationProviderArgs("claude-code-cli", ["-p", "--strict-mcp-config"]), ["--strict-mcp-config"]);
   assert.deepEqual(conversationProviderArgs("opencode-cli", ["run", "--print-logs"]), ["--print-logs"]);
@@ -117,9 +118,8 @@ test("Agent preset arguments, environment overrides and all three context levels
   assert.ok(agy.spec.args.indexOf("--gemini-dir") > agy.spec.args.indexOf("member.log"), "private home and policy flags win over custom flags");
   const codexWorkerArgs = codexAppServerArgs(["-c", "features.plugins=false"], ["-c", "model_provider=fixture"]);
   assert.ok(codexWorkerArgs.lastIndexOf("-c") > codexWorkerArgs.indexOf("model_provider=fixture"), "enforced Codex config is applied after user route overrides");
-}));
-
-test("Codex runs its own sandbox per level, keeps temporary files private and turns extensions and MCP off", () => fixture(({ cwd, state, input }) => {
+})],
+  ["Codex runs its own sandbox per level, keeps temporary files private and turns extensions and MCP off", () => fixture(({ cwd, state, input }) => {
   const write = nativeLaunch(input({ network: false }));
   const spec = start(write).spec;
   assert.equal(spec.sandbox, "workspace-write"); assert.equal(spec.approvalPolicy, "never");
@@ -147,9 +147,8 @@ test("Codex runs its own sandbox per level, keeps temporary files private and tu
     assert.equal(confirm.bounded, true); assert.equal(confirm.command, "/usr/bin/sandbox-exec");
   }
   assert.equal(start(nativeLaunch(input({ level: "read-only", confirm: true }))).confirm, false, "read-only members never ask");
-}));
-
-test("Claude keeps only the model route from user settings and uses its Bash sandbox only for offline commands", () => fixture(({ home, cwd, state, input }) => {
+})],
+  ["Claude keeps only the model route from user settings and uses its Bash sandbox only for offline commands", () => fixture(({ home, cwd, state, input }) => {
   const offline = nativeLaunch(input({ toolId: "claude-code-cli", network: false }));
   const spec = start(offline).spec;
   assert.equal(spec.permissionMode, "acceptEdits"); assert.deepEqual(spec.allowedTools, ["Bash"]); assert.deepEqual(spec.disallowedTools, ["Task", "Agent", "WebSearch", "WebFetch"]);
@@ -223,9 +222,8 @@ test("Claude keeps only the model route from user settings and uses its Bash san
   assert.equal(skillSettings.disableAllHooks, true);
   assert.deepEqual(skillSettings.enabledPlugins, { "project@market": false, "user@market": false });
   assert.equal(start(nativeLaunch(input({ toolId: "claude-code-cli", session: { mode: "resume", sessionId: "c-1" } }))).session.mode, "resume");
-}));
-
-test("Claude sessions read resources and routing from a profile-selected CLAUDE_CONFIG_DIR", () => fixture(({ home, state, input }) => {
+})],
+  ["Claude sessions read resources and routing from a profile-selected CLAUDE_CONFIG_DIR", () => fixture(({ home, state, input }) => {
   const custom = path.join(home, "custom-claude");
   mkdirSync(custom, { recursive: true });
   writeFileSync(path.join(custom, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://custom.invalid" } }));
@@ -238,7 +236,8 @@ test("Claude sessions read resources and routing from a profile-selected CLAUDE_
   writeFileSync(path.join(custom, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://changed-later.invalid" } }));
   nativeLaunch(input({ toolId: "claude-code-cli", contextLevel: "full", baseEnv: { ...base.baseEnv, CLAUDE_CONFIG_DIR: custom }, routeSettings: { env: { ANTHROPIC_BASE_URL: "https://snapshot.invalid" } } }));
   assert.equal(JSON.parse(readFileSync(path.join(state, "claude", "settings.json"), "utf8")).env.ANTHROPIC_BASE_URL, "https://snapshot.invalid", "full launch copies the route snapshot rather than re-reading user settings");
-}));
+})],
+]));
 
 test("OpenCode runs its own acp inside the write boundary with its working directory and per-level permissions", { skip: !writeBoundaryAvailable() }, () => fixture(({ home, cwd, input }) => {
   mkdirSync(path.join(home, ".config", "opencode"), { recursive: true });
@@ -280,7 +279,8 @@ test("the write boundary blocks writes outside the allowed directories but not r
   assert.equal(run(`cat ${JSON.stringify(path.join(root, "readable.txt"))}`).stdout, "ok");
 }));
 
-test("worker results and Claude's stream become a reply, its native session and the tools it used", () => {
+test("conversation native tools scenarios (part 2)", groupedScenarios([
+  ["worker results and Claude's stream become a reply, its native session and the tools it used", () => {
   const lines = (...rows: unknown[]) => rows.map(row => JSON.stringify(row)).join("\n");
   const claude = claudeOutcome(lines({ type: "system", subtype: "init", session_id: "c-1" },
     { type: "assistant", message: { content: [{ type: "tool_use", id: "u1", name: "Bash", input: { command: "ls" } }] } },
@@ -292,17 +292,15 @@ test("worker results and Claude's stream become a reply, its native session and 
   const cancelled = nativeOutcome("antigravity-cli", lines({ event: "agentmesh.session", sessionId: "g-2" }));
   assert.deepEqual([cancelled.sessionId, !!cancelled.failure], ["g-2", true], "a cancelled call still names the session it opened");
   assert.equal(nativeOutcome("opencode-cli", lines({ event: "agentmesh.outcome", text: "", tools: [], failure: "SESSION_NOT_FOUND" })).failure, "SESSION_NOT_FOUND");
-});
-
-test("OpenCode's configured model limit supplies the context window its ACP usage omits", () => {
+}],
+  ["OpenCode's configured model limit supplies the context window its ACP usage omits", () => {
   const windows = { "zz-tokenhub/deepseek-flash": 1048576 };
   assert.deepEqual(withContextWindow({ inputTokens: 34600 }, "zz-tokenhub/deepseek-flash", windows), { inputTokens: 34600, contextWindow: 1048576 });
   assert.deepEqual(withContextWindow({ inputTokens: 1, contextWindow: 8192 }, "zz-tokenhub/deepseek-flash", windows), { inputTokens: 1, contextWindow: 8192 }, "a window the tool reports wins");
   assert.deepEqual(withContextWindow({ inputTokens: 1 }, "zz-tokenhub/unknown", windows), { inputTokens: 1 });
   assert.deepEqual(withContextWindow({ inputTokens: 1 }, "zz-tokenhub/deepseek-flash", undefined), { inputTokens: 1 });
-});
-
-test("writers to one workspace take turns and are told who holds it; other workspaces never wait", async () => {
+}],
+  ["writers to one workspace take turns and are told who holds it; other workspaces never wait", async () => {
   const holder: { label: string; waitingForPerson?: boolean } = { label: "Claude（确认提醒测试）" };
   const first = await acquireWorkspaceWrite("/w1", undefined, holder);
   // Full access no longer waits for writers in unrelated workspaces.
@@ -319,9 +317,8 @@ test("writers to one workspace take turns and are told who holds it; other works
   controller.abort(); await assert.rejects(blocked);
   release(); other();
   assert.equal(activeWorkspaceWriters(), 0);
-});
-
-test("the coordinator is told who can look things up online and to let them search from their own angle", async () => {
+}],
+  ["the coordinator is told who can look things up online and to let them search from their own angle", async () => {
   const { conversationPrompt } = await import("../packages/runtime/src/conversations/prompt.js");
   const { conversationContext } = await import("../packages/runtime/src/conversations/context.js");
   const at = new Date().toISOString();
@@ -339,14 +336,16 @@ test("the coordinator is told who can look things up online and to let them sear
   assert.doesNotMatch(text, /Share relevant excerpts with selected contributors for analysis/);
   assert.match(text, /"id":"c"[^}]*"network":true/, "claude can reach the network");
   assert.match(text, /"id":"o"[^}]*"network":true/, "every tool asks for the network now");
-});
+}],
+]));
 
 /* ---------------- token spend: what a turn consumed, apart from the context it held ---------------- */
 
 const codexInfo = (lastInput: number, totalInput: number, totalOutput = 0, lastOutput = 0) => ({
   last: { inputTokens: lastInput, cachedInputTokens: 100, outputTokens: lastOutput }, total: { inputTokens: totalInput, outputTokens: totalOutput }, modelContextWindow: 258400 });
 
-test("Codex spend is how far the thread total moved past the baseline, and a replayed total records none", () => {
+test("conversation native tools scenarios (part 3)", groupedScenarios([
+  ["Codex spend is how far the thread total moved past the baseline, and a replayed total records none", () => {
   const spent = (updates: ReturnType<CodexMeter["report"]>) => { const last = updates.at(-1); return last && [last.usage.inputTokens, last.spendUnknown ? "unknown" : last.usage.spentInputTokens, last.spendUnknown ? "unknown" : last.usage.spentOutputTokens]; };
   /** A resumed thread: Codex replays the previous turn's snapshot before `turn/started`, and that replay is the baseline. */
   const resumed = () => { const meter = new CodexMeter(false); assert.deepEqual(meter.report("t0", codexInfo(43399, 163725, 3741, 1043)), []); assert.deepEqual(meter.begin("t1"), []); return meter; };
@@ -386,9 +385,8 @@ test("Codex spend is how far the thread total moved past the baseline, and a rep
   const idless = new CodexMeter(false); idless.report("t0", codexInfo(43399, 163725, 3741, 1043)); idless.begin("");
   assert.deepEqual(idless.report("t1", codexInfo(5, 164000, 3800, 20)), [], "named, and the turn's id is not known yet: it waits");
   assert.deepEqual(spent(idless.identify("t1")), [5, 275, 59]);
-});
-
-test("the Codex meter counts reports in the order they arrived, follows the latest report, and rejects a baseline the turn contradicts", () => {
+}],
+  ["the Codex meter counts reports in the order they arrived, follows the latest report, and rejects a baseline the turn contradicts", () => {
   const info = codexInfo;
   const last = (updates: ReturnType<CodexMeter["report"]>) => { const update = updates.at(-1); return update && [update.usage.inputTokens, update.spendUnknown ? "unknown" : update.usage.spentInputTokens, update.spendUnknown ? "unknown" : update.usage.spentOutputTokens]; };
   const run = (meter: CodexMeter, steps: (() => ReturnType<CodexMeter["report"]>)[]) => steps.map(step => step()).flat();
@@ -418,9 +416,8 @@ test("the Codex meter counts reports in the order they arrived, follows the late
   assert.deepEqual(last(lower.report("t0", info(5, 100, 20))), [150, "unknown", "unknown"], "an output total of 20 against a turn that reached 15");
   const earlier = new CodexMeter(false); earlier.begin("t1"); earlier.report("t0", info(5, 90, 9)); earlier.report("t1", info(105, 105, 11)); earlier.report("t1", info(150, 150, 15));
   assert.deepEqual(last(earlier.report("t0", info(5, 120, 12))), [150, "unknown", "unknown"], "120 is above the turn's first report, which it would have to precede");
-});
-
-test("the Codex meter treats a missing total as a gap, a report before the turn as a snapshot, and a snapshot the turn has not moved past as no baseline", () => {
+}],
+  ["the Codex meter treats a missing total as a gap, a report before the turn as a snapshot, and a snapshot the turn has not moved past as no baseline", () => {
   const info = codexInfo;
   const last = (updates: ReturnType<CodexMeter["report"]>) => { const update = updates.at(-1); return update && [update.usage.inputTokens, update.spendUnknown ? "unknown" : update.usage.spentInputTokens, update.spendUnknown ? "unknown" : update.usage.spentOutputTokens]; };
   // A report with no totals is a gap, not a verdict: the context goes out without a spend, the next report that carries the totals measures the whole turn again,
@@ -459,7 +456,8 @@ test("the Codex meter treats a missing total as a gap, a report before the turn 
   const after = new CodexMeter(false); after.begin("t1"); after.report("t0", info(5, 80, 8));
   assert.deepEqual(last(after.report("t1", info(150, 150, 15))), [150, 70, 7]);
   assert.deepEqual(last(after.report("t0", info(5, 90, 20))), [150, "unknown", "unknown"], "the same snapshots after the id is known give the same verdict");
-});
+}],
+]));
 
 /** Runs the real worker against a stand-in `codex app-server` that plays a scripted conversation, and returns the outcome it reported. */
 function codexWorker(mode: "fresh" | "resume", script: { replay?: unknown[]; early?: unknown[]; after: unknown[]; answered?: string; resumeError?: { code: number; message: string } }) {
@@ -496,7 +494,8 @@ const codexLastOnly = (turnId: string, input: number) =>
 const codexTotalOnly = (turnId: string, totalInput: number, totalOutput: number) =>
   ({ method: "thread/tokenUsage/updated", params: { threadId: "thread-12345678", turnId, tokenUsage: { total: { inputTokens: totalInput, outputTokens: totalOutput } } } });
 
-test("the Codex worker measures a turn from the baseline, whichever order Codex reports in, and records nothing it cannot measure", () => {
+test("conversation native tools scenarios (part 4)", groupedScenarios([
+  ["the Codex worker measures a turn from the baseline, whichever order Codex reports in, and records nothing it cannot measure", () => {
   const spent = (result: ReturnType<typeof codexWorker>) => [result.outcome?.failure, result.outcome?.usage?.inputTokens, result.outcome?.usage?.spentInputTokens, result.outcome?.usage?.spentOutputTokens];
   // Resume: the previous turn's snapshot is replayed first and becomes the baseline; two model calls then move the total.
   const resumed = codexWorker("resume", { replay: [codexReport("t0", 900, 1000, 100)], after: [turnStarted, codexReport("t1", 500, 1500, 150), codexReport("t1", 600, 2200, 230)] });
@@ -534,18 +533,16 @@ test("the Codex worker measures a turn from the baseline, whichever order Codex 
   // Two different ids for the one turn.
   const split = codexWorker("fresh", { after: [{ method: "turn/started", params: { turn: { id: "t2" } } }, codexReport("t1", 400, 400, 40)] });
   assert.deepEqual(spent(split), [undefined, 400, undefined, undefined], split.run.stderr);
-});
-
-test("the Codex worker only publishes current context for a standalone response", () => {
+}],
+  ["the Codex worker only publishes current context for a standalone response", () => {
   const standalone = codexWorker("fresh", { after: [turnStarted, codexReport("t1", 400, 400, 40)] });
   assert.equal(standalone.outcome?.usage?.contextTokens, 400, standalone.run.stderr);
   const webSearch = { method: "item/started", params: { threadId: "thread-12345678", turnId: "t1", item: { type: "webSearch", id: "w1", query: "news" } } };
   const aggregate = codexWorker("fresh", { after: [turnStarted, webSearch, codexReport("t1", 210000, 210000, 300)] });
   assert.equal(aggregate.outcome?.usage?.inputTokens, 210000, aggregate.run.stderr);
   assert.equal(aggregate.outcome?.usage?.contextTokens, undefined, "server-side search usage is aggregate and never current context");
-});
-
-test("the Codex worker keeps a report's owner when turn/started has no id, takes a baseline that arrives late, and withdraws a spend the moment it stops being measurable", () => {
+}],
+  ["the Codex worker keeps a report's owner when turn/started has no id, takes a baseline that arrives late, and withdraws a spend the moment it stops being measurable", () => {
   const spent = (result: ReturnType<typeof codexWorker>) => [result.outcome?.failure, result.outcome?.usage?.inputTokens, result.outcome?.usage?.spentInputTokens, result.outcome?.usage?.spentOutputTokens];
   const old = codexReport("t0", 90, 100, 10);
   // A report that names this turn arrives, then turn/started carries no id, then the answer names the turn: the early report is the turn's, not the baseline.
@@ -589,9 +586,8 @@ test("the Codex worker keeps a report's owner when turn/started has no id, takes
   // ...while an unnamed report that came before the turn started is a snapshot from before it, and is not counted as the turn's.
   const replay = codexWorker("resume", { replay: [codexReport("t0", 90, 100, 10)], early: [codexReport(undefined, 90, 100, 10)], after: [turnStarted, codexReport("t1", 150, 150, 15)] });
   assert.deepEqual(spent(replay), [undefined, 150, 50, 5], replay.run.stderr);
-});
-
-test("the Codex worker follows the latest report and refuses a baseline the turn contradicts", () => {
+}],
+  ["the Codex worker follows the latest report and refuses a baseline the turn contradicts", () => {
   const spent = (result: ReturnType<typeof codexWorker>) => [result.outcome?.failure, result.outcome?.usage?.inputTokens, result.outcome?.usage?.spentInputTokens, result.outcome?.usage?.spentOutputTokens];
   const lastOnly = codexLastOnly;
   // A final report with only the totals still moves the spend.
@@ -628,9 +624,8 @@ test("the Codex worker follows the latest report and refuses a baseline the turn
   // Snapshots that all arrive before the id merge without losing what an earlier one showed.
   const merged = codexWorker("resume", { early: [codexReport("t0", 5, 80, 8), codexReport("t1", 150, 150, 15), codexReport("t0", 5, 90, 20), codexReport("t0", 5, 100, undefined)], after: [] });
   assert.deepEqual(spent(merged), [undefined, 150, undefined, undefined], merged.run.stderr);
-});
-
-test("Claude spend adds each API call once, keeps the latest prompt as context, and measures each attempt of a retried turn on its own", () => {
+}],
+  ["Claude spend adds each API call once, keeps the latest prompt as context, and measures each attempt of a retried turn on its own", () => {
   const call = (id: string, input: number, cacheRead: number, cacheWrite: number, output: number) => ({ id, usage: { input_tokens: input, cache_read_input_tokens: cacheRead, cache_creation_input_tokens: cacheWrite, output_tokens: output } });
   const calls = new Map<string, NativeUsage>();
   // One message streams as several content blocks that repeat the same usage.
@@ -663,9 +658,8 @@ test("Claude spend adds each API call once, keeps the latest prompt as context, 
   assert.deepEqual(claudeResultUsage({ input_tokens: 5 }), { input: 5 });
   assert.equal(claudeTurnSpend([{ calls: new Map(), result: claudeResultUsage({ input_tokens: 5 }) }])?.spentOutputTokens, undefined);
   assert.equal(claudeTurnSpend([{ calls: new Map() }]), undefined);
-});
-
-test("ACP usage records turn spend but never claims an aggregate prompt is current context", () => {
+}],
+  ["ACP usage records turn spend but never claims an aggregate prompt is current context", () => {
   // Real OpenCode turn (opencode.db, seq 456-558): input 144751 + cache.read 2321024 + output 4190. OpenCode reports the fresh input and the cache apart.
   const first = acpUsage({ inputTokens: 144751, cachedReadTokens: 2321024, cachedWriteTokens: 0, outputTokens: 4190, totalTokens: 2469965 });
   assert.deepEqual([first?.inputTokens, first?.cachedTokens, first?.spentInputTokens, first?.spentOutputTokens], [144751, 2321024, 2465775, 4190],
@@ -682,9 +676,8 @@ test("ACP usage records turn spend but never claims an aggregate prompt is curre
   assert.deepEqual([short?.inputTokens, short?.spentInputTokens, short?.spentOutputTokens], [144751, undefined, undefined]);
   const noOutput = addAcpPrompt(first, acpUsage({ inputTokens: 100 }));
   assert.deepEqual([noOutput?.spentInputTokens, noOutput?.spentOutputTokens], [2465875, undefined], "a missing output on either prompt leaves the output total unknown");
-});
-
-test("ACP usage_update supplies the measured current context and window while turn spend stays separate", () => {
+}],
+  ["ACP usage_update supplies the measured current context and window while turn spend stays separate", () => {
   // Real OpenCode 2.6.7 turn: usage_update { used: 14533, size: 1048576 }, prompt result input 12438 + cache.read 2048 + output 47.
   const reported = { inputTokens: 12438, cachedReadTokens: 2048, cachedWriteTokens: 0, outputTokens: 47, totalTokens: 14533 };
   const context = acpContextUsage({ sessionUpdate: "usage_update", used: 14533, size: 1048576, cost: { amount: 0, currency: "USD" } });
@@ -700,9 +693,8 @@ test("ACP usage_update supplies the measured current context and window while tu
   const combined = addAcpPrompt(acpUsage(reported, context), acpUsage({ inputTokens: 100, outputTokens: 5 }, { used: 200, size: 1048576 }));
   assert.deepEqual([combined?.contextTokens, combined?.contextWindow, combined?.spentInputTokens, combined?.spentOutputTokens], [200, 1048576, 14586, 52],
     "a follow-up prompt's own usage_update replaces the context while spend still adds up");
-});
-
-test("the ACP client takes the agent's usage_update notification as current context for the prompt", async () => {
+}],
+  ["the ACP client takes the agent's usage_update notification as current context for the prompt", async () => {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-fake-acp-usage-")));
   const script = path.join(dir, "acp.js");
   writeFileSync(script, `#!${process.execPath}
@@ -732,16 +724,14 @@ rl.on("line", line => {
     assert.equal(second.usage?.contextTokens, undefined, "a later turn without usage_update does not reuse the earlier reading");
     assert.equal(second.usage?.contextWindow, undefined);
   } finally { await client.close().catch(() => {}); rmSync(dir, { recursive: true, force: true }); }
-});
-
-test("a worker's spend and current context survive the outcome line, and a turn that reported none stays unknown", () => {
+}],
+  ["a worker's spend and current context survive the outcome line, and a turn that reported none stays unknown", () => {
   const lines = (...rows: unknown[]) => rows.map(row => JSON.stringify(row)).join("\n");
   const done = nativeOutcome("claude-code-cli", lines({ event: "agentmesh.outcome", text: "ok", tools: [], usage: { inputTokens: 100, contextTokens: 90, spentInputTokens: 300, spentOutputTokens: 7, contextWindow: 1000, extra: 1 } }));
   assert.deepEqual(done.usage, { inputTokens: 100, contextTokens: 90, contextWindow: 1000, spentInputTokens: 300, spentOutputTokens: 7 });
   assert.equal(nativeOutcome("codex-cli", lines({ event: "agentmesh.outcome", text: "ok", tools: [], usage: { inputTokens: 100 } })).usage?.spentInputTokens, undefined);
-});
-
-test("the runner's live usage keeps context and spend apart, and a withdrawn spend also leaves what was already stored", () => {
+}],
+  ["the runner's live usage keeps context and spend apart, and a withdrawn spend also leaves what was already stored", () => {
   const live = new LiveUsage();
   live.accept({ inputTokens: 500, spentInputTokens: 300, spentOutputTokens: 5 });
   live.accept({ inputTokens: 600 });
@@ -762,9 +752,8 @@ test("the runner's live usage keeps context and spend apart, and a withdrawn spe
   contextual.accept({ inputTokens: 520, spentInputTokens: 120, spentOutputTokens: 8 });
   assert.equal(contextual.value?.contextTokens, undefined, "a later aggregate report clears current context");
   assert.equal(storedUsage({ inputTokens: 500, contextTokens: 480 }, contextual.value!).contextTokens, undefined, "stale context is not carried forward");
-});
-
-test("the live spend follows the meter's corrections instead of keeping the largest figure it has seen", () => {
+}],
+  ["the live spend follows the meter's corrections instead of keeping the largest figure it has seen", () => {
   const feed = (live: LiveUsage, updates: ReturnType<CodexMeter["report"]>) => { for (const update of updates) live.accept(update.spendUnknown ? { ...unknownSpend(update.usage), spendUnknown: true } : update.usage); };
   const spend = (live: LiveUsage) => [live.value?.spentInputTokens, live.value?.spentOutputTokens];
   // The baseline's output total grows while its input stays the same: the output spend is 20 - 14, not the 20 - 10 shown earlier.
@@ -789,9 +778,8 @@ test("the live spend follows the meter's corrections instead of keeping the larg
   assert.deepEqual(spend(gapped), [150, 15], "the spend came back");
   feed(gapped, g.report("t1", { total: { inputTokens: 140, outputTokens: 14 } }));
   assert.deepEqual(spend(gapped), [undefined, undefined], "a total that falls withdraws it for good");
-});
-
-test("the stored usage keeps accepting data written before the spend fields, and reads the new ones", () => {
+}],
+  ["the stored usage keeps accepting data written before the spend fields, and reads the new ones", () => {
   const schema = ConversationTurnSchema.shape.usage.unwrap();
   assert.ok(schema.safeParse({ inputTokens: 5, cachedTokens: 2, outputTokens: 1, contextTokens: 4, contextWindow: 10 }).success, "new reader, old data");
   assert.ok(schema.safeParse({ inputTokens: 5, spentInputTokens: 9, spentOutputTokens: 2 }).success, "new reader, new data");
@@ -800,9 +788,8 @@ test("the stored usage keeps accepting data written before the spend fields, and
   const old = z.strictObject({ inputTokens: z.number().int().nonnegative(), cachedTokens: z.number().int().nonnegative().optional(),
     outputTokens: z.number().int().nonnegative().optional(), contextWindow: z.number().int().positive().optional() });
   assert.ok(!old.safeParse({ inputTokens: 5, spentInputTokens: 9 }).success, "old reader, new data is rejected");
-});
-
-test("the Codex worker reports SESSION_NOT_FOUND only for a confirmed missing thread, not a missing model or credentials", () => {
+}],
+  ["the Codex worker reports SESSION_NOT_FOUND only for a confirmed missing thread, not a missing model or credentials", () => {
   const missingModel = codexWorker("resume", { resumeError: { code: -32600, message: "model not found: gpt-6" }, after: [] });
   assert.equal(missingModel.outcome?.failure, "CODEX_APP_SERVER_ERROR");
   const missingCredentials = codexWorker("resume", { resumeError: { code: -32600, message: "thread resume failed: missing credentials" }, after: [] });
@@ -811,9 +798,8 @@ test("the Codex worker reports SESSION_NOT_FOUND only for a confirmed missing th
     assert.notEqual(codexWorker("resume", { resumeError: { code: -32600, message }, after: [] }).outcome?.failure, "SESSION_NOT_FOUND");
   const missingThread = codexWorker("resume", { resumeError: { code: -32600, message: "thread not found: thread-12345678" }, after: [] });
   assert.equal(missingThread.outcome?.failure, "SESSION_NOT_FOUND");
-});
-
-test("ACP load errors distinguish a missing session from temporary, model or auth failures", async () => {
+}],
+  ["ACP load errors distinguish a missing session from temporary, model or auth failures", async () => {
   const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-fake-acp-load-")));
   const script = path.join(dir, "acp.js");
   writeFileSync(script, `#!${process.execPath}
@@ -845,13 +831,13 @@ rl.on("line", line => {
     assert.equal(await load({ code: -32602, message: "missing session" }), "OPENCODE_ACP_SESSION_NOT_FOUND");
     assert.equal(await load({ code: -32000, message: "Authentication required" }), "PROVIDER_AUTH_REQUIRED");
   } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
-test("missing-resource matching rejects multiline invalid params and accepts expected no-digit IDs and punctuation", () => {
+}],
+  ["missing-resource matching rejects multiline invalid params and accepts expected no-digit IDs and punctuation", () => {
   assert.equal(sessionMissing("Invalid params:\nmissing session", "session-12345678"), false);
   assert.equal(sessionMissing("Invalid params:\r\nmissing session", "session-12345678"), false);
   assert.equal(sessionMissing("Session not found.", "ses_abcdefgh"), true);
   assert.equal(sessionMissing("Session not found: ses_abcdefgh", "ses_abcdefgh"), true);
   assert.equal(sessionMissing("Session not found: ses_abcdefgh", "ses_other"), false);
   assert.equal(sessionMissing("Session not found: ses_abcdefgh"), true);
-});
+}],
+]));

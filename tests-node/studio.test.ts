@@ -54,6 +54,7 @@ import { createStudioServer } from "../packages/app-server/src/server.js";
 import { deleteStudioActivity } from "../packages/app-server/src/activity-deletion.js";
 import { studioWorkflowLifecycleCommand } from "../packages/app-server/src/workflow-lifecycle.js";
 import { currentPacketStatus } from "./helpers/current-packet-status.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 function makeWorkspace(): string {
   return mkdtempSync(path.join(tmpdir(), "agentmesh-studio-"));
@@ -314,7 +315,8 @@ function writeCallRecordPatch(
   return record;
 }
 
-test("Studio packet browser lists runs and reads packet details", () => {
+test("studio scenarios", groupedScenarios([
+  ["Studio packet browser lists runs and reads packet details", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeRun(
@@ -402,9 +404,8 @@ test("Studio packet browser lists runs and reads packet details", () => {
   assert.equal(preview.name, "plan");
   assert.match(preview.content, /run-new plan/);
   assert.equal(preview.truncated, false);
-});
-
-test("Studio packet browser paginates events while preserving latest summary", () => {
+}],
+  ["Studio packet browser paginates events while preserving latest summary", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeRun(
@@ -427,9 +428,8 @@ test("Studio packet browser paginates events while preserving latest summary", (
   assert.deepEqual(olderPage.events.map((event) => event.event), ["event-2", "event-3"]);
   assert.deepEqual(olderPage.events_page, { offset: 1, limit: 2, total: 7 });
   assert.equal(olderPage.summary.latest_event, "event-7");
-});
-
-test("Studio packet browser rejects artifact paths that escape the packet", () => {
+}],
+  ["Studio packet browser rejects artifact paths that escape the packet", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const runDir = writeRun(
@@ -461,9 +461,8 @@ test("Studio packet browser rejects artifact paths that escape the packet", () =
     () => readStudioArtifactPreview("escape-run", "escape", { cwd: workspace }),
     /artifact path escapes run directory/,
   );
-});
-
-test("Studio packet browser reads release and review evidence", () => {
+}],
+  ["Studio packet browser reads release and review evidence", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const runDir = writeRun(
@@ -602,9 +601,8 @@ test("Studio packet browser reads release and review evidence", () => {
     detail.review_release.release_summary.sections.some((section) => section.heading === "Run"),
     true,
   );
-});
-
-test("Studio packet browser ignores placeholder review findings", () => {
+}],
+  ["Studio packet browser ignores placeholder review findings", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const runDir = writeRun(
@@ -657,9 +655,8 @@ test("Studio packet browser ignores placeholder review findings", () => {
   assert.deepEqual(detail.review_release.findings.needs_decision, []);
   assert.equal(detail.review_release.raw_reviews.length, 1);
   assert.match(detail.review_release.raw_reviews[0].content, /placeholder count/);
-});
-
-test("Studio packet browser exposes verify stage timing and verification artifacts", () => {
+}],
+  ["Studio packet browser exposes verify stage timing and verification artifacts", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const runDir = writeRun(
@@ -766,9 +763,8 @@ test("Studio packet browser exposes verify stage timing and verification artifac
 
   const preview = readStudioArtifactPreview("verify-run", "verification", { cwd: workspace });
   assert.match(preview.content, /Tests passed/);
-});
-
-test("Studio server exposes read-only packet browser endpoints", async () => {
+}],
+  ["Studio server exposes read-only packet browser endpoints", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeRun(
@@ -813,9 +809,8 @@ test("Studio server exposes read-only packet browser endpoints", async () => {
     content: string;
   };
   assert.match(preview.content, /server-run/);
-});
-
-test("Studio exposes and mutates only safe local reviewer session summaries", async () => {
+}],
+  ["Studio exposes and mutates only safe local reviewer session summaries", async () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => {
@@ -918,9 +913,8 @@ test("Studio exposes and mutates only safe local reviewer session summaries", as
   assert.equal(purgedPayload.schema_version, 1);
   assert.equal(purgedPayload.status, "purged");
   assert.ok(purgedPayload.removed >= 1);
-});
-
-test("Studio server aggregates runs from registered workspaces", async () => {
+}],
+  ["Studio server aggregates runs from registered workspaces", async () => {
   const currentWorkspace = makeWorkspace();
   const remoteWorkspace = makeWorkspace();
   test.after(() => {
@@ -1020,9 +1014,8 @@ test("Studio server aggregates runs from registered workspaces", async () => {
   } finally {
     restoreHome();
   }
-});
-
-test("Studio server deletes only the selected AgentMesh run or call directory", async () => {
+}],
+  ["Studio server deletes only the selected AgentMesh run or call directory", async () => {
   const workspace = makeWorkspace();
   const remoteWorkspace = makeWorkspace();
   const externalRoot = makeWorkspace();
@@ -1138,9 +1131,8 @@ test("Studio server deletes only the selected AgentMesh run or call directory", 
   } finally {
     restoreHome();
   }
-});
-
-test("Studio deletion rejects a symlinked AgentMesh management root", async () => {
+}],
+  ["Studio deletion rejects a symlinked AgentMesh management root", async () => {
   const workspace = makeWorkspace();
   const externalRoot = makeWorkspace();
   test.after(() => {
@@ -1156,9 +1148,8 @@ test("Studio deletion rejects a symlinked AgentMesh management root", async () =
   const response = await fetch(`${url}/api/runs/outside-run`, { method: "DELETE" });
   assert.equal(response.status, 400, await response.text());
   assert.equal(existsSync(externalRun), true);
-});
-
-test("Studio deletion rejects a symlinked .agentmesh ancestor without deleting external data", async () => {
+}],
+  ["Studio deletion rejects a symlinked .agentmesh ancestor without deleting external data", async () => {
   const workspace = makeWorkspace();
   const externalRoot = makeWorkspace();
   test.after(() => {
@@ -1174,9 +1165,8 @@ test("Studio deletion rejects a symlinked .agentmesh ancestor without deleting e
   assert.equal(response.status, 400, await response.text());
   assert.equal(existsSync(externalRun), true);
   assert.equal(readFileSync(path.join(externalRun, "request.md"), "utf-8"), "# Request\n\noutside-ancestor-run\n");
-});
-
-test("Studio deletion fails closed when .agentmesh is replaced after target fd open", () => {
+}],
+  ["Studio deletion fails closed when .agentmesh is replaced after target fd open", () => {
   const workspace = makeWorkspace();
   const externalRoot = makeWorkspace();
   test.after(() => {
@@ -1207,9 +1197,8 @@ test("Studio deletion fails closed when .agentmesh is replaced after target fd o
   assert.equal(existsSync(managedRun), true, "the replacement path resolves to the preserved external run");
   assert.equal(existsSync(externalRun), true);
   assert.equal(readFileSync(path.join(externalRun, "request.md"), "utf-8"), "# Request\n\nroot-swap-run\n");
-});
-
-test("Studio deletion never recursively removes a replacement installed before final rmdir", () => {
+}],
+  ["Studio deletion never recursively removes a replacement installed before final rmdir", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const managedRun = writeRun(workspace, "final-rmdir-swap", {}, []);
@@ -1234,9 +1223,8 @@ test("Studio deletion never recursively removes a replacement installed before f
   assert.equal(hookCalled, true);
   assert.equal(readFileSync(replacementSentinel, "utf-8"), "must survive\n");
   assert.deepEqual(readdirSync(emptiedOriginal), []);
-});
-
-test("Studio activity deletion uses an inherited directory fd without shell or recursive target-path removal", () => {
+}],
+  ["Studio activity deletion uses an inherited directory fd without shell or recursive target-path removal", () => {
   const runtimeSource = readFileSync(
     path.resolve("packages/runtime/src/fs/anchored-directory.ts"),
     "utf-8",
@@ -1255,9 +1243,8 @@ test("Studio activity deletion uses an inherited directory fd without shell or r
   assert.doesNotMatch(runtimeSource, /shell:\s*true|execSync|\/bin\/(?:sh|bash)/);
   assert.match(appServerSource, /cleanAnchoredDirectory/);
   assert.doesNotMatch(appServerSource, /node:child_process|spawnSync|process\.execPath/);
-});
-
-test("Studio server exposes read-only direct call index and details", async () => {
+}],
+  ["Studio server exposes read-only direct call index and details", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const callsDir = path.join(workspace, CALLS_RELATIVE_DIR);
@@ -1473,9 +1460,8 @@ test("Studio server exposes read-only direct call index and details", async () =
   } finally {
     restoreHome();
   }
-});
-
-test("Studio server aggregates direct calls from registered workspaces", async () => {
+}],
+  ["Studio server aggregates direct calls from registered workspaces", async () => {
   const currentWorkspace = makeWorkspace();
   const remoteWorkspace = makeWorkspace();
   test.after(() => {
@@ -1563,9 +1549,8 @@ test("Studio server aggregates direct calls from registered workspaces", async (
   } finally {
     restoreHome();
   }
-});
-
-test("Studio exposes call history as read-only and cannot decide call results", async () => {
+}],
+  ["Studio exposes call history as read-only and cannot decide call results", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const created = createCallRecord({
@@ -1589,9 +1574,8 @@ test("Studio exposes call history as read-only and cannot decide call results", 
   assert.equal(response.status, 404);
   assert.equal(readCallRecord(created.callDir).result_status, "unprocessed");
   assert.equal(existsSync(path.join(created.callDir, "result-events.jsonl")), false);
-});
-
-test("Studio server can serve a built Vite frontend without taking over APIs", async () => {
+}],
+  ["Studio server can serve a built Vite frontend without taking over APIs", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeRun(
@@ -1657,9 +1641,8 @@ test("Studio server can serve a built Vite frontend without taking over APIs", a
     runs: Array<{ run_id: string }>;
   };
   assert.deepEqual(runs.runs.map((run) => run.run_id), ["built-asset-run"]);
-});
-
-test("Studio frontend API client owns token headers cookie fallback and redacted errors", async () => {
+}],
+  ["Studio frontend API client owns token headers cookie fallback and redacted errors", async () => {
   const requests: Array<{ url: string; init: RequestInit }> = [];
   const okFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     requests.push({ url: String(input), init: init ?? {} });
@@ -1726,9 +1709,8 @@ test("Studio frontend API client owns token headers cookie fallback and redacted
       return true;
     },
   );
-});
-
-test("Studio browser bootstrap can be explicitly served without launch auth", async () => {
+}],
+  ["Studio browser bootstrap can be explicitly served without launch auth", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const browserStudio = await listen(createStudioServer({
@@ -1751,9 +1733,8 @@ test("Studio browser bootstrap can be explicitly served without launch auth", as
     workspace,
     api_base_url: "",
   });
-});
-
-test("Studio bootstrap endpoint never falls back to unauthenticated same-origin access", async () => {
+}],
+  ["Studio bootstrap endpoint never falls back to unauthenticated same-origin access", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const unauthenticated = await listen(createStudioServer({ cwd: workspace }));
@@ -1791,9 +1772,8 @@ test("Studio bootstrap endpoint never falls back to unauthenticated same-origin 
     api_base_url: "",
   });
   assert.doesNotMatch(JSON.stringify(payload), /bootstrap-token/);
-});
-
-test("Studio server exposes workspace compatibility diagnostics", async () => {
+}],
+  ["Studio server exposes workspace compatibility diagnostics", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeWorkspaceCompatibilityMetadata(workspace, {
@@ -1823,9 +1803,8 @@ test("Studio server exposes workspace compatibility diagnostics", async () => {
   assert.equal(compatibility.current_entrypoint, "cli");
   assert.equal(compatibility.metadata.last_writer_entrypoint, "desktop");
   assert.match(compatibility.reasons.join("\n"), /min_write_runtime_version 99\.0\.0/);
-});
-
-test("Studio server exposes AgentMesh update diagnostics", async () => {
+}],
+  ["Studio server exposes AgentMesh update diagnostics", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   await withReleaseServer(releasePayload("9.9.9"), async (releaseUrl) => {
@@ -1864,9 +1843,8 @@ test("Studio server exposes AgentMesh update diagnostics", async () => {
       server.close();
     }
   });
-});
-
-test("Studio server keeps a narrow API boundary without generic command routes", async () => {
+}],
+  ["Studio server keeps a narrow API boundary without generic command routes", async () => {
   const root = process.cwd();
   const studioSrc = path.join(root, "apps", "studio-web", "src");
   const files = readdirSync(studioSrc, { recursive: true })
@@ -1900,9 +1878,8 @@ test("Studio server keeps a narrow API boundary without generic command routes",
     body: JSON.stringify({ command: "agentmesh" }),
   });
   assert.equal(genericCommand.status, 404);
-});
-
-test("Studio server exposes configured agents and workflows", async () => {
+}],
+  ["Studio server exposes configured agents and workflows", async () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => {
@@ -1961,9 +1938,8 @@ test("Studio server exposes configured agents and workflows", async () => {
   assert.equal(mcpServer.source_layer, "explicit");
   assert.equal(mcpServer.source_path, realpathSync(configPath));
   assert.deepEqual(catalog.diagnostics, []);
-});
-
-test("Studio catalog uses runtime reads without requiring a CLI artifact", () => {
+}],
+  ["Studio catalog uses runtime reads without requiring a CLI artifact", () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => {
@@ -1982,9 +1958,8 @@ test("Studio catalog uses runtime reads without requiring a CLI artifact", () =>
   assert.equal(catalog.workflows.some((workflow) => workflow.workflowId === "studio-visible-workflow"), true);
   assert.equal(catalog.mcpServers.some((server) => server.id === "docs"), true);
   assert.deepEqual(catalog.diagnostics, []);
-});
-
-test("Studio catalog ignores legacy preset files instead of exposing them", () => {
+}],
+  ["Studio catalog ignores legacy preset files instead of exposing them", () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => { restoreHome(); rmSync(workspace, { recursive: true, force: true }); });
@@ -1994,9 +1969,8 @@ test("Studio catalog ignores legacy preset files instead of exposing them", () =
   writeFileSync(path.join(path.dirname(validPreset), "stale.toml"), "schema_version = 1\nworkflow = \"w-9d94d0db\"\n[stage_assignments]\nreview = [\"missing-agent\"]\n");
   const catalog = readStudioCatalog({ cwd: workspace, configPath });
   assert.equal(catalog.diagnostics.some((entry) => String(entry.target) === "presets"), false);
-});
-
-test("Studio catalog treats a missing first-run config as an empty resource registry", () => {
+}],
+  ["Studio catalog treats a missing first-run config as an empty resource registry", () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => {
@@ -2010,9 +1984,8 @@ test("Studio catalog treats a missing first-run config as an empty resource regi
   assert.equal(catalog.workflows.length > 0, true);
   assert.deepEqual(catalog.mcpServers, []);
   assert.deepEqual(catalog.diagnostics, []);
-});
-
-test("Studio catalog surfaces missing explicit config overlays", () => {
+}],
+  ["Studio catalog surfaces missing explicit config overlays", () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => {
@@ -2030,9 +2003,8 @@ test("Studio catalog surfaces missing explicit config overlays", () => {
     diagnostic.target === "agents" && diagnostic.message.includes("missing.toml")), true);
   assert.equal(catalog.diagnostics.some((diagnostic) =>
     diagnostic.target === "mcp" && diagnostic.message.includes("missing.toml")), true);
-});
-
-test("Studio server exposes runtime-backed agent lifecycle endpoints", async () => {
+}],
+  ["Studio server exposes runtime-backed agent lifecycle endpoints", async () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => {
@@ -2178,9 +2150,8 @@ test("Studio server exposes runtime-backed agent lifecycle endpoints", async () 
   });
   assert.equal(blockedDelete.status, 409);
   assert.match(await blockedDelete.text(), /agent studio-agent is assigned to active run active-run/);
-});
-
-test("Studio server exposes only retained advanced settings", async () => {
+}],
+  ["Studio server exposes only retained advanced settings", async () => {
   const workspace = makeWorkspace(); const restoreHome = isolateHome(workspace);
   test.after(() => { restoreHome(); rmSync(workspace, { recursive: true, force: true }); });
   const userConfigPath = path.join(workspace, ".home", ".config", "agentmesh", "config.toml");
@@ -2193,8 +2164,8 @@ test("Studio server exposes only retained advanced settings", async () => {
   const updated = await putJson(`${url}/api/v1/settings/advanced`, { run_defaults: { retry_attempts: 3 }, execution_policy: { require_user_gate: true, allow_auto_dispatch: false } }) as { user: { run_defaults: { retry_attempts: number }; execution_policy: { require_user_gate: boolean; allow_auto_dispatch: boolean } } };
   assert.equal(updated.user.run_defaults.retry_attempts, 3); assert.equal(updated.user.execution_policy.require_user_gate, true); assert.equal(updated.user.execution_policy.allow_auto_dispatch, false);
   const content = readFileSync(userConfigPath, "utf-8"); assert.match(content, /retry_attempts = 3/); assert.doesNotMatch(content, /default_stage_agents|\[fallback\]/);
-});
-test("Studio server exposes runtime-backed workflow creation endpoint", async () => {
+}],
+  ["Studio server exposes runtime-backed workflow creation endpoint", async () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => {
@@ -2327,9 +2298,8 @@ test("Studio server exposes runtime-backed workflow creation endpoint", async ()
   assert.equal(secondCreate.status, "succeeded");
   assert.match(secondCreate.workflow_id, /^w-[0-9a-f]{8}$/);
   assert.notEqual(secondCreate.workflow_id, createdWorkflowId);
-});
-
-test("Studio server no longer exposes preset lifecycle or catalog endpoints", async () => {
+}],
+  ["Studio server no longer exposes preset lifecycle or catalog endpoints", async () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => { restoreHome(); rmSync(workspace, { recursive: true, force: true }); });
@@ -2342,9 +2312,8 @@ test("Studio server no longer exposes preset lifecycle or catalog endpoints", as
   }
   const catalog = await fetchJson(`${url}/api/catalog`) as Record<string, unknown>;
   assert.equal("presets" in catalog, false);
-});
-
-test("Studio workflow and preset command traces use global user registries", () => {
+}],
+  ["Studio workflow and preset command traces use global user registries", () => {
   const configPath = path.join(tmpdir(), "agentmesh-config.toml");
 
   assert.deepEqual(
@@ -2398,9 +2367,8 @@ test("Studio workflow and preset command traces use global user registries", () 
     ],
   );
 
-});
-
-test("Studio agent lifecycle failures are stored as failed operations", async () => {
+}],
+  ["Studio agent lifecycle failures are stored as failed operations", async () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => {
@@ -2451,9 +2419,8 @@ test("Studio agent lifecycle failures are stored as failed operations", async ()
   assert.equal(operation.operation_id, failed.operation_id);
   assert.equal(operation.status, "failed");
   assert.equal(operation.stderr, failed.stderr);
-});
-
-test("Studio agent model endpoint discovers provider CLIs outside PATH", async () => {
+}],
+  ["Studio agent model endpoint discovers provider CLIs outside PATH", async () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => {
@@ -2495,9 +2462,8 @@ test("Studio agent model endpoint discovers provider CLIs outside PATH", async (
     }
     server.close();
   }
-});
-
-test("Studio agent lifecycle discovers provider CLIs outside PATH during update", async () => {
+}],
+  ["Studio agent lifecycle discovers provider CLIs outside PATH during update", async () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
   test.after(() => {
@@ -2568,7 +2534,8 @@ test("Studio agent lifecycle discovers provider CLIs outside PATH during update"
     }
     server?.close();
   }
-});
+}],
+]));
 
 async function listen(server: Server): Promise<{ server: Server; url: string }> {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

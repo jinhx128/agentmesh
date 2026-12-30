@@ -10,6 +10,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { setupClosure, type Setup, waitForCondition, waitUntil } from "./helpers/session-decision-closure.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -29,7 +30,8 @@ const reviewPass = (): ConversationTurnResult => ({ ...success("review pass"), w
 
 
 
-test("a waiting supplement step with a downstream dependency allows the supplement source to run", () => setup(["A", "B"], async f => {
+test("conversation session decision closure round27 scenarios", groupedScenarios([
+  ["a waiting supplement step with a downstream dependency allows the supplement source to run", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0;
@@ -57,9 +59,8 @@ test("a waiting supplement step with a downstream dependency allows the suppleme
   assert.equal(value.work![0].goal.budget.chargedCalls, 7);
   assert.equal(value.work![0].goal.state, "waiting_user");
   assert.equal(f.read().turns!.some(turn => turn.messageId === independent.messageId && turn.state === "succeeded"), true);
-}));
-
-test("a billed review failure on a dependency lets the coordinator notice run", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a billed review failure on a dependency lets the coordinator notice run", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   const taskIds = ["t1", "t2", "t3"];
   let aCalls = 0, cCalls = 0, dCalls = 0;
@@ -91,9 +92,8 @@ test("a billed review failure on a dependency lets the coordinator notice run", 
   assert.equal(value.work![0].goal.budget.chargedCalls, 7);
   const independent = await f.client.send(f.workspaceId, f.conversationId, "independent after review failure", randomUUID(), [a], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => (f.read().turns ?? []).some(turn => turn.messageId === independent.messageId && turn.state === "succeeded"), 30);
-}));
-
-test("a changes-requested review on a dependency lets the coordinator rework notice run", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a changes-requested review on a dependency lets the coordinator rework notice run", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   const taskIds = ["t1", "t2", "t3"];
   let aCalls = 0, cCalls = 0, dCalls = 0;
@@ -125,9 +125,8 @@ test("a changes-requested review on a dependency lets the coordinator rework not
   assert.equal(value.work![0].goal.budget.chargedCalls, 7);
   const independent = await f.client.send(f.workspaceId, f.conversationId, "independent after changes requested", randomUUID(), [a], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => (f.read().turns ?? []).some(turn => turn.messageId === independent.messageId && turn.state === "succeeded"), 30);
-}));
-
-test("a supplement consumed while pause settles propagates the user supplement and coordinator answer", () => setup(["A", "B"], async f => {
+})],
+  ["a supplement consumed while pause settles propagates the user supplement and coordinator answer", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   let releaseA!: () => void;
@@ -164,9 +163,8 @@ test("a supplement consumed while pause settles propagates the user supplement a
   assert.equal(bContexts[1].some(text => text.includes("USER_EXTRA")), true);
   assert.equal(bContexts[1].some(text => text.includes("ANSWER_TO_B")), true);
   assert.equal(f.read().work![0].supplements![0].state, "consumed");
-}));
-
-test("a supplement turn with tool results paused before return does not spend an extra supplement call", () => setup(["A", "B"], async f => {
+})],
+  ["a supplement turn with tool results paused before return does not spend an extra supplement call", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3"];
   let aCalls = 0, t3Calls = 0;
@@ -203,9 +201,8 @@ test("a supplement turn with tool results paused before return does not spend an
   value = f.read();
   assert.equal(value.work![0].tasks.find(task => task.id === "t3")!.state, "done");
   assert.equal(t3Calls, 2);
-}));
-
-test("a closing that succeeds while pause settles is replaced by a supplement closing after resume", () => setup(["A", "B"], async f => {
+})],
+  ["a closing that succeeds while pause settles is replaced by a supplement closing after resume", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -241,9 +238,8 @@ test("a closing that succeeds while pause settles is replaced by a supplement cl
   value = f.read();
   assert.equal(value.work![0].supplements![0].state, "consumed");
   assert.equal(aCalls, 3);
-}));
-
-test("a completed closing paused while running settles the result after resume", () => setup(["A", "B"], async f => {
+})],
+  ["a completed closing paused while running settles the result after resume", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0;
@@ -292,9 +288,8 @@ test("a completed closing paused while running settles the result after resume",
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.accept", workItemId: value.work![0].goal.id,
     expectedWorkRevision: value.work![0].goal.revision, expectedResultRevision: value.work![0].resultRevision }, randomUUID(), value.revision);
   assert.equal(f.read().work![0].goal.state, "completed");
-}));
-
-test("resuming to waiting_user keeps the cancelled decision guard with a pending supplement", () => setup(["A", "B", "C"], async f => {
+})],
+  ["resuming to waiting_user keeps the cancelled decision guard with a pending supplement", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2"];
   let aCalls = 0, cCalls = 0;
@@ -334,9 +329,8 @@ test("resuming to waiting_user keeps the cancelled decision guard with a pending
   assert.equal(value.work![0].goal.budget.chargedCalls, 4);
   assert.equal(cCalls, 1);
   assert.equal(aCalls, 2);
-}));
-
-test("adding a review for another step keeps a cancelled execution decision waiting", () => setup(["A", "B", "C"], async f => {
+})],
+  ["adding a review for another step keeps a cancelled execution decision waiting", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2"];
   let aCalls = 0, cCalls = 0;
@@ -372,9 +366,8 @@ test("adding a review for another step keeps a cancelled execution decision wait
   assert.equal(value.work![0].tasks.find(task => task.id === "t2")!.state, "interrupted");
   assert.equal(cCalls, 0);
   assert.equal(bCalls, 2);
-}));
-
-test("adding a review for another step keeps a cancelled review decision waiting", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["adding a review for another step keeps a cancelled review decision waiting", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   const taskIds = ["t1", "t2"];
   let aCalls = 0, cCalls = 0, dCalls = 0;
@@ -411,9 +404,8 @@ test("adding a review for another step keeps a cancelled review decision waiting
   assert.equal(cCalls, 1);
   assert.equal(dCalls, 0);
   assert.equal(value.work![0].tasks.find(task => task.id === "t2")!.state, "in_review");
-}));
-
-test("a review added immediately after waiting receipt recovery still reruns the waiting step", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a review added immediately after waiting receipt recovery still reruns the waiting step", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2"];
   let aCalls = 0, bCalls = 0, cCalls = 0;
@@ -452,9 +444,8 @@ test("a review added immediately after waiting receipt recovery still reruns the
   assert.equal(value.work![0].supplements![0].state, "consumed");
   assert.equal(cCalls, 1);
   assert.equal(bCalls, 3);
-}));
-
-test("a supplement that can be carried by the closing does not block review admission", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a supplement that can be carried by the closing does not block review admission", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0, cCalls = 0;
@@ -485,4 +476,5 @@ test("a supplement that can be carried by the closing does not block review admi
   assert.equal(value.work![0].supplements![0].state, "consumed");
   assert.equal(value.work![0].tasks.find(task => task.id === "t5")!.state, "done");
   assert.equal(cCalls, 1);
-}));
+})],
+]));

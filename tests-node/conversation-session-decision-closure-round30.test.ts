@@ -10,6 +10,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { setupClosure, type Setup, waitForCondition, waitUntil } from "./helpers/session-decision-closure.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -28,7 +29,8 @@ const waitFor = (f: Setup, predicate: ClosurePredicate, rounds = 60) => waitForC
 const reviewPass = (): ConversationTurnResult => ({ ...success("review pass"), workOutput: { text: "review pass", disposition: "done" as const, actions: [], review: "pass" as const } });
 
 
-test("same-member upstream review overtakes a dependency-blocked tool continuation", () => setup(["A", "B", "C"], async f => {
+test("conversation session decision closure round30 scenarios", groupedScenarios([
+  ["same-member upstream review overtakes a dependency-blocked tool continuation", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, t2Calls = 0;
   const t2Contexts: string[][] = [];
@@ -77,9 +79,8 @@ test("same-member upstream review overtakes a dependency-blocked tool continuati
   assert.equal(value.work![0].goal.state, "ready_for_user");
   assert.equal(value.work![0].goal.budget.chargedCalls, 6);
   assert.ok(t2Contexts.some(messages => messages.some(text => text.includes("SAME_MEMBER_TOOL"))));
-}));
-
-test("a second supplement arriving during the first paused wait is preserved for the waiting step", () => setup(["A", "B"], async f => {
+})],
+  ["a second supplement arriving during the first paused wait is preserved for the waiting step", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, t2Calls = 0;
   const t2Contexts: string[][] = [];
@@ -126,9 +127,8 @@ test("a second supplement arriving during the first paused wait is preserved for
     expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
   await until(f, () => f.read().work![0].goal.state === "ready_for_user" && t2Calls === 2, 45);
   assert.ok(t2Contexts.some(messages => messages.some(text => text.includes("SECOND_SUPP")) && messages.some(text => text.includes("ANSWER_TWO"))));
-}));
-
-test("a normal supplement wait keeps delegated steps waiting when another review runs", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a normal supplement wait keeps delegated steps waiting when another review runs", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, t2Calls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -163,9 +163,8 @@ test("a normal supplement wait keeps delegated steps waiting when another review
   assert.equal(value.work![0].tasks.find(task => task.id === "t2")!.state, "waiting_user");
   assert.equal(t2Calls, 1);
   assert.equal(aCalls, 2);
-}));
-
-test("a preserved task tool continuation waits for the coordinator supplement and receives new inputs", () => setup(["A", "B"], async f => {
+})],
+  ["a preserved task tool continuation waits for the coordinator supplement and receives new inputs", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, t2Calls = 0;
   const t2Contexts: string[][] = [];
@@ -211,9 +210,8 @@ test("a preserved task tool continuation waits for the coordinator supplement an
   assert.ok(t2Contexts[0].some(text => text.includes("PAUSED_SUPP")));
   assert.ok(t2Contexts[0].some(text => text.includes("ANSWER_SUPP")));
   assert.equal(value.work![0].goal.budget.chargedCalls, 6);
-}));
-
-test("an independent message may explicitly reference a retired closing output", () => setup(["A", "B", "C"], async f => {
+})],
+  ["an independent message may explicitly reference a retired closing output", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, cCalls = 0;
   const independentContexts: string[][] = [];
@@ -239,9 +237,8 @@ test("an independent message may explicitly reference a retired closing output",
     { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision, inputMessageIds: [oldOutput] });
   await until(f, () => (f.read().turns ?? []).some(turn => turn.messageId === independent.messageId && turn.state === "succeeded"), 45);
   assert.ok(independentContexts.some(messages => messages.some(text => text.includes("closing 2"))));
-}));
-
-test("legacy stale resultMessageId does not break a replacement closing", () => setup(["A", "B", "C"], async f => {
+})],
+  ["legacy stale resultMessageId does not break a replacement closing", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -265,9 +262,8 @@ test("legacy stale resultMessageId does not break a replacement closing", () => 
   value = f.read();
   assert.notEqual(value.work![0].resultMessageId, oldOutput);
   assert.equal(value.work![0].goal.state, "ready_for_user");
-}));
-
-test("a paused review tool continuation is not double counted for review admission", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a paused review tool continuation is not double counted for review admission", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, cCalls = 0, dCalls = 0;
   const cContexts: string[][] = [];
@@ -318,9 +314,8 @@ test("a paused review tool continuation is not double counted for review admissi
   value = f.read();
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.ok(cContexts.some(messages => messages.some(text => text.includes("PAUSED_REVIEW_TOOL"))));
-}));
-
-test("an early replace keeps the original pending review dispatch association", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["an early replace keeps the original pending review dispatch association", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let aCalls = 0, cCalls = 0, dCalls = 0;
   let releaseC!: () => void;
@@ -364,4 +359,5 @@ test("an early replace keeps the original pending review dispatch association", 
   assert.equal(activeReviewMessages[0].status, "succeeded");
   assert.equal(value.work![0].goal.budget.chargedCalls, 6);
   assert.equal(aCalls, 2);
-}));
+})],
+]));

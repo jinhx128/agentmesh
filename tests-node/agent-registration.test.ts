@@ -30,8 +30,10 @@ import {
   createAgentRegistration,
   generateAgentRegistrationId,
 } from "../packages/runtime/src/agents/lifecycle.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
-test("model resolver accepts exact and normalized shorthand", () => {
+test("agent registration scenarios (part 1)", groupedScenarios([
+  ["model resolver accepts exact and normalized shorthand", () => {
   const discoveredModels = ["gpt-5.5", "gpt-5.4"];
 
   assert.equal(normalizeModelKey("gpt 5.5"), "gpt-5-5");
@@ -47,9 +49,8 @@ test("model resolver accepts exact and normalized shorthand", () => {
     status: "resolved",
     canonicalModel: "gpt-5.5",
   });
-});
-
-test("model resolver exposes provider final segment slug", () => {
+}],
+  ["model resolver exposes provider final segment slug", () => {
   const resolved = resolveAdapterModel("anthropic/claude-sonnet-4.5", [
     "anthropic/claude-sonnet-4.5",
   ]);
@@ -59,9 +60,8 @@ test("model resolver exposes provider final segment slug", () => {
     canonicalModel: "anthropic/claude-sonnet-4.5",
   });
   assert.equal(modelSlugSegment("anthropic/claude-sonnet-4.5"), "claude-sonnet-4-5");
-});
-
-test("model discovery exposes explicit hooks without returning default models", () => {
+}],
+  ["model discovery exposes explicit hooks without returning default models", () => {
   const discovery = discoverAdapterModels("codex");
 
   assert.equal(discovery.status, "unsupported");
@@ -86,9 +86,8 @@ test("model discovery exposes explicit hooks without returning default models", 
   assert.equal(antigravityHook.adapterId, "antigravity-cli");
   assert.equal(antigravityHook.strategy, "command");
   assert.deepEqual(antigravityHook.command, ["agy", "models"]);
-});
-
-test("model discovery hydrates codex from the refreshed debug model catalog", () => {
+}],
+  ["model discovery hydrates codex from the refreshed debug model catalog", () => {
   const codex = discoverAdapterModels("codex", {
     runCli: true,
     commandRunner: (command) => {
@@ -115,14 +114,12 @@ test("model discovery hydrates codex from the refreshed debug model catalog", ()
   assert.ok(codex.models.includes("gpt-5.4-mini"));
   assert.equal(codex.models.includes("codex-auto-review"), false);
   assert.equal(codex.models.includes("internal-debug"), false);
-});
-
-test("model discovery does not return built-in model defaults as discovered models", () => {
+}],
+  ["model discovery does not return built-in model defaults as discovered models", () => {
   const discovered = discoverAdapterModels("opencode", { runCli: true, commandRunner: () => ({ status: 0, stdout: "", stderr: "" }) });
   assert.equal(discovered.status, "unsupported");
-});
-
-test("model discovery returns exactly the models Claude is configured with", () => {
+}],
+  ["model discovery returns exactly the models Claude is configured with", () => {
   const settingsDirectory = mkdtempSync(path.join(tmpdir(), "agentmesh-claude-configured-"));
   const settingsPath = path.join(settingsDirectory, "settings.json");
   test.after(() => rmSync(settingsDirectory, { recursive: true, force: true }));
@@ -147,9 +144,8 @@ test("model discovery returns exactly the models Claude is configured with", () 
     "claude-opus-5-5[1m]",
     "claude-sonnet-5-5[1m]",
   ]);
-});
-
-test("model discovery for an unconfigured Claude falls back to its built-in aliases", () => {
+}],
+  ["model discovery for an unconfigured Claude falls back to its built-in aliases", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "agentmesh-claude-empty-"));
   test.after(() => rmSync(directory, { recursive: true, force: true }));
   const settingsPath = path.join(directory, "settings.json");
@@ -159,9 +155,8 @@ test("model discovery for an unconfigured Claude falls back to its built-in alia
 
   assert.equal(claude.status, "discovered");
   assert.deepEqual(claude.models, ["fable", "haiku", "opus", "sonnet"]);
-});
-
-test("model discovery merges local model settings for every CLI adapter", () => {
+}],
+  ["model discovery merges local model settings for every CLI adapter", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "agentmesh-model-configs-"));
   test.after(() => rmSync(directory, { recursive: true, force: true }));
   const fixtures: Array<[string, string, string, string]> = [
@@ -185,9 +180,8 @@ test("model discovery merges local model settings for every CLI adapter", () => 
     assert.equal(loaded.status, "discovered");
     assert.ok(loaded.models.includes(expected));
   }
-});
-
-test("Codex model discovery reads a configured local model catalog when the CLI is unavailable", () => {
+}],
+  ["Codex model discovery reads a configured local model catalog when the CLI is unavailable", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "agentmesh-codex-catalog-"));
   test.after(() => rmSync(directory, { recursive: true, force: true }));
   const configPath = path.join(directory, "config.toml");
@@ -212,9 +206,8 @@ test("Codex model discovery reads a configured local model catalog when the CLI 
   assert.ok(discovery.models.includes("gpt-6-astra"));
   assert.ok(discovery.models.includes("gpt-6.1-sol"));
   assert.equal(discovery.models.includes("hidden-model"), false);
-});
-
-test("model discovery hydrates antigravity from the CLI model catalog", () => {
+}],
+  ["model discovery hydrates antigravity from the CLI model catalog", () => {
   const antigravity = discoverAdapterModels("antigravity", {
     runCli: true,
     commandRunner: (command) => {
@@ -248,9 +241,8 @@ test("model discovery hydrates antigravity from the CLI model catalog", () => {
     "Gemini 3.5 Flash (Medium)",
     "GPT-OSS 120B (Medium)",
   ]);
-});
-
-test("antigravity model discovery allows its cold-start catalog command to finish", () => {
+}],
+  ["antigravity model discovery allows its cold-start catalog command to finish", () => {
   const antigravity = discoverAdapterModels("antigravity", {
     runCli: true,
     timeoutMs: 15_000,
@@ -262,9 +254,8 @@ test("antigravity model discovery allows its cold-start catalog command to finis
 
   assert.equal(antigravity.status, "discovered");
   assert.deepEqual(antigravity.models, ["Claude Sonnet 4.6 (Thinking)"]);
-});
-
-test("antigravity does not accept a slug when live model discovery fails", () => {
+}],
+  ["antigravity does not accept a slug when live model discovery fails", () => {
   const resolved = resolveKnownAdapterModelWithAliases("antigravity", "gemini-3.1-pro", {}, {
     runCli: true,
     commandRunner: (command) => {
@@ -277,9 +268,8 @@ test("antigravity does not accept a slug when live model discovery fails", () =>
     status: "not_found",
     input: "gemini-3.1-pro",
   });
-});
-
-test("antigravity model discovery preserves prefixed and custom labels", () => {
+}],
+  ["antigravity model discovery preserves prefixed and custom labels", () => {
   const antigravity = discoverAdapterModels("antigravity", {
     runCli: true,
     commandRunner: (command) => {
@@ -302,9 +292,8 @@ test("antigravity model discovery preserves prefixed and custom labels", () => {
     "Claude Sonnet 4.6 (Thinking)",
     "Mistral Large 2 (Medium)",
   ]);
-});
-
-test("model discovery can hydrate supported adapters from their CLI output", () => {
+}],
+  ["model discovery can hydrate supported adapters from their CLI output", () => {
   const opencode = discoverAdapterModels("opencode", {
     runCli: true,
     commandRunner: (command) => {
@@ -330,9 +319,8 @@ test("model discovery can hydrate supported adapters from their CLI output", () 
   assert.ok(opencode.models.includes("openai/gpt-5.5-pro"));
   assert.equal(opencode.models.includes("openai/gpt-5.5"), false);
 
-});
-
-test("OpenCode model discovery never starts a shared 2.x service or falls back on an unknown version", () => {
+}],
+  ["OpenCode model discovery never starts a shared 2.x service or falls back on an unknown version", () => {
   for (const version of ["opencode v2.2.6", "", "unrecognized"]) {
     const calls: string[][] = [];
     const result = discoverAdapterModels("opencode", { runCli: true, commandRunner: command => {
@@ -343,9 +331,8 @@ test("OpenCode model discovery never starts a shared 2.x service or falls back o
     assert.equal(result.status, "discovered");
     assert.deepEqual(result.command, calls[1]);
   }
-});
-
-test("model discovery covers every Studio agent tool explicitly", () => {
+}],
+  ["model discovery covers every Studio agent tool explicitly", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "agentmesh-discovery-coverage-"));
   test.after(() => rmSync(directory, { recursive: true, force: true }));
   const claudeSettings = path.join(directory, "settings.json");
@@ -397,18 +384,16 @@ test("model discovery covers every Studio agent tool explicitly", () => {
       ["opencode-cli", ["opencode", "models", "--standalone"]],
     ],
   );
-});
-
-test("model discovery reports unsupported for generic command adapter", () => {
+}],
+  ["model discovery reports unsupported for generic command adapter", () => {
   const discovery = discoverAdapterModels("command");
 
   assert.equal(discovery.status, "unsupported");
   assert.equal(discovery.adapterId, "command");
   assert.equal(discovery.source, "unsupported");
   assert.match(discovery.reason, /does not provide model discovery/i);
-});
-
-test("known adapter model resolution uses discovered canonical fixtures", () => {
+}],
+  ["known adapter model resolution uses discovered canonical fixtures", () => {
   assert.deepEqual(resolveKnownAdapterModel("codex", "gpt55"), {
     status: "resolved",
     canonicalModel: "gpt-5.5",
@@ -417,9 +402,8 @@ test("known adapter model resolution uses discovered canonical fixtures", () => 
     status: "resolved",
     canonicalModel: "custom-model",
   });
-});
-
-test("model shorthand does not invent composer aliases", () => {
+}],
+  ["model shorthand does not invent composer aliases", () => {
   assert.deepEqual(resolveAdapterModel("opencode", "compose2-fast", ["composer-2-fast"]), {
     status: "not_found",
     input: "compose2-fast",
@@ -428,9 +412,8 @@ test("model shorthand does not invent composer aliases", () => {
     status: "not_found",
     input: "compose2-fast",
   });
-});
-
-test("model resolver uses explicit aliases after adapter discovery misses", () => {
+}],
+  ["model resolver uses explicit aliases after adapter discovery misses", () => {
   assert.deepEqual(
     resolveKnownAdapterModelWithAliases("codex", "mimo", {
       mimo: { adapter: "codex-cli", model: "gpt-5.5" },
@@ -467,9 +450,8 @@ test("model resolver uses explicit aliases after adapter discovery misses", () =
       canonicalModel: "canonical-local-model",
     },
   );
-});
-
-test("known adapter model resolution can use live adapter discovery", () => {
+}],
+  ["known adapter model resolution can use live adapter discovery", () => {
   const resolved = resolveKnownAdapterModelWithAliases("opencode", "openai/gpt-5.5", {}, {
     runCli: true,
     commandRunner: (command) => {
@@ -513,9 +495,8 @@ test("known adapter model resolution can use live adapter discovery", () => {
     status: "resolved",
     canonicalModel: "current",
   });
-});
-
-test("agent registration id generator emits short ids and skips collisions", () => {
+}],
+  ["agent registration id generator emits short ids and skips collisions", () => {
   const candidates = ["a-00000001", "a-00000002", "a-00000003"];
   let nextCandidate = 0;
   const id = generateAgentRegistrationId(new Set(["a-00000001", "a-00000002"]), () =>
@@ -524,9 +505,8 @@ test("agent registration id generator emits short ids and skips collisions", () 
 
   assert.equal(id, "a-00000003");
   assert.equal(nextCandidate, 3);
-});
-
-test("agent registration uses generated short ids that are unique across user and explicit config layers", () => {
+}],
+  ["agent registration uses generated short ids that are unique across user and explicit config layers", () => {
   const workspace = mkdtempSync(path.join(tmpdir(), "agentmesh-agent-id-"));
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, ".home");
@@ -593,9 +573,8 @@ test("agent registration uses generated short ids that are unique across user an
       process.env.AGENTMESH_CONFIG = previousConfig;
     }
   }
-});
-
-test("default agent label uses canonical model and adapter metadata", () => {
+}],
+  ["default agent label uses canonical model and adapter metadata", () => {
   const resolved = resolveKnownAdapterModel("codex", "gpt55");
   assert.equal(resolved.status, "resolved");
   assert.equal(defaultAgentLabel("codex", resolved.canonicalModel), "Codex CLI (gpt-5.5)");
@@ -604,9 +583,8 @@ test("default agent label uses canonical model and adapter metadata", () => {
     "OpenCode CLI (zhuanzhuan/deepseek-v4-pro)",
   );
   assert.throws(() => defaultAgentLabel("cursor", "composer-2-fast"), /unknown adapter/);
-});
-
-test("agent registration candidate is built from canonical adapter and model", () => {
+}],
+  ["agent registration candidate is built from canonical adapter and model", () => {
   const resolved = resolveKnownAdapterModel("codex", "gpt55");
   assert.equal(resolved.status, "resolved");
 
@@ -625,14 +603,16 @@ test("agent registration candidate is built from canonical adapter and model", (
   assert.equal(candidate.model, "gpt-5.5");
   assert.equal(candidate.reasoning_effort, "high");
   assert.equal("capabilities" in candidate, false, "agents are universally capable and store no capability tags");
-});
+}],
+]));
 
 function sequenceAgentIds(ids: string[]): () => string {
   let index = 0;
   return () => ids[index++] ?? ids.at(-1) ?? "a-ffffffff";
 }
 
-test("legacy capability input is ignored when building an agent", () => {
+test("agent registration scenarios (part 2)", groupedScenarios([
+  ["legacy capability input is ignored when building an agent", () => {
   const candidate = buildAgentRegistrationCandidate({
     agentId: "a-11111111",
     adapter: "codex",
@@ -643,9 +623,8 @@ test("legacy capability input is ignored when building an agent", () => {
 
   assert.equal("capabilities" in candidate, false);
   assert.equal(candidate.timeout_seconds, 1200);
-});
-
-test("agent registration candidate rejects invalid static metadata", () => {
+}],
+  ["agent registration candidate rejects invalid static metadata", () => {
   assert.throws(
     () => buildAgentRegistrationCandidate({
       agentId: "bad id",
@@ -672,9 +651,8 @@ test("agent registration candidate rejects invalid static metadata", () => {
     } as any),
     /timeout_seconds must be between 30 and 3600/,
   );
-});
-
-test("agent registration readiness treats command adapters as command-existence only", () => {
+}],
+  ["agent registration readiness treats command adapters as command-existence only", () => {
   const candidate = buildAgentRegistrationCandidate({
     agentId: "a-66666666",
     adapter: "command",
@@ -689,9 +667,8 @@ test("agent registration readiness treats command adapters as command-existence 
   assert.equal(result.report.classification, "ready");
   assert.equal(result.report.help_probe, "not_applicable");
   assert.equal(result.report.version_probe, "not_applicable");
-});
-
-test("model resolver reports ambiguous and unknown inputs", () => {
+}],
+  ["model resolver reports ambiguous and unknown inputs", () => {
   const models = ["gpt-5.5", "gpt-5.4"];
   for (const item of [
     { input: "gpt5", expected: { status: "ambiguous", input: "gpt5", candidates: ["gpt-5.4", "gpt-5.5"] } },
@@ -700,9 +677,8 @@ test("model resolver reports ambiguous and unknown inputs", () => {
   ]) {
     assert.deepEqual(resolveAdapterModel(item.input, models), item.expected, item.input);
   }
-});
-
-test("Claude model discovery exposes configured display names without changing model ids", () => {
+}],
+  ["Claude model discovery exposes configured display names without changing model ids", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "agentmesh-claude-labels-"));
   test.after(() => rmSync(directory, { recursive: true, force: true }));
   const settingsPath = path.join(directory, "settings.json");
@@ -721,9 +697,8 @@ test("Claude model discovery exposes configured display names without changing m
     "claude-haiku-5-5": "deepseek-flash",
     "claude-opus-5-5[1m]": "zz-claude-opus-5-5",
   });
-});
-
-test("Codex and OpenCode model discovery expose configured display names without changing model ids", () => {
+}],
+  ["Codex and OpenCode model discovery expose configured display names without changing model ids", () => {
   const directory = mkdtempSync(path.join(tmpdir(), "agentmesh-tool-model-labels-"));
   test.after(() => rmSync(directory, { recursive: true, force: true }));
   const codexConfigPath = path.join(directory, "config.toml");
@@ -774,4 +749,5 @@ test("Codex and OpenCode model discovery expose configured display names without
     "zz-tokenhub/deepseek-flash": "zz-tokenhub/deepseek-flash",
     "zz-tokenhub/glm-5.3-flash": "zz-tokenhub/glm-5.3-flash",
   });
-});
+}],
+]));

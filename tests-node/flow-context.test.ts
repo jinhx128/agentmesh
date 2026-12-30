@@ -25,6 +25,7 @@ import {
   writeConfig,
   writeExecutable,
 } from "./helpers/write-side-runtime.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const gitBaseRoot = mkdtempSync(path.join(os.tmpdir(), "agentmesh-flow-context-git-"));
 process.once("exit", () => rmSync(gitBaseRoot, { recursive: true, force: true }));
@@ -62,7 +63,8 @@ function seedGitRepository(workspace: string, files: Record<string, string> = {}
   cpSync(path.join(base, ".git"), path.join(workspace, ".git"), { recursive: true });
 }
 
-test("workflow run creates dynamic stage packets with context inputs", async () => {
+test("flow context scenarios (part 1)", groupedScenarios([
+  ["workflow run creates dynamic stage packets with context inputs", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -134,9 +136,8 @@ test("workflow run creates dynamic stage packets with context inputs", async () 
   const flowStatus = await captureSideRuntimeCli(workspace, ["flow", "status", "context-flow", "--json"]);
   assert.equal(flowStatus.status, 0, flowStatus.stderr);
   assert.equal(JSON.parse(flowStatus.stdout).context_bytes, status.context_bytes);
-});
-
-test("workflow run captures MCP text resources into context", async () => {
+}],
+  ["workflow run captures MCP text resources into context", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -188,9 +189,8 @@ test("workflow run captures MCP text resources into context", async () => {
 
   const validate = validatePacket("mcp-context-success", workspace);
   assert.equal(validate.ok, true);
-});
-
-test("workflow run preserves successful MCP resources when a sibling resource fails", async () => {
+}],
+  ["workflow run preserves successful MCP resources when a sibling resource fails", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -232,9 +232,8 @@ test("workflow run preserves successful MCP resources when a sibling resource fa
   assert.match(context, /Hello from fake MCP: memory:\/\/ok/);
   assert.match(context, /source_uri = "memory:\/\/ok"[\s\S]*validation_state = "ok"/);
   assert.match(context, /source_uri = "memory:\/\/missing"[\s\S]*validation_state = "failed"/);
-});
-
-test("workflow run keeps failed MCP provenance when resource read fails", async () => {
+}],
+  ["workflow run keeps failed MCP provenance when resource read fails", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -276,9 +275,8 @@ test("workflow run keeps failed MCP provenance when resource read fails", async 
 
   const validate = validatePacket("mcp-context-failure", workspace);
   assert.equal(validate.ok, true);
-});
-
-test("workflow run includes project spec facts with provenance", async () => {
+}],
+  ["workflow run includes project spec facts with provenance", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeProjectSpec(workspace);
@@ -315,9 +313,8 @@ test("workflow run includes project spec facts with provenance", async () => {
 
   const validate = validatePacket("project-spec-context", workspace);
   assert.equal(validate.ok, true);
-});
-
-test("workflow run keeps failed project spec provenance visible", async () => {
+}],
+  ["workflow run keeps failed project spec provenance visible", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
@@ -345,9 +342,8 @@ test("workflow run keeps failed project spec provenance visible", async () => {
   assert.match(context, /validation_state = "failed"/);
   assert.match(context, /ingestion_error = "project spec not found: /);
   assert.match(context, /\(project spec unavailable\)/);
-});
-
-test("workflow run includes active corrections with provenance and explicit exclusions", async () => {
+}],
+  ["workflow run includes active corrections with provenance and explicit exclusions", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
@@ -440,9 +436,8 @@ test("workflow run includes active corrections with provenance and explicit excl
   assert.equal(invalidExclude.status, 2);
   assert.match(invalidExclude.stderr, /correction id may only contain/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "bad-correction-exclude")), false);
-});
-
-test("workflow run rejects malformed MCP resource specs before packet creation", async () => {
+}],
+  ["workflow run rejects malformed MCP resource specs before packet creation", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
 
@@ -467,7 +462,8 @@ test("workflow run rejects malformed MCP resource specs before packet creation",
   assert.equal(run.status, 2);
   assert.match(run.stderr, /--mcp-resource must be <server-id>:<resource-uri>/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "bad-mcp-resource")), false);
-});
+}],
+]));
 
 function writeProjectSpec(workspace: string): string {
   const specPath = path.join(workspace, ".agentmesh", "spec", "project.toml");
@@ -514,7 +510,8 @@ function writeProjectSpec(workspace: string): string {
   return specPath;
 }
 
-test("workflow run rejects unknown MCP resource server ids before packet creation", async () => {
+test("flow context scenarios (part 2)", groupedScenarios([
+  ["workflow run rejects unknown MCP resource server ids before packet creation", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -548,9 +545,8 @@ test("workflow run rejects unknown MCP resource server ids before packet creatio
   assert.equal(run.status, 2);
   assert.match(run.stderr, /unknown MCP server id: missing/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "unknown-mcp-server")), false);
-});
-
-test("workflow run rejects more than ten MCP resources before packet creation", async () => {
+}],
+  ["workflow run rejects more than ten MCP resources before packet creation", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -587,9 +583,8 @@ test("workflow run rejects more than ten MCP resources before packet creation", 
   assert.equal(run.status, 2);
   assert.match(run.stderr, /at most 10 MCP resources/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "too-many-mcp-resources")), false);
-});
-
-test("workflow run records scoped git diff provenance", async () => {
+}],
+  ["workflow run records scoped git diff provenance", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   seedGitRepository(workspace, { "tracked.txt": "before\n" });
@@ -624,9 +619,8 @@ test("workflow run records scoped git diff provenance", async () => {
   assert.match(context, /validation_state = "ok"/);
   assert.match(context, /-before/);
   assert.match(context, /\+after/);
-});
-
-test("workflow run captures explicit and scoped diff evidence together", async () => {
+}],
+  ["workflow run captures explicit and scoped diff evidence together", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
@@ -664,9 +658,8 @@ test("workflow run captures explicit and scoped diff evidence together", async (
   assert.match(context, /## Scoped Git Diff/);
   assert.match(context, /-before/);
   assert.match(context, /\+after/);
-});
-
-test("workflow run truncates scoped git diff context when stdout exceeds byte budget", async () => {
+}],
+  ["workflow run truncates scoped git diff context when stdout exceeds byte budget", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -708,9 +701,8 @@ test("workflow run truncates scoped git diff context when stdout exceeds byte bu
   assert.match(context, /original_bytes = /);
   const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
   assert.ok(status.context_bytes <= 180);
-});
-
-test("workflow run records resolved context policy and required sources", async () => {
+}],
+  ["workflow run records resolved context policy and required sources", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -760,9 +752,8 @@ test("workflow run records resolved context policy and required sources", async 
   assert.match(context, /Required facts/);
   assert.match(context, /API_KEY=\[REDACTED\]/);
   assert.match(context, /redaction_state = "redacted"/);
-});
-
-test("context policy marks old file-backed sources as stale", async () => {
+}],
+  ["context policy marks old file-backed sources as stale", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -802,9 +793,8 @@ test("context policy marks old file-backed sources as stale", async () => {
     "utf-8",
   );
   assert.match(context, /source = "old-context\.md"[\s\S]*freshness = "stale"/);
-});
-
-test("context policy max_files does not count generated scoped diff sources", async () => {
+}],
+  ["context policy max_files does not count generated scoped diff sources", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -840,9 +830,8 @@ test("context policy max_files does not count generated scoped diff sources", as
     "scope-not-file-count",
   ]);
   assert.equal(run.status, 0, run.stderr);
-});
-
-test("workflow run applies final byte budget to generated correction context", async () => {
+}],
+  ["workflow run applies final byte budget to generated correction context", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -890,9 +879,8 @@ test("workflow run applies final byte budget to generated correction context", a
   assert.match(context, /Status: active/);
   const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
   assert.ok(status.context_bytes <= 512);
-});
-
-test("workflow run rejects denied and oversized context policy inputs before packet creation", async () => {
+}],
+  ["workflow run rejects denied and oversized context policy inputs before packet creation", async () => {
   const deniedWorkspace = makeWorkspace();
   test.after(() => rmSync(deniedWorkspace, { recursive: true, force: true }));
   writeConfig(
@@ -959,9 +947,8 @@ test("workflow run rejects denied and oversized context policy inputs before pac
   assert.equal(oversizedRun.status, 2);
   assert.match(oversizedRun.stderr, /context_policy max_bytes exceeded/);
   assert.equal(existsSync(path.join(oversizedWorkspace, ".agentmesh", "runs", "oversized-policy-context")), false);
-});
-
-test("context policy rejects symlinked files that resolve into denied paths", async () => {
+}],
+  ["context policy rejects symlinked files that resolve into denied paths", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -998,9 +985,8 @@ test("context policy rejects symlinked files that resolve into denied paths", as
   assert.equal(run.status, 2);
   assert.match(run.stderr, /context source is denied by context_policy/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "denied-symlink-context")), false);
-});
-
-test("context policy rejects scopes that include denied descendants", async () => {
+}],
+  ["context policy rejects scopes that include denied descendants", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -1037,9 +1023,8 @@ test("context policy rejects scopes that include denied descendants", async () =
   assert.equal(run.status, 2);
   assert.match(run.stderr, /context source is denied by context_policy/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "denied-broad-scope")), false);
-});
-
-test("context policy applies denied paths to generated project spec sources", async () => {
+}],
+  ["context policy applies denied paths to generated project spec sources", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -1072,9 +1057,8 @@ test("context policy applies denied paths to generated project spec sources", as
   assert.equal(run.status, 2);
   assert.match(run.stderr, /context source is denied by context_policy/);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "denied-generated-spec")), false);
-});
-
-test("scoped context captures an untracked symlink without reading its target", async () => {
+}],
+  ["scoped context captures an untracked symlink without reading its target", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
@@ -1108,9 +1092,8 @@ test("scoped context captures an untracked symlink without reading its target", 
   assert.match(context, /new file mode 120000/);
   assert.match(context, /\+outside-target\.txt/);
   assert.doesNotMatch(context, /SYMLINK_TARGET_SECRET/);
-});
-
-test("scoped context omits oversized untracked file content before loading it", async () => {
+}],
+  ["scoped context omits oversized untracked file content before loading it", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
@@ -1144,9 +1127,8 @@ test("scoped context omits oversized untracked file content before loading it", 
   assert.match(context, /reason = "file_too_large"/);
   assert.match(context, /max_bytes = 262144/);
   assert.doesNotMatch(context, /L{1024}/);
-});
-
-test("scoped context marks binary untracked files without UTF-8 decoding them", async () => {
+}],
+  ["scoped context marks binary untracked files without UTF-8 decoding them", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
@@ -1180,9 +1162,8 @@ test("scoped context marks binary untracked files without UTF-8 decoding them", 
   assert.match(context, /reason = "binary_file"/);
   assert.match(context, /Binary files \/dev\/null and b\/binary\.dat differ/);
   assert.doesNotMatch(context, /\u0000/);
-});
-
-test("scoped context renders accurate hunks for untracked text newline variants", async () => {
+}],
+  ["scoped context renders accurate hunks for untracked text newline variants", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
@@ -1230,9 +1211,8 @@ test("scoped context renders accurate hunks for untracked text newline variants"
   assert.match(context, /new-file\.ts/);
   assert.match(context, /export const added = true;/);
   assert.doesNotMatch(context, /\.agentmesh\/runs\/untracked-newline-context/);
-});
-
-test("scoped context excludes tracked internal run artifacts", async () => {
+}],
+  ["scoped context excludes tracked internal run artifacts", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
@@ -1269,9 +1249,8 @@ test("scoped context excludes tracked internal run artifacts", async () => {
   assert.match(context, /\+after/);
   assert.doesNotMatch(context, /INTERNAL_RUN_SECRET/);
   assert.doesNotMatch(context, /\.agentmesh\/runs\/historic\/result\.md/);
-});
-
-test("context policy ignores internal run artifacts that scoped capture excludes", async () => {
+}],
+  ["context policy ignores internal run artifacts that scoped capture excludes", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -1315,9 +1294,8 @@ test("context policy ignores internal run artifacts that scoped capture excludes
   );
   assert.match(context, /\+visible/);
   assert.doesNotMatch(context, /INTERNAL_POLICY_SECRET/);
-});
-
-test("scoped context keeps tracked diff and failed provenance when untracked enumeration fails", async () => {
+}],
+  ["scoped context keeps tracked diff and failed provenance when untracked enumeration fails", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
@@ -1374,9 +1352,8 @@ test("scoped context keeps tracked diff and failed provenance when untracked enu
   assert.match(context, /-before/);
   assert.match(context, /\+after/);
   assert.match(context, /AGENTMESH_UNTRACKED_ENUMERATION_FAILED/);
-});
-
-test("untracked regular-file capture fails closed without O_NOFOLLOW", () => {
+}],
+  ["untracked regular-file capture fails closed without O_NOFOLLOW", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const sourcePath = path.join(workspace, "regular.txt");
@@ -1400,9 +1377,8 @@ test("untracked regular-file capture fails closed without O_NOFOLLOW", () => {
       return true;
     },
   );
-});
-
-test("scoped context caps the number of untracked files captured", async () => {
+}],
+  ["scoped context caps the number of untracked files captured", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
@@ -1446,9 +1422,8 @@ test("scoped context caps the number of untracked files captured", async () => {
   assert.match(context, /omitted_files = 1/);
   assert.match(context, /validation_state = "failed"/);
   assert.doesNotMatch(context, /file-128\.txt/);
-});
-
-test("scoped context caps aggregate untracked bytes before final context assembly", async () => {
+}],
+  ["scoped context caps aggregate untracked bytes before final context assembly", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(workspace, "");
@@ -1493,9 +1468,8 @@ test("scoped context caps aggregate untracked bytes before final context assembl
   assert.match(context, /omitted_files = 1/);
   assert.match(context, /validation_state = "failed"/);
   assert.doesNotMatch(context, /chunk-4\.txt/);
-});
-
-test("context policy max_bytes tightens aggregate untracked capture", async () => {
+}],
+  ["context policy max_bytes tightens aggregate untracked capture", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   writeConfig(
@@ -1546,4 +1520,5 @@ test("context policy max_bytes tightens aggregate untracked capture", async () =
   assert.match(context, /validation_state = "failed"/);
   const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
   assert.ok(status.context_bytes <= 4096);
-});
+}],
+]));

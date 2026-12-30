@@ -32,6 +32,7 @@ import {
   installSkill,
   verifySkillInstall,
 } from "../packages/skills/src/index.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const fakeMcpServerPath = fileURLToPath(
   new URL("./fixtures/mcp/fake-server.js", import.meta.url),
@@ -86,7 +87,8 @@ function macTmpPath(filePath: string): string {
   return filePath.replace(/^\/private\/var\//, "/var/");
 }
 
-test("provider CLI detection projects only matrix-verified session capabilities", () => {
+test("readiness scenarios (part 1)", groupedScenarios([
+  ["provider CLI detection projects only matrix-verified session capabilities", () => {
   const previousPath = process.env.PATH;
   process.env.PATH = "";
   try {
@@ -129,9 +131,8 @@ test("provider CLI detection projects only matrix-verified session capabilities"
       process.env.PATH = previousPath;
     }
   }
-});
-
-test("provider CLI detection only surfaces a headline diagnostic when it adds information beyond source and path", () => {
+}],
+  ["provider CLI detection only surfaces a headline diagnostic when it adds information beyond source and path", () => {
   const binDir = mkdtempSync(path.join(tmpdir(), "agentmesh-provider-cli-"));
   const previousPath = process.env.PATH;
   process.env.PATH = binDir;
@@ -160,14 +161,14 @@ test("provider CLI detection only surfaces a headline diagnostic when it adds in
     }
     rmSync(binDir, { recursive: true, force: true });
   }
-});
-
-test("canonical AgentMesh skill asks entry agents to provide concise Chinese titles", () => {
+}],
+  ["canonical AgentMesh skill asks entry agents to provide concise Chinese titles", () => {
   const skill = agentmeshSkillMarkdown();
   assert.match(skill, /用户未提供标题/);
   assert.match(skill, /4.?24.*中文/);
   assert.match(skill, /--title/);
-});
+}],
+]));
 
 function writeCommandConfig(configPath: string, commandPath: string): void {
   writeFileSync(
@@ -207,7 +208,8 @@ function writeCodexConfig(configPath: string, commandPath: string): void {
   );
 }
 
-test("single agent readiness probe accepts an in-memory candidate agent", () => {
+test("readiness scenarios (part 2)", groupedScenarios([
+  ["single agent readiness probe accepts an in-memory candidate agent", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-codex");
@@ -243,9 +245,8 @@ test("single agent readiness probe accepts an in-memory candidate agent", () => 
   assert.equal(probeCommands[0], "login status");
   assert.doesNotMatch(probeCommands[0], /-m\s/);
   assert.equal(readFileSync(stdinFile, "utf-8"), "");
-});
-
-test("Codex readiness falls back to a read-only model probe when interactive login is unavailable", () => {
+}],
+  ["Codex readiness falls back to a read-only model probe when interactive login is unavailable", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-codex");
@@ -292,7 +293,8 @@ test("Codex readiness falls back to a read-only model probe when interactive log
     readFileSync(stdinFile, "utf-8"),
     "AgentMesh connectivity check. Reply with OK. Do not access files or run commands.",
   );
-});
+}],
+]));
 
 test("Codex fallback reports provider failures and rejects empty model responses", async (t) => {
   for (const scenario of [
@@ -335,7 +337,8 @@ test("Codex fallback reports provider failures and rejects empty model responses
   }
 });
 
-test("registration readiness supports skip verify with an explicit warning", () => {
+test("readiness scenarios (part 3)", groupedScenarios([
+  ["registration readiness supports skip verify with an explicit warning", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-codex");
@@ -368,9 +371,8 @@ test("registration readiness supports skip verify with an explicit warning", () 
   }, { skipVerify: true, probeTimeoutSecs: 1 });
   assert.equal(missing.ok, false);
   assert.equal(missing.classification, "command_not_found");
-});
-
-test("registration readiness reports actionable command and model failures", () => {
+}],
+  ["registration readiness reports actionable command and model failures", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const missing = probeAgentRegistrationReadiness({
@@ -410,9 +412,8 @@ test("registration readiness reports actionable command and model failures", () 
   assert.equal(modelFailure.ok, false);
   assert.equal(modelFailure.classification, "model_unavailable");
   assert.match(modelFailure.message, /model unavailable/);
-});
-
-test("registration readiness reports auth timeout and help/version failures", () => {
+}],
+  ["registration readiness reports auth timeout and help/version failures", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const timeoutCommand = path.join(workspace, "fake-timeout");
@@ -486,9 +487,8 @@ test("registration readiness reports auth timeout and help/version failures", ()
   assert.equal(versionFailure.ok, false);
   assert.equal(versionFailure.classification, "version_failed");
   assert.match(versionFailure.message, /--version/);
-});
-
-test("doctor report marks generic command adapters ready with unknown non-interactive state", () => {
+}],
+  ["doctor report marks generic command adapters ready with unknown non-interactive state", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-agent");
@@ -508,9 +508,8 @@ test("doctor report marks generic command adapters ready with unknown non-intera
   assert.equal(report.agents[0].help_probe, "not_applicable");
   assert.equal(report.agents[0].version_probe, "not_applicable");
   assert.match(report.agents[0].hints.join("\n"), /Generic command adapters/);
-});
-
-test("doctor report can target one agent by id without probing other agents", () => {
+}],
+  ["doctor report can target one agent by id without probing other agents", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-agent");
@@ -541,9 +540,8 @@ test("doctor report can target one agent by id without probing other agents", ()
 
   assert.equal(report.ok, true);
   assert.deepEqual(report.agents.map((agent) => agent.id), ["fast"]);
-});
-
-test("doctor report probes AI CLI help, version, and auth readiness", () => {
+}],
+  ["doctor report probes AI CLI help, version, and auth readiness", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-ai-cli");
@@ -573,9 +571,8 @@ test("doctor report probes AI CLI help, version, and auth readiness", () => {
   assert.equal(report.agents[0].classification, "ready");
   assert.equal(report.agents[0].help_probe, "ok");
   assert.equal(report.agents[0].version_probe, "ok");
-});
-
-test("doctor help and version probes report malformed agent env", () => {
+}],
+  ["doctor help and version probes report malformed agent env", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-ai-cli");
@@ -609,9 +606,8 @@ test("doctor help and version probes report malformed agent env", () => {
     report.agents[0].version_probe,
     /^not_run \(agent planner: env entries must be KEY=value strings/,
   );
-});
-
-test("doctor readiness normalizes adapter aliases through shared invocation preparation", () => {
+}],
+  ["doctor readiness normalizes adapter aliases through shared invocation preparation", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-antigravity-cli");
@@ -654,9 +650,8 @@ test("doctor readiness normalizes adapter aliases through shared invocation prep
   );
   assert.doesNotMatch(log, /-m gemini-2\.5-pro/);
   assert.doesNotMatch(log, /STDIN:/);
-});
-
-test("doctor readiness rejects empty Antigravity print responses", () => {
+}],
+  ["doctor readiness rejects empty Antigravity print responses", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-antigravity-cli");
@@ -686,9 +681,8 @@ test("doctor readiness rejects empty Antigravity print responses", () => {
   assert.match(report.status, /empty response/);
   assert.equal(report.auth_probe, "failed");
   assert.equal(report.non_interactive, "not_ready");
-});
-
-test("doctor readiness uses shared adapter registry and invocation preparation", () => {
+}],
+  ["doctor readiness uses shared adapter registry and invocation preparation", () => {
   const source = readFileSync(
     path.join(process.cwd(), "packages", "runtime", "src", "doctor", "readiness.ts"),
     "utf-8",
@@ -698,9 +692,8 @@ test("doctor readiness uses shared adapter registry and invocation preparation",
   assert.doesNotMatch(source, /function modelArgs/);
   assert.match(source, /normalizeAgents/);
   assert.match(source, /prepareAdapterInvocation/);
-});
-
-test("doctor report keeps skipped AI auth probes unknown", () => {
+}],
+  ["doctor report keeps skipped AI auth probes unknown", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-ai-cli");
@@ -718,9 +711,8 @@ test("doctor report keeps skipped AI auth probes unknown", () => {
   assert.equal(report.agents[0].auth_probe, "skipped");
   assert.equal(report.agents[0].non_interactive, "unknown");
   assert.equal(report.agents[0].classification, "unknown");
-});
-
-test("doctor report classifies missing commands with remediation hints", () => {
+}],
+  ["doctor report classifies missing commands with remediation hints", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const configPath = path.join(workspace, "agentmesh.toml");
@@ -732,9 +724,8 @@ test("doctor report classifies missing commands with remediation hints", () => {
   assert.equal(report.agents[0].readiness, "not_ready");
   assert.equal(report.agents[0].classification, "command_not_found");
   assert.match(report.agents[0].hints.join("\n"), /Install the command CLI|Install the command/);
-});
-
-test("doctor provider discovery finds GUI-launched provider tools outside PATH", () => {
+}],
+  ["doctor provider discovery finds GUI-launched provider tools outside PATH", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -774,9 +765,8 @@ test("doctor provider discovery finds GUI-launched provider tools outside PATH",
       process.env.PATH = previousPath;
     }
   }
-});
-
-test("doctor provider discovery rejects unsafe login-shell probe output", () => {
+}],
+  ["doctor provider discovery rejects unsafe login-shell probe output", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -832,9 +822,8 @@ test("doctor provider discovery rejects unsafe login-shell probe output", () => 
       process.env.PATH = previousPath;
     }
   }
-});
-
-test("doctor config preserves quoted values, inline comments, and multi-line arrays", () => {
+}],
+  ["doctor config preserves quoted values, inline comments, and multi-line arrays", () => {
   const cases = [
     {
       name: "quoted commas",
@@ -928,9 +917,8 @@ test("doctor config preserves quoted values, inline comments, and multi-line arr
   for (const expected of ["--tag", "hello, world", "hello # world", "multi line"]) {
     assert.ok(args.includes(expected), `doctor should pass ${expected}`);
   }
-});
-
-test("doctor uses configured adapter args without duplicating defaults", () => {
+}],
+  ["doctor uses configured adapter args without duplicating defaults", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-ai-cli");
@@ -966,9 +954,8 @@ test("doctor uses configured adapter args without duplicating defaults", () => {
   assert.equal(report.ok, true);
   const args = readFileSync(argsFile, { encoding: "utf-8" }).trim().split(/\s+/);
   assert.equal(args.filter((arg) => arg === "exec").length, 1);
-});
-
-test("doctor config rejects malformed TOML lines", () => {
+}],
+  ["doctor config rejects malformed TOML lines", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const configPath = path.join(workspace, "agentmesh.toml");
@@ -988,9 +975,8 @@ test("doctor config rejects malformed TOML lines", () => {
     () => buildWorkspaceDoctorReport(workspace, configPath, { probeAuth: false }),
     /invalid agentmesh TOML/,
   );
-});
-
-test("doctor resolves PATH commands through PATHEXT entries", () => {
+}],
+  ["doctor resolves PATH commands through PATHEXT entries", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -1019,9 +1005,8 @@ test("doctor resolves PATH commands through PATHEXT entries", () => {
       process.env.PATHEXT = previousPathext;
     }
   }
-});
-
-test("doctor treats backslash commands as direct relative paths", () => {
+}],
+  ["doctor treats backslash commands as direct relative paths", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const binDir = path.join(workspace, "bin");
@@ -1050,9 +1035,8 @@ test("doctor treats backslash commands as direct relative paths", () => {
   } finally {
     process.chdir(previousCwd);
   }
-});
-
-test("skill verify reports missing, mismatch, and ok install states", () => {
+}],
+  ["skill verify reports missing, mismatch, and ok install states", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1089,9 +1073,8 @@ test("skill verify reports missing, mismatch, and ok install states", () => {
   assert.equal(ok.ok, true);
   assert.equal(ok.files[0].status, "ok");
   assert.equal(ok.files[0].classification, "ok");
-});
-
-test("skill target matrix uses shared global path with Claude home exception", () => {
+}],
+  ["skill target matrix uses shared global path with Claude home exception", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1125,9 +1108,8 @@ test("skill target matrix uses shared global path with Claude home exception", (
   assert.equal(claude.files[0].path, claudeGlobalSkillPath(home));
   assert.equal(readFileSync(claudeGlobalSkillPath(home), "utf-8"), expectedSkill);
   assert.equal(existsSync(path.join(workspace, ".claude", "skills", "agentmesh", "SKILL.md")), false);
-});
-
-test("skill expected files contract exposes global target paths under the host home", () => {
+}],
+  ["skill expected files contract exposes global target paths under the host home", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1151,9 +1133,8 @@ test("skill expected files contract exposes global target paths under the host h
       expected: true,
     },
   ]);
-});
-
-test("doctor and skill verify CLI emit JSON readiness reports", async () => {
+}],
+  ["doctor and skill verify CLI emit JSON readiness reports", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-agent");
@@ -1183,9 +1164,8 @@ test("doctor and skill verify CLI emit JSON readiness reports", async () => {
   assert.equal(payload.target, "claude");
   assert.equal(payload.files[0].status, "missing");
   assert.equal(payload.files[0].classification, "missing");
-});
-
-test("skill export only accepts the markdown format", async () => {
+}],
+  ["skill export only accepts the markdown format", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1210,9 +1190,8 @@ test("skill export only accepts the markdown format", async () => {
   const showWithFormat = await captureCliRun(workspace, { HOME: home }, () => skillShow(["--format", "markdown"]));
   assert.equal(showWithFormat.status, 2);
   assert.match(showWithFormat.stderr, /usage: agentmesh skill show/);
-});
-
-test("doctor CLI --agent emits a JSON readiness report for only that agent", () => {
+}],
+  ["doctor CLI --agent emits a JSON readiness report for only that agent", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const commandPath = path.join(workspace, "fake-agent");
@@ -1247,9 +1226,8 @@ test("doctor CLI --agent emits a JSON readiness report for only that agent", () 
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.ok, true);
   assert.deepEqual(payload.agents.map((agent: { id: string }) => agent.id), ["fast"]);
-});
-
-test("doctor CLI reports user config layer for default agent registry", () => {
+}],
+  ["doctor CLI reports user config layer for default agent registry", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1270,9 +1248,8 @@ test("doctor CLI reports user config layer for default agent registry", () => {
   assert.equal(payload.config_layers[0].source, "user");
   assert.equal(payload.agents[0].source_layer, "user");
   assert.match(payload.agents[0].source_path, /\.config\/agentmesh\/config\.toml$/);
-});
-
-test("doctor CLI emits actionable config layer diagnostics as JSON", () => {
+}],
+  ["doctor CLI emits actionable config layer diagnostics as JSON", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1290,9 +1267,8 @@ test("doctor CLI emits actionable config layer diagnostics as JSON", () => {
   assert.equal(payload.ok, false);
   assert.equal(payload.diagnostics[0].classification, "malformed_config_layer");
   assert.match(payload.diagnostics[0].hint, /TOML syntax/);
-});
-
-test("doctor CLI reports duplicate workflow registry diagnostics", () => {
+}],
+  ["doctor CLI reports duplicate workflow registry diagnostics", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1327,9 +1303,8 @@ test("doctor CLI reports duplicate workflow registry diagnostics", () => {
   const payload = JSON.parse(result.stdout);
   assert.equal(payload.diagnostics[0].classification, "workflow_registry_error");
   assert.match(payload.diagnostics[0].message, /built-in workflow id cannot be used by a user or temporary file/);
-});
-
-test("doctor CLI reports MCP server diagnostics", () => {
+}],
+  ["doctor CLI reports MCP server diagnostics", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1367,9 +1342,8 @@ test("doctor CLI reports MCP server diagnostics", () => {
     payload.diagnostics.map((diagnostic: { message: string }) => diagnostic.message).join("\n"),
     /missing.*missing-mcp|list_fails.*List failed/s,
   );
-});
-
-test("skill install writes host files and verify reports ok", async () => {
+}],
+  ["skill install writes host files and verify reports ok", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1390,9 +1364,8 @@ test("skill install writes host files and verify reports ok", async () => {
   assert.match(installedSkill, new RegExp(`AgentMesh CLI version: ${PROJECT_VERSION.replace(/\./g, "\\.")}`));
   assert.match(installedSkill, /Packet schema version: 2/);
   assert.match(installedSkill, /Workflow recipe schema version: 1/);
-});
-
-test("skill install writes shared global SKILL.md for Codex-compatible hosts", async () => {
+}],
+  ["skill install writes shared global SKILL.md for Codex-compatible hosts", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1420,9 +1393,8 @@ test("skill install writes shared global SKILL.md for Codex-compatible hosts", a
   assertSamePath(payload.files[0].path, sharedGlobalSkillPath(home));
   assert.equal(existsSync(path.join(workspace, ".agents", "skills", "agentmesh", "SKILL.md")), false);
   assert.equal(existsSync(path.join(codexHome, "skills", "agentmesh", "SKILL.md")), false);
-});
-
-test("skill install and verify accept opencode as a shared global target", async () => {
+}],
+  ["skill install and verify accept opencode as a shared global target", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1439,9 +1411,8 @@ test("skill install and verify accept opencode as a shared global target", async
   assert.equal(payload.target, "opencode");
   assert.equal(payload.ok, true);
   assertSamePath(payload.files[0].path, sharedGlobalSkillPath(home));
-});
-
-test("skill output declares AgentMesh protocol version metadata", () => {
+}],
+  ["skill output declares AgentMesh protocol version metadata", () => {
   const markdown = agentmeshSkillMarkdown();
   for (const expected of [
     "## Version Metadata",
@@ -1465,9 +1436,8 @@ test("skill output declares AgentMesh protocol version metadata", () => {
   assert.doesNotMatch(markdown, /failed_stage/);
   assert.doesNotMatch(markdown, /CODEX_HOME\/skills/);
   assert.doesNotMatch(markdown, /\.cursor\/rules\/agentmesh\.mdc.*Current install targets/s);
-});
-
-test("skill output is loadable by hosts that require YAML frontmatter", () => {
+}],
+  ["skill output is loadable by hosts that require YAML frontmatter", () => {
   const markdown = agentmeshSkillMarkdown();
 
   assert.match(
@@ -1477,22 +1447,21 @@ test("skill output is loadable by hosts that require YAML frontmatter", () => {
   assert.match(markdown, /Mandatory Natural-Language Triggers/);
   assert.match(markdown, /找 6\.3 检查下/);
   assert.match(markdown, /Never replace this path with direct/);
-});
-
-test("doctor CLI rejects invalid probe timeout values", async () => {
+}],
+  ["doctor CLI rejects invalid probe timeout values", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
   const result = await captureCliRun(workspace, { HOME: home }, () => doctor(["--probe-timeout-secs", "abc", "--json"]));
   assert.equal(result.status, 2);
   assert.match(result.stderr, /usage: agentmesh doctor/);
-});
-
-test("doctor CLI rejects stray positionals matching timeout values", async () => {
+}],
+  ["doctor CLI rejects stray positionals matching timeout values", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
   const result = await captureCliRun(workspace, { HOME: home }, () => doctor(["5", "--probe-timeout-secs", "5", "--json"]));
   assert.equal(result.status, 2);
   assert.match(result.stderr, /usage: agentmesh doctor/);
-});
+}],
+]));

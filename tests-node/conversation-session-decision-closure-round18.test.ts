@@ -10,6 +10,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { setupClosure, type Setup, waitForCondition, waitUntil } from "./helpers/session-decision-closure.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -36,7 +37,8 @@ async function setCoordination(f: Setup, auto = true) {
   return f.read();
 }
 
-test("pausing a running disposition keeps its continuation chain and still allows rework", () => setup(["A", "B"], async f => {
+test("conversation session decision closure round18 scenarios", groupedScenarios([
+  ["pausing a running disposition keeps its continuation chain and still allows rework", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0, dispositionStarted = false;
   let releaseDisposition!: () => void;
@@ -79,9 +81,8 @@ test("pausing a running disposition keeps its continuation chain and still allow
     assert.ok(order.indexOf("resume-tools") < order.indexOf("rework") && order.indexOf("rework") < order.indexOf("closing"), JSON.stringify(order));
     assert.equal(value.transport!.events.filter(event => event.kind === "execution.budget").length, 0);
   } finally { releaseDisposition(); }
-}));
-
-test("a work closing tool continuation that delegates a new step closes again", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a work closing tool continuation that delegates a new step closes again", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -104,9 +105,8 @@ test("a work closing tool continuation that delegates a new step closes again", 
   assert.equal(cCalls, 1);
   assert.equal(work.tasks.find(task => task.id === "task-c")!.state, "done");
   assert.equal(value.transport!.messages.find(message => message.id === work.closingMessageId)!.status, "succeeded");
-}));
-
-test("a coordinated closing tool continuation that delegates a new step closes again", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a coordinated closing tool continuation that delegates a new step closes again", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -130,9 +130,8 @@ test("a coordinated closing tool continuation that delegates a new step closes a
   assert.equal(cCalls, 1);
   assert.equal(execution.delegations.find(edge => edge.id === "step-c")!.state, "done");
   assert.equal(f.read().transport!.messages.find(message => message.id === execution.closingMessageId)!.status, "succeeded");
-}));
-
-test("work.review invalidates a queued closing tool continuation and preserves its receipt", () => setup(["A", "B", "C"], async f => {
+})],
+  ["work.review invalidates a queued closing tool continuation and preserves its receipt", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   const aContexts: string[][] = [];
@@ -166,9 +165,8 @@ test("work.review invalidates a queued closing tool continuation and preserves i
   assert.equal(bCalls, 1);
   assert.notEqual(finished.closingMessageId, oldClosing.id);
   assert.ok(aContexts.at(-1)!.some(text => text.includes("reviewReceiptXYZ")), "the new closing keeps the prior tool receipt");
-}));
-
-test("replacing a failed closing tool continuation keeps tool evidence and the supplement", () => setup(["A", "B"], async f => {
+})],
+  ["replacing a failed closing tool continuation keeps tool evidence and the supplement", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -213,8 +211,8 @@ test("replacing a failed closing tool continuation keeps tool evidence and the s
   assert.equal(value.transport!.events.filter(event => event.kind === "work.budget_exhausted").length, 0);
   assert.ok(aContexts.at(-1)!.some(text => text.includes("replaceReceiptXYZ")), "the replay keeps the saved tool result");
   assert.ok(aContexts.at(-1)!.some(text => text.includes("补充要求")), "the replay also carries the new supplement");
-}));
-test("a supplement reactivates a waiting delegated step", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a supplement reactivates a waiting delegated step", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let bCalls = 0, cCalls = 0, aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -243,9 +241,8 @@ test("a supplement reactivates a waiting delegated step", () => setup(["A", "B",
   assert.equal(finished.supplements![0].state, "consumed");
   assert.equal(finished.goal.budget.chargedCalls, 6);
   assert.equal(value.transport!.messages.find(message => message.id === supplement.messageId)!.status, "succeeded");
-}));
-
-test("a supplement recovers interrupted tasks and keeps a queued tool continuation", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a supplement recovers interrupted tasks and keeps a queued tool continuation", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let bStarted = false, releaseB!: () => void;
   const bGate = new Promise<void>(resolve => releaseB = resolve);
@@ -300,9 +297,8 @@ test("a supplement recovers interrupted tasks and keeps a queued tool continuati
     assert.ok(bContexts.find(item => item.messageId === readResult.id)!.texts.some(text => text.includes("suppContinuationXYZ")));
     await until(f, () => f.read().turns?.some(turn => turn.messageId === independent.messageId && turn.state === "succeeded") ?? false, 30);
   } finally { releaseB(); }
-}));
-
-test("a waiting work still runs exhaustion cleanup when a concurrent turn crosses elapsed budget", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a waiting work still runs exhaustion cleanup when a concurrent turn crosses elapsed budget", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let d1Started = false, releaseD1!: () => void;
   const d1Gate = new Promise<void>(resolve => releaseD1 = resolve);
@@ -351,9 +347,8 @@ test("a waiting work still runs exhaustion cleanup when a concurrent turn crosse
     await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: work.goal.id, action: "resume",
       expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision }, randomUUID(), value.revision), /WORK_BUDGET_EXHAUSTED/);
   } finally { releaseD1(); }
-}));
-
-test("a legacy waiting closing is repaired when a supplement activates the work", () => setup(["A", "B"], async f => {
+})],
+  ["a legacy waiting closing is repaired when a supplement activates the work", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -388,9 +383,8 @@ test("a legacy waiting closing is repaired when a supplement activates the work"
   assert.equal(value.transport!.messages.find(message => message.id === supplement.messageId)!.status, "succeeded");
   assert.equal(value.transport!.events.filter(event => event.kind === "work.budget_exhausted").length, 0);
   assert.notEqual(finished.closingMessageId, oldClosing.id);
-}));
-
-test("a late review change waits until the goal is active before notifying the coordinator", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a late review change waits until the goal is active before notifying the coordinator", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let bStarted = false, reviewStarted = false, releaseB!: () => void, releaseReview!: () => void;
   const bGate = new Promise<void>(resolve => releaseB = resolve);
@@ -430,4 +424,5 @@ test("a late review change waits until the goal is active before notifying the c
     await until(f, () => f.read().turns?.some(turn => turn.messageId === independent.messageId && turn.state === "succeeded") ?? false, 25);
     assert.equal(aCalls, 2);
   } finally { releaseB(); releaseReview(); }
-}));
+})],
+]));

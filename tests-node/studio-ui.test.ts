@@ -138,6 +138,7 @@ import {
 } from "../apps/studio-web/src/features/manual/ManualView.js";
 import { STUDIO_CSS, STUDIO_HTML, STUDIO_JS } from "../packages/app-server/src/assets.js";
 import { createStudioServer } from "../packages/app-server/src/server.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 /** CatalogView is split into sibling modules; source assertions must cover all of them. */
 function readCatalogSources(): string {
@@ -149,7 +150,8 @@ function readCatalogSources(): string {
     .join("\n");
 }
 
-test("Studio fallback serves only a minimal non-legacy shell", async () => {
+test("studio ui scenarios (part 1)", groupedScenarios([
+  ["Studio fallback serves only a minimal non-legacy shell", async () => {
   const { server, url } = await listen(createStudioServer());
   test.after(() => server.close());
 
@@ -166,9 +168,8 @@ test("Studio fallback serves only a minimal non-legacy shell", async () => {
   assert.doesNotMatch(STUDIO_HTML, /run-workspace|workspace-layout|id="runs"/);
   assert.doesNotMatch(STUDIO_CSS, /navigator-data-tabs|run-search-row|catalog-row/);
   assert.match(STUDIO_JS, /minimal/);
-});
-
-test("React app CSS uses new layout hooks and no legacy selector contract", () => {
+}],
+  ["React app CSS uses new layout hooks and no legacy selector contract", () => {
   const frontendCss = readFileSync(
     path.join(process.cwd(), "apps", "studio-web", "src", "styles.css"),
     { encoding: "utf-8" },
@@ -338,9 +339,8 @@ test("React app CSS uses new layout hooks and no legacy selector contract", () =
   assert.doesNotMatch(frontendCss, /\.navigator-data-tabs|\.run-search-row|\.catalog-row|\.app-tab/);
   assert.doesNotMatch(frontendCss, /font-size:\s*[^;]*vw|orb/i);
 
-});
-
-test("Studio silver theme exposes canonical tokens", () => {
+}],
+  ["Studio silver theme exposes canonical tokens", () => {
   const frontendCss = readFileSync(
     path.join(process.cwd(), "apps", "studio-web", "src", "styles.css"),
     "utf-8",
@@ -379,9 +379,8 @@ test("Studio silver theme exposes canonical tokens", () => {
   assert.match(themeSource, /primaryShade:\s*\{[\s\S]*light:\s*6/);
   assert.doesNotMatch(themeSource, /agentmeshBlue/);
   assert.match(gitignoreSource, /(?:^|\n)\.superpowers\/(?:\n|$)/);
-});
-
-test("about update checks show checking placeholders without loading banners", () => {
+}],
+  ["about update checks show checking placeholders without loading banners", () => {
   const loading = renderSettingsAboutPanel({
     status: "ready",
     compatibility: compatibilityFixture(),
@@ -407,9 +406,8 @@ test("about update checks show checking placeholders without loading banners", (
   }, undefined, { state: { status: "loading" }, onInstall: async () => {}, onRefresh: async () => {} });
   assert.match(cliLoading, /data-studio-section="settings-command-line-tool"[\s\S]*aria-label="检查 CLI 状态中"/);
   assert.doesNotMatch(cliLoading, /正在检测命令行工具|暂不可用|状态未知/);
-});
-
-test("both version cards own their refresh controls and show busy states", () => {
+}],
+  ["both version cards own their refresh controls and show busy states", () => {
   const settingsAboutSource = readFileSync(
     path.resolve("apps/studio-web/src/features/settings/SettingsAboutPanel.tsx"),
     "utf-8",
@@ -463,9 +461,8 @@ test("both version cards own their refresh controls and show busy states", () =>
   assert.match(cli, /data-studio-action="refresh-cli-status"/);
   assert.match(desktop, /正在检查最新版本…/);
   assert.doesNotMatch(desktop, /已是最新/);
-});
-
-test("general settings hold global display, permission and session defaults", () => {
+}],
+  ["general settings hold global display, permission and session defaults", () => {
   const general = renderGeneralSettingsPanel({ status: "ready", settings: { ...DEFAULT_STUDIO_GENERAL_SETTINGS, defaultPermissionMode: "read-only", rebindOnRouteChange: true } });
   assert.match(general, /data-studio-section="general-settings"/);
   assert.match(general, /data-studio-section="general-reply-display"/);
@@ -486,9 +483,8 @@ test("general settings hold global display, permission and session defaults", ()
   const defaults = renderGeneralSettingsPanel({ status: "ready", settings: DEFAULT_STUDIO_GENERAL_SETTINGS });
   assert.match(defaults, /默认权限模式/);
   assert.match(defaults, /新建会话默认使用，默认「工作区」/);
-});
-
-test("CLI settings keep each refresh and latest status scoped to its card or installation", () => {
+}],
+  ["CLI settings keep each refresh and latest status scoped to its card or installation", () => {
   const report = integrationsFixture().command_line_tool!;
   report.installations.unshift({ id: "app", kind: "app", path: report.launcher_path, managed: true, version: "0.1.9", active: true });
   for (const row of report.installations) if (row.kind === "npm") row.active = false;
@@ -525,9 +521,8 @@ test("CLI settings keep each refresh and latest status scoped to its card or ins
   assert.match(cliCard, />操作</);
   assert.equal((cliCard.match(/aria-label="更多操作"/g) ?? []).length, 1);
   assert.doesNotMatch(cliCard, />卸载</);
-});
-
-test("CLI summary reflects the active channel while npm row keeps its own latest status", () => {
+}],
+  ["CLI summary reflects the active channel while npm row keeps its own latest status", () => {
   const report = integrationsFixture().command_line_tool!;
   const npm = report.installations.find(row => row.kind === "npm")!;
   npm.version = "0.1.10"; npm.latest_version = "0.1.10"; npm.update_available = false; npm.active = false;
@@ -574,9 +569,8 @@ test("CLI summary reflects the active channel while npm row keeps its own latest
   assert.equal((npmSummary.match(/npm 全局安装/g) ?? []).length, 1);
   assert.match(npmSummary, /有新版本 0\.1\.10/);
   assert.doesNotMatch(npmSummary, /npm 最新版本/);
-});
-
-test("about still holds the automatic update check switches", () => {
+}],
+  ["about still holds the automatic update check switches", () => {
   const html = renderSettingsAboutPanel({
     status: "ready",
     compatibility: compatibilityFixture(),
@@ -597,9 +591,8 @@ test("about still holds the automatic update check switches", () => {
   assert.match(html, /命令行工具更新偏好读取或保存失败/);
   assert.match(html, /permission denied/);
   assert.equal((html.match(/aria-label="自动检测更新"/g) ?? []).length, 2);
-});
-
-test("Studio silver components map update and status semantics", () => {
+}],
+  ["Studio silver components map update and status semantics", () => {
   const settings = renderSettingsAboutPanel({
     status: "ready",
     compatibility: compatibilityFixture(),
@@ -726,9 +719,8 @@ test("Studio silver components map update and status semantics", () => {
     readFileSync(path.resolve("tests-node/studio-ui.test.ts"), "utf-8"),
     /\}\s+as unknown as Extract<AgentIntegrationsState/,
   );
-});
-
-test("Studio silver responsive rules preserve accessibility", () => {
+}],
+  ["Studio silver responsive rules preserve accessibility", () => {
   const frontendCss = readFileSync(
     path.resolve("apps/studio-web/src/styles.css"),
     "utf-8",
@@ -756,9 +748,8 @@ test("Studio silver responsive rules preserve accessibility", () => {
       new RegExp(`${component}\\.extend\\(\\{[\\s\\S]*closeButtonProps:\\s*\\{[\\s\\S]*"aria-label":\\s*"关闭"`),
     );
   }
-});
-
-test("Studio frontend build keeps JavaScript chunks under the Vite warning threshold", async () => {
+}],
+  ["Studio frontend build keeps JavaScript chunks under the Vite warning threshold", async () => {
   const result = await viteBuild({
     configFile: path.join(process.cwd(), "apps", "studio-web", "vite.config.ts"),
     logLevel: "silent",
@@ -788,9 +779,8 @@ test("Studio frontend build keeps JavaScript chunks under the Vite warning thres
     .filter((chunk) => chunk.size > 500 * 1024);
 
   assert.deepEqual(oversizedChunks, []);
-});
-
-test("Studio frontend formats timestamps in the system timezone", () => {
+}],
+  ["Studio frontend formats timestamps in the system timezone", () => {
   const previousTimezone = process.env.TZ;
   try {
     process.env.TZ = "Asia/Shanghai";
@@ -805,9 +795,8 @@ test("Studio frontend formats timestamps in the system timezone", () => {
       process.env.TZ = previousTimezone;
     }
   }
-});
-
-test("Catalog view renders grouped resource sections, diagnostics and states", () => {
+}],
+  ["Catalog view renders grouped resource sections, diagnostics and states", () => {
   const loaded = renderReactCatalog({ status: "ready", catalog: studioCatalogFixture() });
 
   assert.match(loaded, /data-studio-section="react-catalog-pilot"/);
@@ -943,9 +932,8 @@ test("Catalog view renders grouped resource sections, diagnostics and states", (
     }),
     /暂无 Agents。/,
   );
-});
-
-test("Studio status labels localize known domain values and hide unknown enums", () => {
+}],
+  ["Studio status labels localize known domain values and hide unknown enums", () => {
   assert.equal(callStatusLabel("success"), "成功");
   assert.equal(callResultStatusLabel("superseded"), "已被替换");
   assert.equal(runStatusLabel("awaiting_current"), "等待决策");
@@ -955,11 +943,8 @@ test("Studio status labels localize known domain values and hide unknown enums",
   assert.equal(callErrorKindLabel("provider_auth"), "Provider 登录失败");
   assert.equal(viewStateLabel("error"), "错误");
   assert.equal(runStatusLabel("future_state"), "未知状态");
-});
-
-
-
-test("Settings, integrations, agent lifecycle and manual use Mantine controls", () => {
+}],
+  ["Settings, integrations, agent lifecycle and manual use Mantine controls", () => {
   const settings = renderSettingsAboutPanel({
     status: "ready",
     compatibility: compatibilityFixture(),
@@ -1543,9 +1528,8 @@ test("Settings, integrations, agent lifecycle and manual use Mantine controls", 
   assert.match(operationsCopy, /REMOVED_COMMAND/);
   assert.equal(MANUAL_SECTIONS.length, 5);
 
-});
-
-test("browser Studio keeps native updater APIs unavailable", async () => {
+}],
+  ["browser Studio keeps native updater APIs unavailable", async () => {
   assert.equal(isDesktopUpdaterAvailable(), false);
   assert.deepEqual(await checkDesktopAppUpdate(), { status: "unavailable" });
   await assert.rejects(
@@ -1565,9 +1549,8 @@ test("browser Studio keeps native updater APIs unavailable", async () => {
   );
   assert.match(preferencesSource, /get_desktop_preferences|set_desktop_preferences/);
   assert.doesNotMatch(preferencesSource, /localStorage|sessionStorage|indexedDB/);
-});
-
-test("Studio API clients encode run and call ids", async () => {
+}],
+  ["Studio API clients encode run and call ids", async () => {
   const calls: string[] = [];
   const client = createStudioApiClient({ baseUrl: "http://studio.test", fetch: async (url) => { calls.push(new URL(url).pathname); return jsonResponse({}); } });
   await loadStudioRunDetail(client, "run/with space");
@@ -1579,9 +1562,8 @@ test("Studio API clients encode run and call ids", async () => {
   const fullUrl = new URL(fullUrls[0]);
   assert.equal(fullUrl.searchParams.get("workspace_id"), "workspace-1");
   assert.equal(fullUrl.searchParams.get("full"), "1");
-});
-
-test("Studio write operations use shared toast feedback while preserving diagnostics", () => {
+}],
+  ["Studio write operations use shared toast feedback while preserving diagnostics", () => {
   const sources = {
     advanced: readFileSync(path.resolve("apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx"), "utf-8"),
     integrations: readFileSync(path.resolve("apps/studio-web/src/features/settings/AgentIntegrationsPanel.tsx"), "utf-8"),
@@ -1601,9 +1583,8 @@ test("Studio write operations use shared toast feedback while preserving diagnos
   assert.doesNotMatch(sources.advanced, /const \[saved, setSaved\]/);
   assert.doesNotMatch(sources.integrations, /commandResultText|skillResultText/);
   assert.match(sources.about, /nativeState\.status === "downloading"/);
-});
-
-test("desktop updater errors preserve safe native diagnostics", () => {
+}],
+  ["desktop updater errors preserve safe native diagnostics", () => {
   assert.equal(
     normalizeDesktopUpdaterError(new Error("Could not fetch a valid release JSON")),
     "Could not fetch a valid release JSON",
@@ -1621,9 +1602,8 @@ test("desktop updater errors preserve safe native diagnostics", () => {
     "request https://release-assets.githubusercontent.com/archive?<redacted> failed for ~/Downloads",
   );
   assert.equal(normalizeDesktopUpdaterError("x".repeat(300)).length, 240);
-});
-
-test("Studio API clients keep App Server endpoint contracts", async () => {
+}],
+  ["Studio API clients keep App Server endpoint contracts", async () => {
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const client = createStudioApiClient({
     baseUrl: "http://studio.test",
@@ -1699,9 +1679,8 @@ test("Studio API clients keep App Server endpoint contracts", async () => {
   assert.equal(new URL(calls[9].url).searchParams.get("workspace_id"), "workspace one");
   assert.equal(new URL(calls[13].url).search, "?adapter=claude-code-cli");
   assert.equal((calls[0].init?.headers as Headers).get("authorization"), "Bearer secret-token");
-});
-
-test("Agent model option cache loads only the requested Studio tool", async () => {
+}],
+  ["Agent model option cache loads only the requested Studio tool", async () => {
   const calls: string[] = [];
   const cache = await loadAgentModelOptionCache(async (adapter) => {
     calls.push(adapter);
@@ -1743,9 +1722,8 @@ test("Agent model option cache loads only the requested Studio tool", async () =
     status: "ready",
     options: ["gemini-3.5-flash"],
   });
-});
-
-test("Agent model discovery reuses the same adapter request", async () => {
+}],
+  ["Agent model discovery reuses the same adapter request", async () => {
   let requestCount = 0;
   const client = createStudioApiClient({
     baseUrl: "http://studio.test",
@@ -1770,9 +1748,8 @@ test("Agent model discovery reuses the same adapter request", async () => {
 
   assert.equal(requestCount, 1);
   assert.deepEqual(second, first);
-});
-
-test("Agent model discovery cache expires after fifteen seconds", async () => {
+}],
+  ["Agent model discovery cache expires after fifteen seconds", async () => {
   const originalDateNow = Date.now;
   let now = 1_000;
   let requestCount = 0;
@@ -1805,7 +1782,8 @@ test("Agent model discovery cache expires after fifteen seconds", async () => {
   } finally {
     Date.now = originalDateNow;
   }
-});
+}],
+]));
 
 
 function renderStudioElement(element: React.ReactElement): string {
@@ -2664,7 +2642,8 @@ async function listen(server: Server): Promise<{ server: Server; url: string }> 
   };
 }
 
-test("settings header follows the selected tab", () => {
+test("studio ui scenarios (part 2)", groupedScenarios([
+  ["settings header follows the selected tab", () => {
   const heading = (tab: SettingsTabId) => React.createElement("div", { className: "workspace-settings-heading" }, `header-${tab}`);
   for (const tab of ["general", "resources", "advanced", "about", "skills", "manual"] as const) {
     const html = renderSettingsView(tab, heading);
@@ -2673,9 +2652,8 @@ test("settings header follows the selected tab", () => {
   const source = readFileSync("apps/studio-web/src/features/workspaces/WorkspaceSettingsView.tsx", "utf8");
   assert.match(source, /header=\{\(tab\) => \{ const heading = SETTINGS_HEADERS\[tab\]/);
   for (const tab of ["general", "resources", "advanced", "about", "skills", "manual"]) assert.match(source, new RegExp(`${tab}: \\{ title:`));
-});
-
-test("recent updates expose concise release entries and link to the latest GitHub release", () => {
+}],
+  ["recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
   assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.8", "2.1.7", "2.1.6"]);
@@ -2690,9 +2668,8 @@ test("recent updates expose concise release entries and link to the latest GitHu
   assert.match(source, /recent-updates-actions/);
   assert.match(source, /查看完整内容/);
   assert.match(source, /知道了/);
-});
-
-test("question hint affordances use the pointer cursor", () => {
+}],
+  ["question hint affordances use the pointer cursor", () => {
   const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
   assert.match(css, /\.help-hint\s*\{[^}]*cursor:\s*pointer/);
   assert.doesNotMatch(css, /\.help-hint\s*\{[^}]*cursor:\s*help/);
@@ -2709,9 +2686,8 @@ test("question hint affordances use the pointer cursor", () => {
   ]) {
     assert.match(readFileSync(file, "utf8"), /HelpTooltip/, `${file} 的问号提示使用共享白底卡片`);
   }
-});
-
-test("app-managed CLI version summary only reports a newer semantic version", () => {
+}],
+  ["app-managed CLI version summary only reports a newer semantic version", () => {
   assert.equal(compareVersionStrings("0.1.9", "0.1.9"), 0);
   assert.equal(compareVersionStrings("1.0.9", "1.0.10"), -1);
   assert.equal(isNewerVersion("v1.0.10", "1.0.9"), true);
@@ -2729,4 +2705,5 @@ test("app-managed CLI version summary only reports a newer semantic version", ()
   const cli = html.slice(html.indexOf('data-studio-section="settings-command-line-tool"'));
   assert.match(cli, /已是最新/);
   assert.doesNotMatch(cli, /有新版本/);
-});
+}],
+]));

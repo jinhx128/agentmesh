@@ -10,6 +10,7 @@ import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { setupClosure, type Setup, waitForCondition, waitUntil } from "./helpers/session-decision-closure.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -34,7 +35,8 @@ async function setCoordination(f: Setup, auto = true) {
   return f.read();
 }
 
-test("a blocked coordinator continuation stays in budget waiting instead of toggling states", () => setup(["A", "B"], async f => {
+test("conversation session decision closure round16 scenarios (part 1)", groupedScenarios([
+  ["a blocked coordinator continuation stays in budget waiting instead of toggling states", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0, bCalls = 0;
@@ -67,9 +69,8 @@ test("a blocked coordinator continuation stays in budget waiting instead of togg
     assert.equal(current.budget.calls, 7);
     assert.equal(current.revision, revision);
   }
-}));
-
-test("a valid session replacement is accepted after the eighth no-delegation call refunds", () => setup(["A", "B"], async f => {
+})],
+  ["a valid session replacement is accepted after the eighth no-delegation call refunds", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -92,9 +93,8 @@ test("a valid session replacement is accepted after the eighth no-delegation cal
   const execution = f.read().executions!.find(item => item.rootMessageId === root.messageId)!;
   assert.equal(execution.budget.calls, 8);
   assert.equal(execution.state, "completed");
-}));
-
-test("resuming a closing turn with a reply keeps its closing identity", () => setup(["A", "B"], async f => {
+})],
+  ["resuming a closing turn with a reply keeps its closing identity", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, oldClosingId = "";
   f.setRun(async ({ turn }) => {
@@ -124,9 +124,8 @@ test("resuming a closing turn with a reply keeps its closing identity", () => se
   assert.equal(current.budget.calls, 4);
   assert.notEqual(current.closingMessageId, oldClosingId);
   assert.equal(value.transport!.messages.find(message => message.id === current.closingMessageId)!.text, "补充信息");
-}));
-
-test("an explicit work closing tool continuation keeps the closing identity and completes", () => setup(["A", "B"], async f => {
+})],
+  ["an explicit work closing tool continuation keeps the closing identity and completes", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -149,9 +148,8 @@ test("an explicit work closing tool continuation keeps the closing identity and 
   const receipt = await f.client.command(f.workspaceId, f.conversationId, { kind: "work.create", text: "second work", participantIds: [a] }, randomUUID(), value.revision);
   await until(f, () => f.read().work!.length === 2 && f.read().work![1].goal.state === "completed" && aCalls === 4, 30);
   assert.equal(f.read().turns?.some(turn => turn.messageId === receipt.messageId && turn.state === "succeeded"), true);
-}));
-
-test("a five-step work closing tool continuation spends the reserved call instead of exhausting", () => setup(["A", "B"], async f => {
+})],
+  ["a five-step work closing tool continuation spends the reserved call instead of exhausting", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -170,7 +168,8 @@ test("a five-step work closing tool continuation spends the reserved call instea
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.equal(value.transport!.events.filter(event => event.kind === "work.budget_exhausted").length, 0);
   assert.equal(value.transport!.messages.find(message => message.runtime === "read-result")!.status, "succeeded");
-}));
+})],
+]));
 
 for (const mode of ["sufficient", "boundary"] as const) test(`superseding a closing choice via member config settles its supplement (${mode})`, () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
@@ -209,7 +208,8 @@ for (const mode of ["sufficient", "boundary"] as const) test(`superseding a clos
   await until(f, () => f.read().turns?.some(turn => turn.messageId === followUp.messageId && turn.state === "succeeded") ?? false, 25);
 }));
 
-test("a delegated step returning wait at the budget boundary uses unified exhaustion cleanup", () => setup(["A", "B", "C", "D"], async f => {
+test("conversation session decision closure round16 scenarios (part 2)", groupedScenarios([
+  ["a delegated step returning wait at the budget boundary uses unified exhaustion cleanup", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   let cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -238,9 +238,8 @@ test("a delegated step returning wait at the budget boundary uses unified exhaus
     const followUp = await f.client.send(f.workspaceId, f.conversationId, "follow up", randomUUID(), [recipient], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
     await until(f, () => f.read().turns?.some(turn => turn.messageId === followUp.messageId && turn.state === "succeeded") ?? false, 25);
   }
-}));
-
-test("deferred exhaustion does not block an independent message to another member", () => setup(["A", "B", "C"], async f => {
+})],
+  ["deferred exhaustion does not block an independent message to another member", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"];
   let t6Started = false, cCalls = 0;
@@ -265,9 +264,8 @@ test("deferred exhaustion does not block an independent message to another membe
     assert.equal(cCalls, 1, "C runs even while B's work exhaustion is deferred");
     assert.equal(f.read().turns?.some(turn => turn.messageId === independent.messageId && turn.state === "succeeded"), true);
   } finally { releaseT6(); }
-}));
-
-test("a no-delegation work tool continuation can use the eighth call", () => setup(["A", "B"], async f => {
+})],
+  ["a no-delegation work tool continuation can use the eighth call", () => setup(["A", "B"], async f => {
   const [a] = f.ids;
   let aCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -280,9 +278,8 @@ test("a no-delegation work tool continuation can use the eighth call", () => set
   const value = f.read();
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.equal(value.transport!.messages.filter(message => message.runtime === "read-result" && message.status === "cancelled").length, 0);
-}));
-
-test("cancelling one delegated step releases the other queued step for the member queue", () => setup(["A", "B"], async f => {
+})],
+  ["cancelling one delegated step releases the other queued step for the member queue", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let bCalls = 0, firstFailed = false;
   f.setRun(async ({ turn }) => {
@@ -309,4 +306,5 @@ test("cancelling one delegated step releases the other queued step for the membe
   const followUp = await f.client.send(f.workspaceId, f.conversationId, "follow up", randomUUID(), [b], { routingVersion: 1, expectedPrimaryRevision: value.primaryRevision });
   await until(f, () => f.read().turns?.some(turn => turn.messageId === followUp.messageId && turn.state === "succeeded") ?? false, 25);
   assert.equal(bCalls, 2);
-}));
+})],
+]));

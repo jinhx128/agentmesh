@@ -26,6 +26,7 @@ import {
   lookupRuntimeAdapter,
   runtimeAdapterSupportsStructuredSessions,
 } from "../packages/runtime/src/adapters/registry.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 function makeWorkspace(): string {
   return mkdtempSync(path.join(tmpdir(), "agentmesh-adapter-invocation-"));
@@ -106,7 +107,8 @@ for(const record of [{type:'step_start',sessionID:'fixture-session',part:{}},{ty
   assert.equal(actual.cwd, workspace);
 });
 
-test("prepares AI CLI invocations with prompt, model, reasoning, and stdout capture", () => {
+test("adapter invocation scenarios", groupedScenarios([
+  ["prepares AI CLI invocations with prompt, model, reasoning, and stdout capture", () => {
   const cases: Array<{
     adapter: string;
     effort: string;
@@ -153,9 +155,8 @@ test("prepares AI CLI invocations with prompt, model, reasoning, and stdout capt
     assert.equal(prepared.nonInteractive, true);
     assert.equal(prepared.adapterId, item.adapter);
   }
-});
-
-test("prepares configured environment variables for adapter invocations", () => {
+}],
+  ["prepares configured environment variables for adapter invocations", () => {
   const prepared = prepareAdapterInvocation(
     builtInAgent("antigravity-cli", {
       env: [
@@ -172,10 +173,8 @@ test("prepares configured environment variables for adapter invocations", () => 
     HTTPS_PROXY: "http://127.0.0.1:7897",
     NO_BROWSER: "true",
   });
-});
-
-
-test("rejects malformed configured environment variables", () => {
+}],
+  ["rejects malformed configured environment variables", () => {
   for (const entry of ["MISSING_EQUALS", "", "=value"]) {
     assert.throws(
       () =>
@@ -190,9 +189,8 @@ test("rejects malformed configured environment variables", () => {
       /agent antigravity-cli: env entries must be KEY=value strings/,
     );
   }
-});
-
-test("prepares command adapter prompt and output-file modes", () => {
+}],
+  ["prepares command adapter prompt and output-file modes", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const promptFile = path.join(workspace, "prompt.md");
@@ -239,9 +237,8 @@ test("prepares command adapter prompt and output-file modes", () => {
   });
   assert.deepEqual(defaultPrepared.command, ["agent"]);
   assert.equal(defaultPrepared.stdin, "file prompt\n");
-});
-
-test("prepares AI CLI prompt-file invocations with file content rather than the path", () => {
+}],
+  ["prepares AI CLI prompt-file invocations with file content rather than the path", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const promptFile = path.join(workspace, "prompt.md");
@@ -294,9 +291,8 @@ test("prepares AI CLI prompt-file invocations with file content rather than the 
       `${item.adapter} should receive prompt file content, not the path`,
     );
   }
-});
-
-test("prepares file-output args for AI adapters when explicitly configured", () => {
+}],
+  ["prepares file-output args for AI adapters when explicitly configured", () => {
   const prepared = prepareAdapterInvocation(
     builtInAgent("antigravity-cli", { output_file_arg: "--output-file" }),
     {
@@ -317,9 +313,8 @@ test("prepares file-output args for AI adapters when explicitly configured", () 
     "antigravity.out",
   ]);
   assert.equal(prepared.captureStdout, false);
-});
-
-test("rejects AI CLI invocation preparation without a model", () => {
+}],
+  ["rejects AI CLI invocation preparation without a model", () => {
   assert.throws(
     () =>
       prepareAdapterInvocation(builtInAgent("codex-cli", { model: undefined }), {
@@ -327,9 +322,8 @@ test("rejects AI CLI invocation preparation without a model", () => {
       }),
     /agent codex-cli: model is required for codex-cli/,
   );
-});
-
-test("keeps legacy antigravity current invocations on the CLI-selected model", () => {
+}],
+  ["keeps legacy antigravity current invocations on the CLI-selected model", () => {
   const prepared = prepareAdapterInvocation(
     builtInAgent("antigravity-cli", { model: "current" }),
     { prompt: "hello" },
@@ -337,9 +331,8 @@ test("keeps legacy antigravity current invocations on the CLI-selected model", (
 
   assert.deepEqual(prepared.command, ["agent", "--effort", "high", "-p", "hello"]);
   assert.equal(prepared.stdin, undefined);
-});
-
-test("verified provider session builders preserve the observed fresh and resume argv", () => {
+}],
+  ["verified provider session builders preserve the observed fresh and resume argv", () => {
   const claude = builtInAgent("claude-code-cli", { command: "claude", args: ["-p"] });
   const codex = builtInAgent("codex-cli", { command: "codex", args: ["exec"] });
   const opencode = builtInAgent("opencode-cli", { command: "opencode", args: ["run"] });
@@ -490,9 +483,8 @@ test("verified provider session builders preserve the observed fresh and resume 
     assert.equal(prepared.outputFile, undefined);
     assert.equal(prepared.nonInteractive, true);
   }
-});
-
-test("verified provider parsers accept only their documented structured session fields", () => {
+}],
+  ["verified provider parsers accept only their documented structured session fields", () => {
   const fixtureRoot = path.join(process.cwd(), "tests-node", "fixtures", "adapters", "session");
   const claude = parseAdapterStructuredSessionResult("claude-code-cli", {
     exitCode: 0,
@@ -564,9 +556,8 @@ test("verified provider parsers accept only their documented structured session 
     }).failure?.classification,
     "invalid_output",
   );
-});
-
-test("Claude structured parser requires the fixture lifecycle, order, cardinality, and success marker", () => {
+}],
+  ["Claude structured parser requires the fixture lifecycle, order, cardinality, and success marker", () => {
   const session = "session-test-123";
   const init = JSON.stringify({ type: "system", subtype: "init", session_id: session });
   const assistant = JSON.stringify({
@@ -611,9 +602,8 @@ test("Claude structured parser requires the fixture lifecycle, order, cardinalit
       "invalid_output",
     );
   }
-});
-
-test("OpenCode structured parser requires the fixture lifecycle, order, and cardinality", () => {
+}],
+  ["OpenCode structured parser requires the fixture lifecycle, order, and cardinality", () => {
   const session = "session-test-123";
   const start = JSON.stringify({ type: "step_start", sessionID: session, part: {} });
   const text = JSON.stringify({
@@ -667,9 +657,8 @@ test("OpenCode structured parser requires the fixture lifecycle, order, and card
       "invalid_output",
     );
   }
-});
-
-test("Codex structured parser ignores diagnostics but requires one thread, final message, and completion", () => {
+}],
+  ["Codex structured parser ignores diagnostics but requires one thread, final message, and completion", () => {
   const session = "thread-test-123";
   const start = JSON.stringify({ type: "thread.started", thread_id: session });
   const diagnostic = JSON.stringify({ type: "item.completed", item: { type: "error", message: "configuration warning" } });
@@ -704,9 +693,8 @@ test("Codex structured parser ignores diagnostics but requires one thread, final
       "invalid_output",
     );
   }
-});
-
-test("verified provider parsers map public failures without returning provider diagnostics", () => {
+}],
+  ["verified provider parsers map public failures without returning provider diagnostics", () => {
   const notFoundCases = [
     ["claude-code-cli", "No conversation found with session ID: session-test-123"],
     ["codex-cli", "thread not found: session-test-123"],
@@ -761,9 +749,8 @@ test("verified provider parsers map public failures without returning provider d
       .failure?.classification,
     "invalid_output",
   );
-});
-
-test("Antigravity supports explicit structured resume and rejects incomplete output", () => {
+}],
+  ["Antigravity supports explicit structured resume and rejects incomplete output", () => {
   for (const adapter of ["antigravity-cli"]) {
     const agent = builtInAgent(adapter, { reasoning_effort: "none" });
     const invocation = prepareAdapterSessionInvocation(agent, { prompt: "fresh prompt" }, {
@@ -778,9 +765,8 @@ test("Antigravity supports explicit structured resume and rejects incomplete out
       "invalid_output",
     );
   }
-});
-
-test("reviewer session dispatch remains disabled without its explicit evidence gate", () => {
+}],
+  ["reviewer session dispatch remains disabled without its explicit evidence gate", () => {
   for (const adapter of [
     "codex-cli",
     "claude-code-cli",
@@ -789,9 +775,8 @@ test("reviewer session dispatch remains disabled without its explicit evidence g
   ]) {
     assert.equal(runtimeAdapterSupportsStructuredSessions(adapter), false, `${adapter} must stay fresh-only`);
   }
-});
-
-test("plugins without session hooks preserve their fresh-only invocation behavior", () => {
+}],
+  ["plugins without session hooks preserve their fresh-only invocation behavior", () => {
   const plugin = defineAdapterPlugin({
     id: "legacy-session-plugin",
     aliases: [],
@@ -829,9 +814,8 @@ test("plugins without session hooks preserve their fresh-only invocation behavio
   );
 
   assert.deepEqual(prepared.command, ["legacy-cli", "--print", "fresh prompt"]);
-});
-
-test("agent calls report config load and synchronous spawn timing", () => {
+}],
+  ["agent calls report config load and synchronous spawn timing", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const outputFile = path.join(workspace, "agent-output.md");
@@ -883,9 +867,8 @@ test("agent calls report config load and synchronous spawn timing", () => {
   assert.equal(typeof result.timing.agent_total_ms, "number");
   assert.equal(typeof result.timing.total_ms, "number");
   assert.equal(result.timing.first_output_ms, undefined);
-});
-
-test("async agent invocation carries opaque idempotency metadata only through the adapter-local environment", async () => {
+}],
+  ["async agent invocation carries opaque idempotency metadata only through the adapter-local environment", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const agent = path.join(workspace, "agent.sh");
@@ -911,9 +894,8 @@ test("async agent invocation carries opaque idempotency metadata only through th
   });
   assert.equal(result.exitCode, 0);
   assert.equal(readFileSync(outputFile, "utf-8"), "run-42:review:backup:2");
-});
-
-test("all built-in CLI calls and readiness probes isolate host auth and preserve explicit env", async () => {
+}],
+  ["all built-in CLI calls and readiness probes isolate host auth and preserve explicit env", async () => {
   const workspace = makeWorkspace();
   const inherited = {
     CLAUDECODE: "1",
@@ -990,9 +972,8 @@ test("all built-in CLI calls and readiness probes isolate host auth and preserve
     }
     rmSync(workspace, { recursive: true, force: true });
   }
-});
-
-test("async OpenCode session invocation runs in the caller workspace", async () => {
+}],
+  ["async OpenCode session invocation runs in the caller workspace", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const linkedWorktree = path.join(workspace, "linked-worktree");
@@ -1026,9 +1007,8 @@ test("async OpenCode session invocation runs in the caller workspace", async () 
   assert.equal(result.exitCode, 0);
   assert.equal(readFileSync(cwdFile, "utf-8").trim(), realpathSync(linkedWorktree));
   assert.notEqual(linkedWorktree, process.cwd());
-});
-
-test("agent calls discover provider CLIs installed outside PATH", () => {
+}],
+  ["agent calls discover provider CLIs installed outside PATH", () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const home = path.join(workspace, "home");
@@ -1083,9 +1063,8 @@ test("agent calls discover provider CLIs installed outside PATH", () => {
       process.env.PATH = previousPath;
     }
   }
-});
-
-test("async agent calls capture stdout and first output timing", async () => {
+}],
+  ["async agent calls capture stdout and first output timing", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const outputFile = path.join(workspace, "async-output.md");
@@ -1113,9 +1092,8 @@ test("async agent calls capture stdout and first output timing", async () => {
   assert.equal(typeof result.timing.adapter_spawn_ms, "number");
   assert.equal(typeof result.timing.first_output_ms, "number");
   assert.equal(typeof result.timing.agent_total_ms, "number");
-});
-
-test("async agent calls support output-file args, stdin, nonzero exit, timeout, and spawn failure", async () => {
+}],
+  ["async agent calls support output-file args, stdin, nonzero exit, timeout, and spawn failure", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const outputFile = path.join(workspace, "async-file-output.md");
@@ -1217,7 +1195,8 @@ test("async agent calls support output-file args, stdin, nonzero exit, timeout, 
       && /spawn/.test(error.message)
       && typeof error.timing.agent_total_ms === "number",
   );
-});
+}],
+]));
 
 function writeCommandAgentConfig(workspace: string, agentId: string, command: string): string {
   const configPath = path.join(workspace, "agentmesh.toml");

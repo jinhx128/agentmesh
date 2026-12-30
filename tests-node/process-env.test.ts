@@ -9,6 +9,7 @@ import {
   buildAgentProcessEnv,
   resetAgentProcessEnvCache,
 } from "../packages/runtime/src/process-env.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const MACOS_PROXY_OUTPUT = `
 <dictionary> {
@@ -29,11 +30,8 @@ const MACOS_PROXY_OUTPUT = `
 }
 `;
 
-test.beforeEach(() => {
-  resetAgentProcessEnvCache();
-});
-
-test("agent process environment inherits base env and macOS system proxy", () => {
+test("process env scenarios", groupedScenarios([
+  ["agent process environment inherits base env and macOS system proxy", () => {
   const env = buildAgentProcessEnv(undefined, {
     baseEnv: { PATH: "/bin" },
     platform: "darwin",
@@ -49,9 +47,8 @@ test("agent process environment inherits base env and macOS system proxy", () =>
   assert.equal(env.all_proxy, "socks5://127.0.0.1:7897");
   assert.equal(env.NO_PROXY, "127.0.0.1,localhost,local");
   assert.equal(env.no_proxy, "127.0.0.1,localhost,local");
-});
-
-test("agent process environment drops undefined base entries", () => {
+}],
+  ["agent process environment drops undefined base entries", () => {
   const env = buildAgentProcessEnv(undefined, {
     baseEnv: { PATH: "/bin", HTTP_PROXY: undefined },
     platform: "linux",
@@ -60,9 +57,8 @@ test("agent process environment drops undefined base entries", () => {
   assert.equal(env.PATH, "/bin");
   assert.equal(Object.hasOwn(env, "HTTP_PROXY"), false);
   assert.equal(Object.hasOwn(env, "http_proxy"), false);
-});
-
-test("Claude drops host authentication and unauthenticated host routing only", () => {
+}],
+  ["Claude drops host authentication and unauthenticated host routing only", () => {
   const baseEnv = {
     PATH: "/bin",
     HOME: "/home/user",
@@ -92,9 +88,8 @@ test("Claude drops host authentication and unauthenticated host routing only", (
   }
   assert.equal(baseEnv.CLAUDECODE, "1", "must not mutate the parent environment");
   assert.equal(baseEnv.ANTHROPIC_BASE_URL, "https://desktop-gateway.invalid");
-});
-
-test("host managed marker does not erase independently configured provider credentials", () => {
+}],
+  ["host managed marker does not erase independently configured provider credentials", () => {
   for (const credential of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]) {
     const options = {
       adapterId: "claude-code-cli",
@@ -112,9 +107,8 @@ test("host managed marker does not erase independently configured provider crede
     assert.equal(env.ANTHROPIC_MODEL, "user-model");
     assert.equal(env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST, undefined);
   }
-});
-
-test("non-Claude adapters preserve inherited Anthropic configuration even without credentials", () => {
+}],
+  ["non-Claude adapters preserve inherited Anthropic configuration even without credentials", () => {
   for (const adapterId of [undefined, "command", "codex-cli", "opencode-cli", "antigravity-cli"]) {
     const options = {
       adapterId, platform: "linux" as const,
@@ -128,9 +122,8 @@ test("non-Claude adapters preserve inherited Anthropic configuration even withou
     assert.equal(env.ANTHROPIC_BASE_URL, options.baseEnv.ANTHROPIC_BASE_URL, adapterId);
     assert.equal(env.ANTHROPIC_MODEL, "user-model", adapterId);
   }
-});
-
-test("Windows host isolation handles case-insensitive names without changing unrelated casing", () => {
+}],
+  ["Windows host isolation handles case-insensitive names without changing unrelated casing", () => {
   const options = {
     adapterId: "claude-code-cli", platform: "win32" as const,
     baseEnv: {
@@ -147,25 +140,22 @@ test("Windows host isolation handles case-insensitive names without changing unr
   });
   assert.equal(authenticated.anthropic_api_key, "user-key");
   assert.equal(authenticated.anthropic_base_url, options.baseEnv.anthropic_base_url);
-});
-
-test("Windows explicit env replaces all inherited case variants", () => {
+}],
+  ["Windows explicit env replaces all inherited case variants", () => {
   const env = buildAgentProcessEnv({ ANTHROPIC_API_KEY: "explicit-key", Path: "C:\\agent" }, {
     platform: "win32",
     baseEnv: { anthropic_api_key: "inherited-key", Anthropic_Api_Key: "duplicate", PATH: "C:\\host" },
   });
   assert.deepEqual(env, { ANTHROPIC_API_KEY: "explicit-key", Path: "C:\\agent" });
-});
-
-test("POSIX environment names remain case-sensitive", () => {
+}],
+  ["POSIX environment names remain case-sensitive", () => {
   const options = {
     adapterId: "claude-code-cli", platform: "linux" as const,
     baseEnv: { claude_code_provider_managed_by_host: "1", anthropic_base_url: "user-route", claudecode: "1" },
   };
   assert.deepEqual(buildAgentProcessEnv(undefined, options), options.baseEnv);
-});
-
-test("terminal provider credentials survive without a host-managed provider", () => {
+}],
+  ["terminal provider credentials survive without a host-managed provider", () => {
   for (const managedFlag of [undefined, "0", ""]) {
     const env = buildAgentProcessEnv(undefined, {
       baseEnv: {
@@ -184,17 +174,15 @@ test("terminal provider credentials survive without a host-managed provider", ()
     assert.equal(env.ANTHROPIC_AUTH_TOKEN, "user-token");
     assert.equal(env.ANTHROPIC_DEFAULT_OPUS_MODEL, "user-model");
   }
-});
-
-test("independent agents do not inherit a host auth reference even without the managed flag", () => {
+}],
+  ["independent agents do not inherit a host auth reference even without the managed flag", () => {
   const env = buildAgentProcessEnv(undefined, {
     baseEnv: { CLAUDE_CODE_HOST_AUTH_ENV_VAR: "DESKTOP_GATEWAY_TOKEN" },
     platform: "linux",
   });
   assert.equal(Object.hasOwn(env, "CLAUDE_CODE_HOST_AUTH_ENV_VAR"), false);
-});
-
-test("explicit agent configuration wins after host environment isolation", () => {
+}],
+  ["explicit agent configuration wins after host environment isolation", () => {
   const overrides = {
     ANTHROPIC_BASE_URL: "https://agent-provider.invalid",
     ANTHROPIC_AUTH_TOKEN: "agent-token",
@@ -211,9 +199,8 @@ test("explicit agent configuration wins after host environment isolation", () =>
   });
   for (const [key, value] of Object.entries(overrides)) assert.equal(env[key], value);
   assert.equal(env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST, undefined);
-});
-
-test("agent configured env overrides inherited system env", () => {
+}],
+  ["agent configured env overrides inherited system env", () => {
   const env = buildAgentProcessEnv(
     {
       HTTPS_PROXY: "http://agent-proxy:8080",
@@ -230,9 +217,8 @@ test("agent configured env overrides inherited system env", () => {
   assert.equal(env.https_proxy, "http://agent-proxy:8080");
   assert.equal(env.HTTP_PROXY, "http://127.0.0.1:7897");
   assert.equal(env.CUSTOM_FLAG, "agent");
-});
-
-test("non-darwin agent process environment mirrors existing proxy aliases only", () => {
+}],
+  ["non-darwin agent process environment mirrors existing proxy aliases only", () => {
   const env = buildAgentProcessEnv(undefined, {
     baseEnv: { HTTP_PROXY: "http://shell-proxy:8080" },
     platform: "linux",
@@ -243,9 +229,8 @@ test("non-darwin agent process environment mirrors existing proxy aliases only",
   assert.equal(env.http_proxy, "http://shell-proxy:8080");
   assert.equal(env.HTTPS_PROXY, undefined);
   assert.equal(env.ALL_PROXY, undefined);
-});
-
-test("macOS system proxy lookup failures do not remove inherited env", () => {
+}],
+  ["macOS system proxy lookup failures do not remove inherited env", () => {
   const env = buildAgentProcessEnv(undefined, {
     baseEnv: { PATH: "/bin" },
     platform: "darwin",
@@ -256,9 +241,8 @@ test("macOS system proxy lookup failures do not remove inherited env", () => {
   assert.equal(env.PATH, "/bin");
   assert.equal(env.HTTP_PROXY, undefined);
   assert.equal(env.HTTPS_PROXY, undefined);
-});
-
-test("macOS system proxy lookup timeouts do not remove inherited env", () => {
+}],
+  ["macOS system proxy lookup timeouts do not remove inherited env", () => {
   const env = buildAgentProcessEnv(undefined, {
     baseEnv: { PATH: "/bin" },
     platform: "darwin",
@@ -270,9 +254,8 @@ test("macOS system proxy lookup timeouts do not remove inherited env", () => {
   assert.equal(env.PATH, "/bin");
   assert.equal(env.HTTP_PROXY, undefined);
   assert.equal(env.HTTPS_PROXY, undefined);
-});
-
-test("macOS system proxy lookup is cached until reset", () => {
+}],
+  ["macOS system proxy lookup is cached until reset", () => {
   const workspace = mkdtempSync(path.join(tmpdir(), "agentmesh-process-env-"));
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const counterPath = path.join(workspace, "counter.txt");
@@ -298,9 +281,8 @@ test("macOS system proxy lookup is cached until reset", () => {
   assert.equal(first.HTTP_PROXY, "http://127.0.0.1:7897");
   assert.equal(second.HTTP_PROXY, "http://127.0.0.1:7897");
   assert.equal(readFileSync(counterPath, "utf-8"), "1");
-});
-
-test("agent configured env can clear inherited proxy aliases", () => {
+}],
+  ["agent configured env can clear inherited proxy aliases", () => {
   const env = buildAgentProcessEnv(
     {
       HTTPS_PROXY: "",
@@ -315,9 +297,8 @@ test("agent configured env can clear inherited proxy aliases", () => {
   assert.equal(env.HTTPS_PROXY, "");
   assert.equal(env.https_proxy, "");
   assert.equal(env.HTTP_PROXY, "http://127.0.0.1:7897");
-});
-
-test("macOS proxy exceptions are rewritten to the portable NO_PROXY spelling", () => {
+}],
+  ["macOS proxy exceptions are rewritten to the portable NO_PROXY spelling", () => {
   const env = buildAgentProcessEnv(undefined, {
     baseEnv: {},
     platform: "darwin",
@@ -347,9 +328,8 @@ test("macOS proxy exceptions are rewritten to the portable NO_PROXY spelling", (
     "127.0.0.1,192.168.0.0/16,localhost,local,internal.example.com,legacy.example.com",
   );
   assert.equal(env.no_proxy, env.NO_PROXY);
-});
-
-test("macOS proxy exception wildcard entry keeps bypassing every host", () => {
+}],
+  ["macOS proxy exception wildcard entry keeps bypassing every host", () => {
   const env = buildAgentProcessEnv(undefined, {
     baseEnv: {},
     platform: "darwin",
@@ -366,9 +346,8 @@ test("macOS proxy exception wildcard entry keeps bypassing every host", () => {
   });
 
   assert.equal(env.NO_PROXY, "*");
-});
-
-test("macOS proxy exceptions with no portable meaning leave NO_PROXY unset", () => {
+}],
+  ["macOS proxy exceptions with no portable meaning leave NO_PROXY unset", () => {
   const env = buildAgentProcessEnv(undefined, {
     baseEnv: {},
     platform: "darwin",
@@ -387,9 +366,8 @@ test("macOS proxy exceptions with no portable meaning leave NO_PROXY unset", () 
   assert.equal(env.HTTP_PROXY, "http://127.0.0.1:7897");
   assert.equal(env.NO_PROXY, undefined);
   assert.equal(env.no_proxy, undefined);
-});
-
-test("macOS system proxy parser ignores unrelated scutil keys", () => {
+}],
+  ["macOS system proxy parser ignores unrelated scutil keys", () => {
   const env = buildAgentProcessEnv(undefined, {
     baseEnv: {},
     platform: "darwin",
@@ -409,11 +387,12 @@ test("macOS system proxy parser ignores unrelated scutil keys", () => {
   assert.equal(env.HTTP_PROXY, "http://127.0.0.1:7897");
   assert.equal(env.HTTPS_PROXY, undefined);
   assert.equal(env.ALL_PROXY, undefined);
-});
-test("provider environment cannot inherit or reintroduce runtime worker bypass and private activity selectors", () => {
+}],
+  ["provider environment cannot inherit or reintroduce runtime worker bypass and private activity selectors", () => {
   const result = buildAgentProcessEnv({ AGENTMESH_RUNTIME_WORKER: "1", AGENTMESH_CALL_ID: "explicit-internal-id" }, {
     platform: "linux", baseEnv: { PATH: "/bin", AGENTMESH_RUNTIME_WORKER: "1", AGENTMESH_ACTIVITY_AUTHORITY: "/private/authority", AGENTMESH_CALL_ID: "internal-id", AGENTMESH_RUNTIME_WORKER_ENTRYPOINT: "/internal/worker.js" },
   });
   assert.equal(result.PATH, "/bin");
   for (const key of ["AGENTMESH_RUNTIME_WORKER", "AGENTMESH_ACTIVITY_AUTHORITY", "AGENTMESH_CALL_ID", "AGENTMESH_RUNTIME_WORKER_ENTRYPOINT"]) assert.equal(result[key], undefined, key);
-});
+}],
+], { beforeEach: resetAgentProcessEnvCache }));

@@ -11,6 +11,7 @@ import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { scheduleConversationTasks } from "../packages/runtime/src/conversations/delegation.js";
 import { setupClosure, type Setup, waitForCondition, waitUntil, workPauseSurvivesConversationCycle } from "./helpers/session-decision-closure.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -31,9 +32,9 @@ const reviewPass = (): ConversationTurnResult => ({ ...success("review pass"), w
 const cancelled = (): ConversationTurnResult => ({ state: "cancelled", code: null, text: "", unspawned: false,
   startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
 
-test("work pause during an already paused conversation stays paused after conversation resume", () => setup(["A", "B"], workPauseSurvivesConversationCycle("conversation-first", { timedSuccess })));
-
-test("overlapping work and conversation pause keeps the work paused after conversation resume", () => setup(["A", "B"], async f => {
+test("conversation session decision closure round25 scenarios", groupedScenarios([
+  ["work pause during an already paused conversation stays paused after conversation resume", () => setup(["A", "B"], workPauseSurvivesConversationCycle("conversation-first", { timedSuccess }))],
+  ["overlapping work and conversation pause keeps the work paused after conversation resume", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   let releaseB!: () => void;
@@ -70,9 +71,8 @@ test("overlapping work and conversation pause keeps the work paused after conver
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: value.work![0].goal.id, action: "resume",
     expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
   await until(f, () => f.read().work![0].goal.state === "completed" && bCalls === 3, 40);
-}));
-
-test("a review added during work pause runs after work resume", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a review added during work pause runs after work resume", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2"];
   let aCalls = 0, cCalls = 0;
@@ -105,9 +105,8 @@ test("a review added during work pause runs after work resume", () => setup(["A"
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.accept", workItemId: value.work![0].goal.id,
     expectedWorkRevision: value.work![0].goal.revision, expectedResultRevision: value.work![0].resultRevision! }, randomUUID(), value.revision);
   assert.equal(f.read().work![0].goal.state, "completed");
-}));
-
-test("cancelling a review decision during work pause preserves the paused state", () => setup(["A", "B", "C"], async f => {
+})],
+  ["cancelling a review decision during work pause preserves the paused state", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2"];
   let aCalls = 0, cCalls = 0;
@@ -144,9 +143,8 @@ test("cancelling a review decision during work pause preserves the paused state"
   assert.equal(value.work![0].goal.state, "paused");
   assert.equal(cCalls, 1);
   assert.equal(aCalls, 2);
-}));
-
-test("cancelling a review with a pending supplement waits at four-of-eight", () => setup(["A", "B", "C"], async f => {
+})],
+  ["cancelling a review with a pending supplement waits at four-of-eight", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2"];
   let aCalls = 0, cCalls = 0;
@@ -181,9 +179,8 @@ test("cancelling a review with a pending supplement waits at four-of-eight", () 
   assert.equal(cCalls, 1);
   assert.equal(value.work![0].supplements![0].state, "pending");
   assert.equal(value.transport!.messages.find(message => message.id === supplement.messageId!)!.status, "queued");
-}));
-
-test("a waiting step with an intermediate result is counted for review admission", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a waiting step with an intermediate result is counted for review admission", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, bCalls = 0, cCalls = 0;
@@ -215,9 +212,8 @@ test("a waiting step with an intermediate result is counted for review admission
   assert.equal(cCalls, 0);
   assert.equal(supplement.messageId !== undefined, true);
   await f.drain(5);
-}));
-
-test("a parent step waiting on a child counts both executions for review admission", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a parent step waiting on a child counts both executions for review admission", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, bCalls = 0, cCalls = 0;
@@ -246,9 +242,8 @@ test("a parent step waiting on a child counts both executions for review admissi
   await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "work.review", workItemId: value.work![0].goal.id, taskId: "t1",
     expectedTaskRevision: t1.revision, reviewerParticipantId: c }, randomUUID(), value.revision), /WORK_BUDGET_EXHAUSTED/);
   assert.equal(cCalls, 0);
-}));
-
-test("a queued dependent task is not displaced by a resume continuation", () => setup(["A", "B"], async f => {
+})],
+  ["a queued dependent task is not displaced by a resume continuation", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0, aReviews = 0, bCalls = 0;
@@ -277,9 +272,8 @@ test("a queued dependent task is not displaced by a resume continuation", () => 
   value = f.read();
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.equal(value.work![0].tasks.find(task => task.id === "t5")!.state, "done");
-}));
-
-test("an interrupted step is not displaced by a resume continuation", () => setup(["A", "B"], async f => {
+})],
+  ["an interrupted step is not displaced by a resume continuation", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0, bCalls = 0;
@@ -313,9 +307,8 @@ test("an interrupted step is not displaced by a resume continuation", () => setu
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.equal(bCalls, 6);
   assert.equal(aCalls, 2);
-}));
-
-test("a cancelled ordinary closing releases its identity and consumes a pending supplement after resume", () => setup(["A", "B"], async f => {
+})],
+  ["a cancelled ordinary closing releases its identity and consumes a pending supplement after resume", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -353,9 +346,8 @@ test("a cancelled ordinary closing releases its identity and consumes a pending 
   await until(f, () => f.read().work![0].goal.state === "completed" && f.read().work![0].supplements![0].state === "consumed", 40);
   value = f.read();
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
-}));
-
-test("an exhausted paused work rejects a supplement and resumes to waiting_user", () => setup(["A", "B"], async f => {
+})],
+  ["an exhausted paused work rejects a supplement and resumes to waiting_user", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0;
@@ -394,9 +386,8 @@ test("an exhausted paused work rejects a supplement and resumes to waiting_user"
   value = f.read();
   assert.equal(value.work![0].goal.state, "waiting_user");
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
-}));
-
-test("a second work review cannot overtake an earlier work's queued coordinator message", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a second work review cannot overtake an earlier work's queued coordinator message", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, cCalls = 0, dCalls = 0, aReviewCalls = 0;
@@ -440,9 +431,8 @@ test("a second work review cannot overtake an earlier work's queued coordinator 
   assert.equal(firstWork.goal.state, "active");
   assert.equal(value.transport!.messages.some(message => message.workItemId === firstWorkId && message.internal && !message.taskId && message.status === "queued"), true);
   assert.equal(value.transport!.messages.some(message => message.workItemId === secondWork.goal.id && message.taskId === "s1" && message.reviewTask && message.status === "queued"), true);
-}));
-
-test("a running execution step does not block a review admitted during the run", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a running execution step does not block a review admitted during the run", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0, cCalls = 0, runningStarted = false;
@@ -473,9 +463,8 @@ test("a running execution step does not block a review admitted during the run",
   value = f.read();
   assert.equal(cCalls, 1);
   assert.equal(value.work![0].tasks.find(task => task.id === "t5")!.state, "done");
-}));
-
-test("a waiting work with a cancelled review does not block an independent coordinator message", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a waiting work with a cancelled review does not block an independent coordinator message", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, cCalls = 0;
@@ -509,9 +498,8 @@ test("a waiting work with a cancelled review does not block an independent coord
   await until(f, () => (f.read().turns ?? []).some(turn => turn.messageId === independent.messageId && turn.state === "succeeded"), 30);
   assert.equal(f.read().work![0].goal.state, "waiting_user");
   assert.equal(cCalls, 1);
-}));
-
-test("paused work queued step does not block an independent member message", () => setup(["A", "B"], async f => {
+})],
+  ["paused work queued step does not block an independent member message", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2"];
   let aCalls = 0, bCalls = 0, bIndependent = 0;
@@ -540,4 +528,5 @@ test("paused work queued step does not block an independent member message", () 
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: value.work![0].goal.id, action: "resume",
     expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
   await until(f, () => f.read().work![0].goal.state === "completed" && bCalls === 2, 35);
-}));
+})],
+]));

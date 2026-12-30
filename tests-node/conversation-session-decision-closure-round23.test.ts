@@ -11,6 +11,7 @@ import { ConversationClient } from "../packages/sdk/src/client.js";
 import { createLegacyConversation } from "./helpers/legacy-conversation.js";
 import { scheduleConversationTasks } from "../packages/runtime/src/conversations/delegation.js";
 import { preassignedReviewAdmissionBody, setupClosure, type Setup, waitForCondition, waitUntil } from "./helpers/session-decision-closure.js";
+import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const profile = { toolId: "codex-cli", model: "test", reasoningEffort: "none" };
 const success = (text: string, actions: any[] = []): ConversationTurnResult => ({ state: "succeeded", code: null, text,
@@ -31,7 +32,8 @@ const reviewPass = (): ConversationTurnResult => ({ ...success("review pass"), w
 const cancelled = (): ConversationTurnResult => ({ state: "cancelled", code: null, text: "", unspawned: false,
   startedAt: new Date().toISOString(), endedAt: new Date().toISOString() });
 
-test("handoff with a queued step does not create a coordinator continuation before the tail closing", () => setup(["A", "B", "D"], async f => {
+test("conversation session decision closure round23 scenarios", groupedScenarios([
+  ["handoff with a queued step does not create a coordinator continuation before the tail closing", () => setup(["A", "B", "D"], async f => {
   const [a, b, d] = f.ids;
   let aCalls = 0, bCalls = 0, dCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -59,9 +61,8 @@ test("handoff with a queued step does not create a coordinator continuation befo
     return bCalls === 2 && work.goal.state === "completed" && ["t1", "t2"].every(id => work.tasks.find(task => task.id === id)?.state === "done");
   }, 50);
   assert.equal(dCalls, 1);
-}));
-
-test("resuming a paused conversation with a queued step promotes a valid tail closing", () => setup(["A", "B"], async f => {
+})],
+  ["resuming a paused conversation with a queued step promotes a valid tail closing", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -88,9 +89,8 @@ test("resuming a paused conversation with a queued step promotes a valid tail cl
   value = f.read();
   assert.equal(bCalls, 2);
   assert.equal(aCalls, 2);
-}));
-
-test("supplement source preflight failure after handoff settles delivery and waiting gate", () => setup(["A", "B"], async f => {
+})],
+  ["supplement source preflight failure after handoff settles delivery and waiting gate", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -125,9 +125,8 @@ test("supplement source preflight failure after handoff settles delivery and wai
   const source = value.transport!.messages.find(message => message.id === supplement.messageId!)!;
   assert.equal(source.status, "failed");
   assert.equal(source.attempts?.at(-1)?.code, "HISTORY_SCOPE_DENIED");
-}));
-
-test("a review that completes while a waiting step remains converges the goal to waiting_user", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a review that completes while a waiting step remains converges the goal to waiting_user", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   let aCalls = 0, bCalls = 0, cCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -156,9 +155,8 @@ test("a review that completes while a waiting step remains converges the goal to
   assert.equal(value.work![0].goal.state, "waiting_user");
   assert.equal(value.work![0].tasks.find(task => task.id === "t2")!.state, "waiting_user");
   assert.equal(bCalls, 2);
-}));
-
-test("a resumed continuation with only waiting steps converges the goal to waiting_user", () => setup(["A", "B"], async f => {
+})],
+  ["a resumed continuation with only waiting steps converges the goal to waiting_user", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   let aCalls = 0, bCalls = 0;
   f.setRun(async ({ turn }) => {
@@ -181,11 +179,9 @@ test("a resumed continuation with only waiting steps converges the goal to waiti
   assert.equal(value.work![0].goal.state, "waiting_user");
   assert.equal(value.work![0].tasks.find(task => task.id === "t2")!.state, "waiting_user");
   assert.equal(bCalls, 2);
-}));
-
-test("a preassigned review is counted before its dispatch message exists", () => setup(["A", "B", "C", "D"], preassignedReviewAdmissionBody("in_review", { timedSuccess, reviewPass }, 40)));
-
-test("a queued review after pause and resume does not get displaced by a continuation", () => setup(["A", "B", "C", "D"], async f => {
+})],
+  ["a preassigned review is counted before its dispatch message exists", () => setup(["A", "B", "C", "D"], preassignedReviewAdmissionBody("in_review", { timedSuccess, reviewPass }, 40))],
+  ["a queued review after pause and resume does not get displaced by a continuation", () => setup(["A", "B", "C", "D"], async f => {
   const [a, b, c, d] = f.ids;
   const taskIds = ["t1", "t2", "t3"];
   let aCalls = 0, cCalls = 0, dCalls = 0;
@@ -230,9 +226,8 @@ test("a queued review after pause and resume does not get displaced by a continu
   await f.answer(dMessage, d, "replace");
   await until(f, () => f.read().work![0].goal.state === "ready_for_user" && dCalls === 2 && f.read().work![0].goal.budget.chargedCalls === 8, 40);
   assert.equal(f.read().work![0].tasks.find(task => task.id === "t2")!.state, "done");
-}));
-
-test("a second supplement waits for the pending supplement decision instead of exhausting budget", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a second supplement waits for the pending supplement decision instead of exhausting budget", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, cCalls = 0;
@@ -273,9 +268,8 @@ test("a second supplement waits for the pending supplement decision instead of e
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.equal(value.transport!.messages.find(message => message.id === first.messageId!)!.status, "succeeded");
   assert.notEqual(value.transport!.messages.find(message => message.id === second.messageId!)!.status, "queued");
-}));
-
-test("a cancelled retired closing restores its snapshot before pausing", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a cancelled retired closing restores its snapshot before pausing", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0, cCalls = 0;
@@ -313,9 +307,8 @@ test("a cancelled retired closing restores its snapshot before pausing", () => s
   await until(f, () => f.read().work![0].goal.state === "completed", 80);
   assert.equal(f.read().work![0].goal.budget.chargedCalls, 8);
   assert.equal(cCalls, 0);
-}));
-
-test("a cancelled retired closing after work pause restores its snapshot", () => setup(["A", "B", "C"], async f => {
+})],
+  ["a cancelled retired closing after work pause restores its snapshot", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0, cCalls = 0;
@@ -357,9 +350,8 @@ test("a cancelled retired closing after work pause restores its snapshot", () =>
   await until(f, () => f.read().work![0].goal.state === "completed", 80);
   assert.equal(f.read().work![0].goal.budget.chargedCalls, 8);
   assert.equal(cCalls, 0);
-}));
-
-test("work-level pause preserves an exhausted ready result across supplements", () => setup(["A", "B"], async f => {
+})],
+  ["work-level pause preserves an exhausted ready result across supplements", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5", "t6"];
   let aCalls = 0;
@@ -394,9 +386,8 @@ test("work-level pause preserves an exhausted ready result across supplements", 
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.accept", workItemId: value.work![0].goal.id,
     expectedWorkRevision: value.work![0].goal.revision, expectedResultRevision: value.work![0].resultRevision! }, randomUUID(), value.revision);
   assert.equal(f.read().work![0].goal.state, "completed");
-}));
-
-test("work-level pause and withdrawal restores a seven-of-eight ready result without another call", () => setup(["A", "B"], async f => {
+})],
+  ["work-level pause and withdrawal restores a seven-of-eight ready result without another call", () => setup(["A", "B"], async f => {
   const [a, b] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4", "t5"];
   let aCalls = 0;
@@ -428,9 +419,8 @@ test("work-level pause and withdrawal restores a seven-of-eight ready result wit
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.accept", workItemId: value.work![0].goal.id,
     expectedWorkRevision: value.work![0].goal.revision, expectedResultRevision: value.work![0].resultRevision! }, randomUUID(), value.revision);
   assert.equal(f.read().work![0].goal.state, "completed");
-}));
-
-test("answering a queued review replacement then supplement replacement stays within budget", () => setup(["A", "B", "C"], async f => {
+})],
+  ["answering a queued review replacement then supplement replacement stays within budget", () => setup(["A", "B", "C"], async f => {
   const [a, b, c] = f.ids;
   const taskIds = ["t1", "t2", "t3", "t4"];
   let aCalls = 0, cCalls = 0;
@@ -472,4 +462,5 @@ test("answering a queued review replacement then supplement replacement stays wi
   assert.equal(value.work![0].goal.budget.chargedCalls, 8);
   assert.equal(cCalls, 2);
   assert.equal(value.work![0].tasks.find(task => task.id === "t1")!.state, "done");
-}));
+})],
+]));
