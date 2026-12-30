@@ -12,6 +12,14 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.9",
+    items: [
+      { tag: "新增", text: "Run 同一节点多 Agent 审查支持只读并行执行，写 lane 保持独占串行，旧运行保持串行兼容" },
+      { tag: "优化", text: "只读 lane 启动前复验 provider 只读参数，产物与日志在全部 lane 完成后统一发布" },
+      { tag: "优化", text: "执行许可区分读写并独立记录等待耗时，运行详情显示只读并行/独占写入与许可等待" },
+    ],
+  },
+  {
     version: "2.1.8",
     items: [
       { tag: "新增", text: "新增 agentmesh attachments import 导入短期附件句柄，call / run create 支持 --attachment 传递原图与文件" },
