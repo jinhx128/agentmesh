@@ -10,10 +10,11 @@ export function assertDelegationWaitGraph(value: Conversation): void {
   const messages = value.transport?.messages ?? [], byId = new Map(messages.map(m => [m.id, m]));
   const rootOf = (message: typeof messages[number]) => message.executionId ? value.executions?.find(e => e.id === message.executionId)?.rootMessageId ?? message.id : message.id;
   const pending = messages.filter(m => !m.senderParticipantId && ["queued", "running", "unknown", "needs_user_choice"].includes(m.status)
-    && canDispatchMessage(value, m));
+    && canDispatchMessage(value, m)
+    && !(m.executionId && value.executions?.find(e => e.id === m.executionId)?.state === "paused"));
   const holders = coordinatedQueueHolders(value).filter(holder => canDispatchMessage(value, holder.root));
   const operations = pending.flatMap(m => queueRecipients(value, m).filter(id => !m.deliveries?.some(d => d.participantId === id && ["succeeded", "failed", "cancelled"].includes(d.state))).map(id => ({ root: rootOf(m), member: id, position: queueSequence(value, m), scheduled: m.dispatchOrder !== undefined })));
-  for (const e of value.executions ?? []) if (!["completed", "failed", "cancelled"].includes(e.state)) {
+  for (const e of value.executions ?? []) if (!["completed", "failed", "cancelled", "paused"].includes(e.state)) {
     const root = byId.get(e.rootMessageId);
     if (!root || !canDispatchMessage(value, root)) continue;
     for (const d of e.delegations) if (!["done", "failed", "cancelled"].includes(d.state)) {

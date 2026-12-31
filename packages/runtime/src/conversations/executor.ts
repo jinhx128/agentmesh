@@ -7,13 +7,13 @@ import { invocationProcessGroupGone } from "../invocations/process.js";
 import type { createConversationApi } from "./api.js";
 import type { conversationContext } from "./context.js";
 import { conversationContext as buildContext, delegationContextScope, supersededContextIds, visibleConversationMessages } from "./context.js";
-import { freezeConversationTurn, assertParticipantIdle, settleConversationControl } from "./lifecycle.js";
+import { freezeConversationTurn, assertParticipantIdle, settleConversationControl, unfreezeResolvedUnknownQueue } from "./lifecycle.js";
 import { randomUUID } from "node:crypto";
 import { ConversationIntentDispatch, type ConversationIntentClassifierLike } from "./intent-dispatch.js";
 import { accountWorkTurn, prepareWorkMessage, retiredClosingMessage, settleExhaustedWorkBudget, settleWorkTurn, workBudgetExhausted } from "./work-state.js";
 import { rollbackSupplementGates, workTerminal } from "./work-status.js";
 import { deliveryStatus, isMemberQueueHead } from "./member-queue.js";
-import { manuallyClosedTurn } from "./primary-idle.js";
+import { manuallyClosedMessage, manuallyClosedTurn } from "./primary-idle.js";
 import { applyConversationWorkActions, assertConversationTaskTurn, recordTaskFailure, recordTaskFailureByMessage, scheduleConversationTasks, settleConversationTask } from "./delegation.js";
 import { messageExecution, prepareMessageExecution, scheduleMessageExecutions, settleMessageExecution, rejectMessageExecutionActions, failMessageExecutionStep } from "./message-executions.js";
 import { settleExecutionCall } from "./execution-budget.js";
@@ -41,6 +41,10 @@ export interface ConversationTurnResult { state: "succeeded" | "failed" | "cance
   nativeTurnId?: string; historyRecoveryId?: string; historyFallback?: "rebuild"; historyRecoveryApplied?: boolean;
 }
 export interface ConversationTurnRunner { reconcile?(): Promise<void>; run(input: { conversation: Conversation; turn: ConversationTurn; context: ReturnType<typeof conversationContext>; signal: AbortSignal }): Promise<ConversationTurnResult> }
+function hasExecutorUnknown(value: Conversation): boolean {
+  return !!value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn))
+    || !!value.transport?.messages.some(message => message.status === "unknown" && !manuallyClosedMessage(value, message));
+}
 export class ConversationExecutor {
   private readonly active = new Map<string, { participant: string; controller: AbortController; promise: Promise<void> }>();
   private readonly unresolved = new Set<string>();
@@ -55,7 +59,7 @@ export class ConversationExecutor {
     if (this.starting) return this.starting;
     if (this.timer) return Promise.resolve();
     const operation = this.api.snapshot().then(values => {
-      for (const value of values) if (value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn)) || value.transport?.messages.some(message => message.status === "unknown")) this.unresolved.add(`${value.workspaceId}:${value.id}`);
+      for (const value of values) if (hasExecutorUnknown(value)) this.unresolved.add(`${value.workspaceId}:${value.id}`);
       if (!this.closed) this.timer = setInterval(() => { void this.tick().catch(() => {}); }, 200);
     }).finally(() => { this.starting = undefined; });
     this.starting = operation; return operation;
@@ -69,7 +73,7 @@ export class ConversationExecutor {
     if (this.closed) return;
     await this.runner.reconcile?.().catch(() => {});
     let all = await this.api.snapshot(); if (!all.length) return;
-    for (const value of all) if (!value.turns?.some(t => t.state === "unknown" && !manuallyClosedTurn(value, t)) && !value.transport?.messages.some(m => m.status === "unknown")) this.unresolved.delete(`${value.workspaceId}:${value.id}`);
+    for (const value of all) if (!hasExecutorUnknown(value)) this.unresolved.delete(`${value.workspaceId}:${value.id}`);
     for (const value of all) if (scheduleConversationTasks(value)) await this.api.update(value.workspaceId, value.id, current => scheduleConversationTasks(current), "work.scheduled");
     for (const value of all) if (scheduleMessageExecutions(value)) await this.api.update(value.workspaceId, value.id, current => scheduleMessageExecutions(current), "execution.scheduled");
     all = await this.api.snapshot();
@@ -172,7 +176,7 @@ export class ConversationExecutor {
           const failedSupplementSource = !!failedWork?.supplements?.some(supplement => supplement.messageId === source.id);
           const failedOrigin = !!failedWork && failedWork.authority.originMessageId === source.id;
           if (source.workItemId && !source.taskId && !source.senderParticipantId && (source.internal || failedSupplementSource || failedOrigin)) source.effectiveParticipantIds = [participantId];
-          source.status = deliveryStatus(source);
+          source.status = deliveryStatus(source, value);
           if (!source.executionId && !source.workItemId && ["failed", "cancelled"].includes(source.status)) consumeDispatchGrant(value, source.id);
           if (failedWork && !source.taskId && !source.senderParticipantId && (source.internal || failedSupplementSource || failedOrigin) && code !== "WORK_BUDGET_EXHAUSTED") {
             const work = failedWork;
@@ -235,7 +239,7 @@ export class ConversationExecutor {
         if (!message || !attempt || turn.state !== "unknown" || manuallyClosedTurn(current, turn)) continue;
         turn.state = "failed"; attempt.state = "failed"; attempt.code = "RESULT_UNCONFIRMED"; attempt.endedAt = new Date().toISOString();
         if (delivery) delivery.state = "failed";
-        message.status = deliveryStatus(message);
+        message.status = deliveryStatus(message, current);
         if (turn.executionId) {
           const execution = current.executions?.find(item => item.id === turn.executionId);
           if (execution) settleExecutionCall(execution, turn, attempt.unspawned !== true);
@@ -246,6 +250,9 @@ export class ConversationExecutor {
           if (task && task.revision === turn.taskRevision) recordTaskFailure(current, turn, "RESULT_UNCONFIRMED");
         }
       }
+      // Unknown results freeze an active queue until reconciled; a settled unconfirmed result
+      // still requires an explicit manual close before ordinary dispatch may continue.
+      unfreezeResolvedUnknownQueue(current);
     }, "turn.unknown_settled", {});
   }
 
@@ -312,7 +319,7 @@ export class ConversationExecutor {
         if (current) {
           // Stop before ordinary failure settlement: siblings and receipts stay intact and this
           // delivery waits for a durable choice in the UI.
-          message.status = deliveryStatus(message);
+          message.status = deliveryStatus(message, value);
           if (work && turn.taskId) {
             const task = work.tasks.find(item => item.id === turn.taskId);
             if (task && task.revision === turn.taskRevision) task.state = turn.reviewTask ? "in_review" : "ready";
@@ -336,7 +343,7 @@ export class ConversationExecutor {
           // The review retired this closing; its late safe failure must not leave a stale choice,
           // but a pending work or conversation control still settles.
           if (state === "failed") work.reviewSnapshots = work.reviewSnapshots?.filter(item => item.closingMessageId !== turn.messageId);
-          message.status = deliveryStatus(message);
+          message.status = deliveryStatus(message, value);
           settleWorkTurn(value, turn, state, null, result.workOutput, false);
           const deleting = value.pendingControl?.kind === "delete";
           settleConversationControl(value);
@@ -428,7 +435,7 @@ export class ConversationExecutor {
         if (state === "cancelled") settleConversationTask(value, turn, state, outputMessageId, result.workOutput, attempt.code);
         else recordTaskFailure(value, turn, attempt.code);
       }
-      message.status = deliveryStatus(message);
+      message.status = deliveryStatus(message, value);
       if (message.status === "unknown") { value.transport!.queue.frozen = true; value.transport!.queue.reason = "user"; }
       settleWorkTurn(value, turn, state, outputMessageId, result.workOutput, !!result.toolResults, Boolean(result.startedAt));
       if (turn.executionId) {
@@ -440,7 +447,7 @@ export class ConversationExecutor {
           state = "failed";
           turn.state = delivery.state = attempt.state = state;
           attempt.code = error instanceof Error ? error.message.slice(0, 80) : "EXECUTION_ACTION_INVALID";
-          message.status = deliveryStatus(message); rejectMessageExecutionActions(value, turn, attempt.code!, outputMessageId);
+          message.status = deliveryStatus(message, value); rejectMessageExecutionActions(value, turn, attempt.code!, outputMessageId);
         }
       }
       if (state === 'succeeded' && result.toolResults && turn.workItemId) {
@@ -488,7 +495,7 @@ export class ConversationExecutor {
       const turns = values.filter(value => value.workspaceId === workspace.id).flatMap(value => (value.turns ?? []).filter(t => !manuallyClosedTurn(value, t)));
       return { path: workspace.path, activeCalls: turns.filter(turn => ["starting", "running"].includes(turn.state)).length, unknownCalls: turns.filter(turn => turn.state === "unknown").length };
     }).filter(item => item.activeCalls || item.unknownCalls);
-    const uncommitted = [...this.unresolved].filter(key => !values.some(value => `${value.workspaceId}:${value.id}` === key && value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn)))).length;
+    const uncommitted = [...this.unresolved].filter(key => !values.some(value => `${value.workspaceId}:${value.id}` === key && hasExecutorUnknown(value))).length;
     return { workspaces: items, activeCalls: items.reduce((total, item) => total + item.activeCalls, 0), unknownCalls: items.reduce((total, item) => total + item.unknownCalls, 0) + uncommitted };
   }
   async idle(): Promise<void> { await this.intents?.idle(); await Promise.allSettled([...this.active.values()].map(active => active.promise)); }
@@ -499,7 +506,7 @@ export class ConversationExecutor {
     await this.intents?.stop();
     await this.idle();
     const values = await this.api.snapshot();
-    for (const value of values) if (!value.turns?.some(t => t.state === "unknown" && !manuallyClosedTurn(value, t)) && !value.transport?.messages.some(m => m.status === "unknown")) this.unresolved.delete(`${value.workspaceId}:${value.id}`);
-    if (this.unresolved.size || values.some(value => value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn)))) { this.closed = false; if (wasRunning) void this.start().catch(() => {}); throw new Error("WAITING_RECONCILE"); }
+    for (const value of values) if (!hasExecutorUnknown(value)) this.unresolved.delete(`${value.workspaceId}:${value.id}`);
+    if (this.unresolved.size || values.some(value => hasExecutorUnknown(value))) { this.closed = false; if (wasRunning) void this.start().catch(() => {}); throw new Error("WAITING_RECONCILE"); }
   }
 }

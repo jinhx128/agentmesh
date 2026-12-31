@@ -188,3 +188,20 @@ test("a coordinator-only retry runs as a normal coordinated turn instead of clos
   assert.match(prompt.text, /Retry the linked original request/);
   assert.doesNotMatch(prompt.text, /coordinationSummary/);
 });
+
+test("a member-failure coordinated retry can redelegate instead of closing", () => {
+  const value = conversation({
+    executions: [
+      execution({ id: "prior", rootMessageId: "failed-root", delegations: [{ id: "d", ownerParticipantId: "child", state: "failed", dependsOn: [] }], closingMessageId: null, resultMessageId: null, state: "failed" }),
+      execution({ id: "retry", rootMessageId: "retry-root", delegations: [], closingMessageId: null, resultMessageId: null, state: "completed" }),
+    ],
+  });
+  value.transport.messages.push(
+    { id: "failed-root", sequence: 0, text: "原请求", status: "failed", addressedParticipantIds: ["lead", "child"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "lead" } },
+    { id: "retry-root", sequence: 4, text: "请本轮协调成员重试未完成的分工，沿用已完成的结果。", status: "succeeded", addressedParticipantIds: ["lead", "child"], effectiveParticipantIds: ["lead"], retryOfExecutionId: "prior", inputMessageIds: ["failed-root"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "lead" } },
+  );
+  const prompt = buildConversationPrompt(value, turn({ messageId: "retry-root", executionId: "retry" }), context("retry-root", { messages: [{ id: "failed-root", sequence: 1, text: "原请求" }, { id: "retry-root", sequence: 4, text: "请本轮协调成员重试未完成的分工，沿用已完成的结果。" }] }));
+  assert.match(prompt.text, /Delegation actions:/);
+  assert.match(prompt.text, /coordinating an explicit retry/);
+  assert.doesNotMatch(prompt.text, /coordinationSummary/);
+});

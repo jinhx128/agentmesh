@@ -1,4 +1,9 @@
-import { contextLevelOrDefault, type ContextLevel } from "@agentmesh/core";
+import {
+  MAX_INVOCATION_TIMEOUT_SECONDS,
+  MIN_INVOCATION_TIMEOUT_SECONDS,
+  contextLevelOrDefault,
+  type ContextLevel,
+} from "@agentmesh/core";
 import { listAgents as listSdkAgents } from "@agentmesh/sdk";
 import {
   createAgentRegistrationAsync,
@@ -22,6 +27,7 @@ export interface StudioAgentSummary {
   env: string[];
   model?: string;
   reasoning_effort?: string;
+  timeout_seconds?: number;
   context_level?: ContextLevel;
   source_layer?: string;
   source_path?: string;
@@ -60,7 +66,7 @@ export interface StudioAgentUpdateRequest {
   model: string;
   label?: string;
   reasoning_effort?: string;
-  timeout_seconds?: number;
+  timeout_seconds?: number | null;
   context_level?: ContextLevel;
   command?: string;
   args?: string[];
@@ -211,6 +217,18 @@ export function readStudioAgentLifecycleOperation(operationId: string): StudioAg
   return operations.get(operationId);
 }
 
+function validateAgentTimeout(value: number): void {
+  if (
+    !Number.isInteger(value) ||
+    value < MIN_INVOCATION_TIMEOUT_SECONDS ||
+    value > MAX_INVOCATION_TIMEOUT_SECONDS
+  ) {
+    throw new Error(
+      `timeout_seconds must be between ${MIN_INVOCATION_TIMEOUT_SECONDS} and ${MAX_INVOCATION_TIMEOUT_SECONDS}`,
+    );
+  }
+}
+
 export function studioAgentLifecycleCommand(
   request: StudioAgentLifecycleRequest,
   options: StudioAgentLifecycleOptions = {},
@@ -237,9 +255,7 @@ export function studioAgentLifecycleCommand(
       command.push("--reasoning-effort", safeToken(create.reasoning_effort, "reasoning_effort"));
     }
     if (create.timeout_seconds !== undefined) {
-      if (!Number.isInteger(create.timeout_seconds) || create.timeout_seconds <= 0) {
-        throw new Error("timeout_seconds must be a positive integer");
-      }
+      validateAgentTimeout(create.timeout_seconds);
       command.push("--timeout-seconds", String(create.timeout_seconds));
     }
     if (create.context_level !== undefined) {
@@ -277,10 +293,10 @@ export function studioAgentLifecycleCommand(
     if (update.reasoning_effort) {
       command.push("--reasoning-effort", safeToken(update.reasoning_effort, "reasoning_effort"));
     }
-    if (update.timeout_seconds !== undefined) {
-      if (!Number.isInteger(update.timeout_seconds) || update.timeout_seconds <= 0) {
-        throw new Error("timeout_seconds must be a positive integer");
-      }
+    if (update.timeout_seconds === null) {
+      command.push("--clear-timeout-seconds");
+    } else if (update.timeout_seconds !== undefined) {
+      validateAgentTimeout(update.timeout_seconds);
       command.push("--timeout-seconds", String(update.timeout_seconds));
     }
     if (update.context_level !== undefined) {
@@ -447,6 +463,7 @@ function studioAgentSummary(value: unknown): StudioAgentSummary | undefined {
     env: stringArray(value.env),
     ...(stringValue(value.model) ? { model: stringValue(value.model) } : {}),
     ...(stringValue(value.reasoning_effort) ? { reasoning_effort: stringValue(value.reasoning_effort) } : {}),
+    ...(typeof value.timeout_seconds === "number" && Number.isInteger(value.timeout_seconds) ? { timeout_seconds: value.timeout_seconds } : {}),
     context_level: contextLevelOrDefault(value.context_level),
     ...(stringValue(value.source_layer) ? { source_layer: stringValue(value.source_layer) } : {}),
     ...(stringValue(value.source_path) ? { source_path: stringValue(value.source_path) } : {}),

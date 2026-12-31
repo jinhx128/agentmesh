@@ -873,9 +873,10 @@
 .workspace-running::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--studio-n-5);animation:workspace-running-pulse 1.4s ease-in-out infinite}
 @keyframes workspace-running-pulse{0%,100%{opacity:.35}50%{opacity:1}}
 @media (prefers-reduced-motion: reduce){.workspace-running::before{animation:none;opacity:.65}}
-.workspace-conversation-row>.workspace-running{position:absolute;right:11px;top:50%;transform:translateY(-50%);pointer-events:none}
+.workspace-conversation-row>.workspace-running{position:absolute;right:13px;top:50%;transform:translateY(-50%);pointer-events:none;width:8px;height:8px}
+.workspace-conversation-row>.workspace-running::before{width:5px;height:5px}
 .workspace-conversation-link>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.workspace-conversation-row>.workspace-unread-dot{position:absolute;right:14px;top:50%;transform:translateY(-50%);pointer-events:none}
+.workspace-conversation-row>.workspace-unread-dot{position:absolute;right:15px;top:50%;transform:translateY(-50%);pointer-events:none;width:5px;height:5px}
 .workspace-group-toggle .workspace-unread-dot{margin-left:auto}
 .workspace-group-toggle .workspace-unread-dot + small{margin-left:8px}
 /* A member is waiting for a confirmation in this conversation. */
@@ -1555,7 +1556,6 @@
 
 /* Shared settings body layout: flat sections with clean cards, matching General. */
 .settings-body-page { display: flex; flex-direction: column; gap: 20px; width: 100%; max-width: 1080px; min-width: 0; }
-.settings-body-page.settings-advanced-page { max-width: 1080px; }
 .settings-panel-meta { font-size: var(--studio-fs-sm); font-weight: 600; color: var(--studio-n-6); }
 .settings-section-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .settings-tabs-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -1571,7 +1571,6 @@
 .settings-form-card > .general-setting-row { padding: 16px 20px; border-top: 1px solid var(--studio-n-2); }
 .settings-actions-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .settings-actions-path { min-width: 0; overflow-wrap: anywhere; }
-.settings-advanced-page .settings-section-toolbar { padding: 2px 0; }
 .settings-summary-line { padding-left: 2px; color: var(--studio-n-6); font-size: var(--studio-fs-sm); font-weight: 600; }
 .settings-resource-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .settings-resource-list { overflow: hidden; border: 1px solid var(--studio-n-2); border-radius: var(--studio-radius-panel); background: #fff; box-shadow: 0 1px 2px color-mix(in srgb, var(--studio-n-9) 3%, transparent); }

@@ -9,7 +9,7 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   const [operation, ...rest] = args;
   const flags: Record<string, string[]> = { upload: ["--file", "--workspace-id", "--permissions-file", "--request-id", "--mime-type"], probe: ["--file"], capability: ["--file"], create: ["--file", "--request-id"], list: ["--workspace-id"], show: ["--workspace-id"], status: ["--workspace-id"], command: ["--file", "--workspace-id", "--request-id", "--expected-revision"], invite: ["--file", "--workspace-id", "--request-id", "--expected-revision"],
     send: ["--workspace-id", "--text", "--request-id", "--participant-id", "--coordinator-id", "--expected-primary-revision", "--intent", "--plan-only"], events: ["--workspace-id", "--after", "--limit", "--follow"],
-    pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision"],
+    pause: ["--workspace-id", "--request-id", "--expected-revision"], resume: ["--workspace-id", "--request-id", "--expected-revision", "--root-message-id", "--queue-only"],
     execution: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--execution-revision", "--action", "--add-calls", "--add-duration-ms", "--add-calls-target"],
     close: ["--workspace-id", "--request-id", "--expected-revision", "--execution-id", "--work-item-id", "--request-revision"],
     delete: ["--workspace-id", "--request-id", "--expected-revision"] };
@@ -19,9 +19,9 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   for (let i = 0; i < rest.length; i++) {
     if (!rest[i].startsWith("--")) continue;
     const option = rest[i];
-    if (seen.has(option) && !(operation === "send" && option === "--participant-id") || option !== "--json" && !flags[operation]?.includes(option)) invalid = true;
+    if (seen.has(option) && !(operation === "send" && option === "--participant-id") && !(operation === "resume" && option === "--root-message-id") || option !== "--json" && !flags[operation]?.includes(option)) invalid = true;
     seen.add(option);
-    if (!["--json", "--follow", "--intent", "--plan-only"].includes(option) && (rest[++i] === undefined || rest[i].startsWith("--"))) invalid = true;
+    if (!["--json", "--follow", "--intent", "--plan-only", "--queue-only"].includes(option) && (rest[++i] === undefined || rest[i].startsWith("--"))) invalid = true;
   }
   if (invalid) {
     console.error("usage: agentmesh conversations create|list|show|send|events|pause|resume|delete|invite|command"); return 2;
@@ -36,6 +36,8 @@ export async function conversationsCommand(args: string[]): Promise<number> {
   }
   const revisionText = optionValue(rest, "--expected-revision"), revision = revisionText === undefined ? undefined : Number(revisionText);
   const selected = optionValues(rest, "--participant-id"), primaryText = optionValue(rest, "--expected-primary-revision"), primaryRevision = primaryText === undefined ? undefined : Number(primaryText);
+  const resumeRoots = operation === "resume" ? optionValues(rest, "--root-message-id") : [], resumeQueueOnly = operation === "resume" && rest.includes("--queue-only");
+  if (resumeRoots.length && resumeQueueOnly) { console.error("resume accepts either --root-message-id or --queue-only, not both"); return 2; }
   if (operation === "send" && (primaryRevision !== undefined && (!Number.isSafeInteger(primaryRevision) || primaryRevision < 0) || selected.length > 1 && primaryRevision === undefined)) {
     console.error("请先查看会话的主成员和协调设置，再提供 --expected-primary-revision <revision>。"); return 2;
   }
@@ -81,7 +83,9 @@ export async function conversationsCommand(args: string[]): Promise<number> {
       return 0;
     }
     result = await client.events(workspaceId!, conversationId, after, limit);
-  } else result = await client.command(workspaceId!, conversationId, { kind: operation as "pause" | "resume" | "delete" }, requestId, revision);
+  } else result = await client.command(workspaceId!, conversationId, operation === "resume"
+    ? { kind: "resume", ...(resumeQueueOnly ? { target: { kind: "queue" as const } } : resumeRoots.length ? { target: { kind: "roots" as const, rootMessageIds: resumeRoots } } : {}) }
+    : { kind: operation as "pause" | "delete" }, requestId, revision);
   console.log(JSON.stringify(result, null, rest.includes("--json") ? undefined : 2)); return 0;
 }
 

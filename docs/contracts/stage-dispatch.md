@@ -166,7 +166,7 @@ Default fanout visibility is isolated:
 - Agents do not see other agents' raw output during the same fanout stage.
 - Review, verify, plan, and decide fanout prompt snapshots are all written
   before worker invocation starts. New runs freeze `stage_lane_modes` and
-  `resolved_execution_policy.max_fanout_concurrency` (default `2`).
+  `resolved_execution_policy.max_fanout_concurrency` (range 1–10, default `3`).
 - Lanes whose configured adapter has a provider-enforced read-only profile
   (non-`full` context level, no bypass flags, no output-file argument) in
   review, plan, and decide run in shared batches

@@ -9,6 +9,7 @@ import { manuallyClosedMessage, manuallyClosedTurn } from "./primary-idle.js";
 import { createHistoryRecoveries } from "./history-recovery.js";
 import { grantMessageDispatch, revokeMessageDispatch } from "./dispatch-grants.js";
 import { pendingSessionDecisions } from "./session-decisions.js";
+import { resolveResumePlan } from "./resume-scope.js";
 
 type Message = NonNullable<Conversation["transport"]>["messages"][number];
 const active = (state: string) => ["starting", "running", "unknown"].includes(state);
@@ -125,10 +126,12 @@ function latestPublicRoot(value: Conversation): Message | undefined {
 /** Reconcile gates are errors, not permission to fall back to an earlier root. */
 function revisionWaiting(value: Conversation): boolean {
   if (value.historyRecoveries?.some(recovery => recovery.state === "blocked") || pendingSessionDecisions(value).length > 0) return true;
-  if (value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn))) return true;
+  if (value.turns?.some(turn => !manuallyClosedTurn(value, turn) && (turn.state === "unknown" || turn.failureCode === "RESULT_UNCONFIRMED"
+    || value.transport?.messages.find(message => message.id === turn.messageId)?.attempts?.some(attempt => attempt.id === turn.id
+      && (attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED"))))) return true;
   return (value.transport?.messages ?? []).some(message => !manuallyClosedMessage(value, message) && (message.status === "unknown"
     || message.classificationAttempts?.some(attempt => attempt.state === "unknown")
-    || message.deliveries?.some(delivery => delivery.state === "unknown") || message.attempts?.some(attempt => attempt.state === "unknown")));
+    || message.deliveries?.some(delivery => delivery.state === "unknown") || message.attempts?.some(attempt => attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED")));
 }
 
 function revisionsSafe(value: Conversation): boolean {
@@ -174,21 +177,21 @@ export function messageRevisionStatus(value: Conversation) {
     const message = value.transport?.messages.find(item => item.id === id);
     for (const delivery of message?.deliveries ?? []) if (delivery.outputMessageId) superseded.add(delivery.outputMessageId);
   }
-  const lastTurn = new Map<string, number>();
-  (value.turns ?? []).forEach((turn, index) => { if (turn.executionId) lastTurn.set(turn.executionId, index); });
-  const orderedAnchors = [
-    ...(value.executions ?? []).filter(execution => execution.state === "paused" && execution.suspendedState)
-      .sort((left, right) => (lastTurn.get(right.id) ?? -1) - (lastTurn.get(left.id) ?? -1)).map(execution => execution.rootMessageId),
-    ...(value.work ?? []).filter(work => work.goal.state === "paused" && work.authority.originMessageId).map(work => work.authority.originMessageId!),
-    ...(value.state === "paused" ? (value.transport?.messages ?? []).filter(message => !message.senderParticipantId && !message.internal
-      && !message.executionId && !message.workItemId && message.status === "queued").sort((left, right) => left.sequence - right.sequence).map(message => message.id) : []),
-  ];
-  const continueMessageId = revisionsSafe(value)
-    ? orderedAnchors.find(id => value.transport?.messages.some(message => message.id === id && !message.supersededBy)) ?? null : null;
+  const safe = revisionsSafe(value);
+  const plan = resolveResumePlan(value);
+  // Resume controls describe recoverable paused work, not whether a message may be edited.
+  // An active conversation with one paused execution and a queued continuation must still offer resume.
+  const resumeVisible = value.state !== "deleted" && !value.pendingControl
+    && !(value.state === "active" && value.transport?.queue.frozen === true);
+  const defaultRootIds = resumeVisible ? plan.defaultRootIds : [];
+  const continueMessageId = defaultRootIds[0] ?? null;
+  const queueMessageIds = resumeVisible && value.state === "paused" ? plan.queueMessageIds : [];
   const editableId = editableMessageId(value);
   return { supersededMessageIds: [...superseded], waitingMessageIds: (value.transport?.messages ?? [])
     .filter(message => message.status === "queued" && message.revisionOf && !message.supersededBy && !messageRevisionReady(value, message)).map(message => message.id),
-  editable: editableId ? { messageId: editableId, impact: revisionImpact(value, editableId)! } : null, continueMessageId };
+  editable: editableId ? { messageId: editableId, impact: revisionImpact(value, editableId)! } : null, continueMessageId,
+  resumeTargets: resumeVisible ? plan.targets.map(target => ({ ...target, isDefault: defaultRootIds.includes(target.rootMessageId) })) : [],
+  resumeQueue: { count: queueMessageIds.length, messageIds: queueMessageIds } };
 }
 /** Invalidate business state derived from a replaced request without deleting execution evidence. */
 export function invalidateRevisedRequestState(value: Conversation, scope: ReturnType<typeof requestScope>): void {

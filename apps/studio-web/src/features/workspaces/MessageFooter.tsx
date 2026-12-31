@@ -16,14 +16,16 @@ export function canChangeQueuedMessage(message: Message): boolean {
     && !message.classificationAttempts?.some(attempt => attempt.state === "unknown");
 }
 
-export function MessageFooter({ message, body, onRevise, onContinue, superseded, duration, disabled, onCommand }: {
+export function MessageFooter({ message, body, onRevise, onContinue, continueLabel = "继续", continueTitle, superseded, duration, disabled, onCommand }: {
   message: Message;
   duration?: number;
   body: string;
   revision?: number;
   disabled?: boolean;
   onRevise?: () => void;
-  onContinue?: () => void;
+  onContinue?: () => void | Promise<void>;
+  continueLabel?: string;
+  continueTitle?: string;
   superseded: boolean;
   onCommand: (command: ConversationCommand, revision?: number) => Promise<void>;
 }) {
@@ -40,7 +42,8 @@ export function MessageFooter({ message, body, onRevise, onContinue, superseded,
   const continueConversation = async () => {
     if (!onContinue || busy) return;
     setBusy(true);
-    try { await onCommand({ kind: "resume" }); }
+    try { await onContinue(); }
+    catch { showStudioError("未能继续会话", "继续目标可能已变化，请刷新后核对再试。"); }
     finally { setBusy(false); }
   };
   const sentAt = message.createdAt && new Date(message.createdAt);
@@ -48,7 +51,7 @@ export function MessageFooter({ message, body, onRevise, onContinue, superseded,
     {(body || onRevise || onContinue || sentAt) && <div className="timeline-message-tools">
       <div className="timeline-message-meta">
         {!!body && <MessageActionButton action={copied ? "copied" : "copy"} onClick={() => void copyBody()}/>}
-        {onContinue && <Button size="compact-xs" variant="subtle" disabled={disabled || busy} loading={busy} onClick={() => void continueConversation()}>继续</Button>}
+        {onContinue && <Button size="compact-xs" variant="subtle" title={continueTitle} disabled={disabled || busy} loading={busy} onClick={() => void continueConversation()}>{continueLabel}</Button>}
         {onRevise && <MessageActionButton action="edit" label="修改消息" disabled={disabled || busy} onClick={onRevise}/>}
         {sentAt && <time dateTime={message.createdAt} title={sentAt.toLocaleString("zh-CN")}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
         {duration !== undefined && <span className="round-duration" title="从发送到最后一条回复的总耗时">耗时 {formatDurationMs(duration)}</span>}

@@ -1,22 +1,26 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import test from "node:test";
 import { StudioDiscovery } from "../packages/app-server/src/discovery.js";
 
+async function readProbe(discovery: StudioDiscovery, marker: string): Promise<string[]> {
+  return await discovery.read("catalog", { cwd: marker }) as unknown as string[];
+}
+
 test("completed discovery releases its worker slot before the next sequential directory read", async t => {
   const workspace = mkdtempSync(path.join(tmpdir(), "studio-discovery-sequence-"));
   const entry = path.join(workspace, "reader.mjs");
   writeFileSync(entry, `import {parentPort,workerData} from 'node:worker_threads';
-parentPort.postMessage({ok:true,value:[workerData.input.workspace]});
+parentPort.postMessage({ok:true,value:[workerData.input.cwd]});
 setTimeout(()=>parentPort.close(),50);`);
   const discovery = new StudioDiscovery({ timeoutMs: 2000, maxWorkers: 1, workerUrl: pathToFileURL(entry) });
   t.after(() => { discovery.close(); rmSync(workspace, { recursive: true, force: true }); });
-  for (let i = 0; i < 8; i++) assert.deepEqual(await discovery.read("rooms", { workspace: `directory-${i}` }), [`directory-${i}`]);
+  for (let i = 0; i < 8; i++) assert.deepEqual(await readProbe(discovery, `directory-${i}`), [`directory-${i}`]);
 });
 
 for (const kind of ["runs", "calls"] as const) {
@@ -68,30 +72,30 @@ test("discovery bounds concurrent reads, coalesces refreshes and ignores timed-o
   const entry = path.join(workspace, "reader.mjs"), marker = path.join(workspace, "started");
   writeFileSync(entry, `import fs from 'node:fs';
 import { parentPort, workerData } from 'node:worker_threads';
-fs.appendFileSync(${JSON.stringify(marker)}, workerData.input.workspace + '\\n');
-if (workerData.input.workspace === 'slow') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
-parentPort.postMessage(workerData.input.workspace === 'denied' ? {ok:false,error:'EACCES: fixture access denied'} : {ok:true,value:[workerData.input.workspace]});
+fs.appendFileSync(${JSON.stringify(marker)}, workerData.input.cwd + '\\n');
+if (workerData.input.cwd === 'slow') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+parentPort.postMessage(workerData.input.cwd === 'denied' ? {ok:false,error:'EACCES: fixture access denied'} : {ok:true,value:[workerData.input.cwd]});
 parentPort.close();
 `);
   const discovery = new StudioDiscovery({ timeoutMs: 500, maxWorkers: 1, workerUrl: pathToFileURL(entry) });
   t.after(() => { discovery.close(); rmSync(workspace, { recursive: true, force: true }); });
-  const first = discovery.read("rooms", { workspace: "slow" });
-  const repeated = discovery.read("rooms", { workspace: "slow" });
+  const first = readProbe(discovery, "slow");
+  const repeated = readProbe(discovery, "slow");
   const timedOut = assert.rejects(first, /目录读取超时/);
   const repeatTimedOut = assert.rejects(repeated, /目录读取超时/);
-  await assert.rejects(discovery.read("rooms", { workspace: "another" }), /目录读取仍在等待/);
+  await assert.rejects(readProbe(discovery, "another"), /目录读取仍在等待/);
   await Promise.all([timedOut, repeatTimedOut]);
-  assert.equal((await import("node:fs")).readFileSync(marker, "utf8"), "slow\n");
+  assert.equal(readFileSync(marker, "utf8"), "slow\n");
   // terminate is asynchronous; the reader becomes reusable only after exit.
   let result: string[] | undefined;
   const deadline = Date.now() + 3000;
   while (!result && Date.now() < deadline) {
-    try { result = await discovery.read("rooms", { workspace: "healthy" }); }
+    try { result = await readProbe(discovery, "healthy"); }
     catch (error) { assert.match(String(error), /目录读取仍在等待/); await new Promise(resolve => setTimeout(resolve, 10)); }
   }
   assert.deepEqual(result, ["healthy"]);
   await new Promise(resolve => setTimeout(resolve, 30));
-  await assert.rejects(discovery.read("rooms", { workspace: "denied" }), /EACCES/);
+  await assert.rejects(readProbe(discovery, "denied"), /EACCES/);
 });
 
 test("closing discovery rejects reads immediately but drains a running CLI before acknowledging stop", async t => {
@@ -103,14 +107,14 @@ test("closing discovery rejects reads immediately but drains a running CLI befor
   writeFileSync(entry, `import { spawnSync } from 'node:child_process'; spawnSync(process.execPath, ['-e', ${JSON.stringify(cli)}]);`);
   const discovery = new StudioDiscovery({ timeoutMs: 60000, workerUrl: pathToFileURL(entry) });
   t.after(() => { discovery.close(); rmSync(workspace, { recursive: true, force: true }); });
-  const pending = discovery.read("rooms", { workspace });
+  const pending = readProbe(discovery, workspace);
   const rejected = assert.rejects(pending, /discovery is closed/);
   const deadline = Date.now() + 5000;
   while (!existsSync(started) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
   assert.ok(existsSync(started));
   const drained = discovery.close();
   await rejected;
-  await assert.rejects(discovery.read("rooms", { workspace }), /discovery is closed/);
+  await assert.rejects(readProbe(discovery, workspace), /discovery is closed/);
   await drained;
   assert.ok(existsSync(finished), "shutdown must wait for the synchronous CLI to finish");
 });

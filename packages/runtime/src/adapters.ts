@@ -10,6 +10,7 @@ import path from "node:path";
 import {
   AgentmeshConfig,
   ConfigSourceRef,
+  defaultUserConfigToml,
   loadConfig,
   loadConfigWithSources,
   parseAgentmeshToml,
@@ -90,6 +91,11 @@ export interface AgentRegistrationInput {
   label?: string;
   timeoutSeconds?: number;
   contextLevel?: ContextLevel;
+  promptFileArg?: string;
+  promptArg?: string;
+  outputFileArg?: string;
+  stdin?: boolean;
+  disabled?: boolean;
 }
 
 export interface AgentCallRuntimeTiming {
@@ -241,13 +247,18 @@ export function appendAgentRegistration(
     `model = ${tomlString(input.model)}`,
     `reasoning_effort = ${tomlString(input.reasoningEffort ?? "high")}`,
     ...(input.timeoutSeconds === undefined ? [] : [`timeout_seconds = ${input.timeoutSeconds}`]),
+    ...(input.promptFileArg === undefined ? [] : [`prompt_file_arg = ${tomlString(input.promptFileArg)}`]),
+    ...(input.promptArg === undefined ? [] : [`prompt_arg = ${tomlString(input.promptArg)}`]),
+    ...(input.outputFileArg === undefined ? [] : [`output_file_arg = ${tomlString(input.outputFileArg)}`]),
+    ...(input.stdin ? ["stdin = true"] : []),
+    ...(input.disabled ? ["disabled = true"] : []),
     `context_level = ${tomlString(input.contextLevel ?? "full")}`,
     'context_mode = "workspace-aware"',
     "",
   ];
   mkdirSync(path.dirname(configPath), { recursive: true });
   if (!existsSync(configPath)) {
-    writeFileSync(configPath, "schema_version = 1\n", { encoding: "utf-8" });
+    writeFileSync(configPath, defaultUserConfigToml(), { encoding: "utf-8" });
   }
   appendFileSync(configPath, lines.join("\n"), { encoding: "utf-8" });
 }

@@ -1,6 +1,7 @@
 import type { ConversationCommand, ConversationView, ConversationTimelinePage, Receipt } from "@agentmesh/sdk";
 import { StudioApiError, type StudioApiClient } from "../../api/client.js";
 import { shouldAutoResumeOnOpen } from "./model.js";
+import { replyRows } from "./reply-rounds.js";
 
 export type ConversationMessagePage = ConversationTimelinePage;
 
@@ -30,6 +31,50 @@ export function errorAfterRuntimeRecovery(error: string | undefined): string | u
 }
 
 
+/** Whether a conflicting control response already shows the requested outcome. */
+export function conversationControlSettled(view: ConversationView, command: ConversationCommand, before?: ConversationView): boolean {
+  if (command.kind === "pause") return view.state === "paused" || view.pendingControl?.kind === "pause";
+  if (command.kind !== "resume") return false;
+  if (view.state !== "active" || view.pendingControl || view.transport?.queue.frozen) return false;
+  const targets = view.messageRevisionStatus?.resumeTargets;
+  if (command.target?.kind === "roots") {
+    return command.target.rootMessageIds.every(id => targets?.some(target => target.rootMessageId === id && target.executionIds.length === 0 && target.workItemIds.length === 0));
+  }
+  if (command.target === undefined || command.target.kind === "default") {
+    const priorDefaults = before?.messageRevisionStatus?.resumeTargets?.filter(target => target.isDefault && (target.executionIds.length > 0 || target.workItemIds.length > 0)).map(target => target.rootMessageId) ?? [];
+    if (priorDefaults.length) return priorDefaults.every(id => {
+      const target = targets?.find(item => item.rootMessageId === id);
+      return !target || (target.executionIds.length === 0 && target.workItemIds.length === 0);
+    });
+    return !targets?.some(target => target.isDefault && (target.executionIds.length > 0 || target.workItemIds.length > 0));
+  }
+  if (command.target.kind === "queue") {
+    // Queue restore also reactivates paused work whose queued origin is in the queue. Another
+    // client resuming only a historical request leaves that work paused, so it is not settled yet.
+    const queueIds = new Set(before?.messageRevisionStatus?.resumeQueue?.messageIds ?? []);
+    const priorWork = (before?.work ?? []).filter(work => work.goal.state === "paused" && !!work.conversationSuspendedState && !work.workSuspendedState
+      && !work.manualClose && queueIds.has(work.authority.originMessageId ?? ""));
+    return priorWork.every(work => {
+      const current = view.work?.find(item => item.goal.id === work.goal.id);
+      return !current || current.manualClose || current.goal.state !== "paused" || !current.conversationSuspendedState;
+    });
+  }
+  return true;
+}
+
+/** Whether the timeline will render the paused request's own continue control (root or its visible reply round). */
+export function timelineContinueVisible(page: ConversationMessagePage, conversation: ConversationView, anchor: string | null | undefined, folded: boolean): boolean {
+  if (!anchor) return false;
+  if (page.messages.some(message => message.id === anchor)) return true;
+  const target = conversation.messageRevisionStatus?.resumeTargets?.find(item => item.rootMessageId === anchor);
+  // A Work-only target has no execution status; its continue button lives on the root message only.
+  if (target && target.executionIds.length === 0) return false;
+  const lookup = new Map([...(conversation.transport?.messages ?? []), ...page.messages].map(message => [message.id, message]));
+  const rounds = replyRows(page.entries, lookup, conversation.executions ?? [], folded).rows
+    .filter((row): row is Extract<typeof row, { type: "round" }> => row.type === "round");
+  return rounds.some(row => row.round.executions.some(execution => target ? target.executionIds.includes(execution.id) : execution.rootMessageId === anchor));
+}
+
 /** Pause/resume are idempotent controls. Streaming events can advance the conversation revision between render and submit, so refresh and retry the same command. */
 export async function submitConversationControl(
   client: Pick<StudioApiClient, "getJson" | "postJson">,
@@ -46,6 +91,8 @@ export async function submitConversationControl(
       if (!conflict || attempt === 2) throw failure;
       const current = await client.getJson<ConversationView>(conversationRoute);
       if (settled(current)) return undefined;
+      // A resume target may have changed while the revision moved; never replay the click onto another request.
+      if (envelope.command.kind === "resume") throw failure;
       expectedRevision = current.revision;
     }
   }
@@ -115,7 +162,7 @@ export async function refreshConversationConnection(client: StudioApiClient, wor
     try {
       await client.postJson<Receipt>(`/api/v1/conversations/${encodeURIComponent(conversationId)}/commands?workspaceId=${encodeURIComponent(workspaceId)}`, {
         schemaVersion: 1, clientId: "desktop", requestId: `auto-resume:${conversationId}:${revision}`,
-        workspaceId, conversationId, expectedRevision: revision, command: { kind: "resume" },
+        workspaceId, conversationId, expectedRevision: revision, command: { kind: "resume", target: { kind: "queue" } },
       });
       snapshot = await read();
     } catch (error) {

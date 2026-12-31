@@ -24,8 +24,8 @@ export function HelpTooltip({ title, label, width = 260, position = "top", openD
 }
 
 /** A small "?" that explains a setting on hover or focus instead of taking a line of text. */
-export function HelpHint({ title, label, width = 260 }: { title?: string; label: string; width?: number }) {
+export function HelpHint({ title, label, width = 260, section }: { title?: string; label: string; width?: number; section?: string }) {
   return <HelpTooltip title={title} label={label} width={width} openDelay={150}>
-    <span className="help-hint" role="img" aria-label={label} tabIndex={0}>?</span>
+    <span className="help-hint" role="img" aria-label={label} data-studio-section={section} tabIndex={0}>?</span>
   </HelpTooltip>;
 }

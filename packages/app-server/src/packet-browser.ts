@@ -292,10 +292,7 @@ function studioRetryAllowed(
   status: Record<string, unknown>,
   stage: string,
 ): boolean {
-  const maxRetryAttempts = resolvedNumber(status.resolved_execution_policy, "max_retry_attempts");
-  if (maxRetryAttempts === undefined) {
-    return true;
-  }
+  const maxRetryAttempts = resolvedNumber(status.resolved_execution_policy, "max_retry_attempts") ?? 1;
   const attemptCount = summary.stage_timing.find((item) => item.stage === stage)?.attempt_count ?? 0;
   return Math.max(0, attemptCount - 1) < maxRetryAttempts;
 }

@@ -1,16 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
-  configPathForScope,
+  applyDefaultExecutionSettings,
+  configPathForAgentWrite,
   loadConfigWithSources,
   parseAgentmeshToml,
-  tomlArray,
+  validateAgentmeshConfig,
   type AgentmeshConfig,
   type CapabilityProfilePreferenceConfig,
   type ConfigSourceRef,
-  type DefaultStageAgentsConfig,
   type ExecutionPolicyConfig,
-  type FallbackConfig,
   type ModelAliasConfig,
   type RunDefaultsConfig,
 } from "@agentmesh/runtime/src/config.js";
@@ -37,15 +36,10 @@ export interface StudioAdvancedSettingsPayload {
 
 export interface StudioAdvancedSettingsUpdateRequest {
   run_defaults?: {
-    dispatch_timeout_secs?: number | null;
     adapter_timeout_secs?: number | null;
-    event_page_size?: number | null;
-    retry_attempts?: number | null;
   };
   execution_policy?: {
     max_fanout_concurrency?: number | null;
-    max_dispatch_timeout_secs?: number | null;
-    max_adapter_timeout_secs?: number | null;
     max_retry_attempts?: number | null;
     require_user_gate?: boolean | null;
     allow_auto_dispatch?: boolean | null;
@@ -53,19 +47,15 @@ export interface StudioAdvancedSettingsUpdateRequest {
 }
 
 const ADVANCED_SECTION_NAMES = [
-  "default_stage_agents",
-  "fallback",
   "run_defaults",
   "execution_policy",
 ] as const;
-const STAGE_TYPES = ["plan", "execute", "verify", "review", "decide"] as const;
-type StudioStageType = typeof STAGE_TYPES[number];
 
 export function readStudioAdvancedSettings(
   options: StudioAdvancedSettingsOptions = {},
 ): StudioAdvancedSettingsPayload {
   const cwd = options.cwd ?? process.cwd();
-  const userConfigPath = configPathForScope("user", cwd);
+  const userConfigPath = configPathForAgentWrite(cwd);
   const userConfig = loadConfigFileOrEmpty(userConfigPath);
   const diagnostics: StudioAdvancedSettingsPayload["diagnostics"] = [];
   let resolvedConfig: AgentmeshConfig;
@@ -77,6 +67,7 @@ export function readStudioAdvancedSettings(
   } catch (error) {
     const message = errorMessage(error);
     resolvedConfig = emptyConfig(userConfigPath);
+    applyDefaultExecutionSettings(resolvedConfig);
     if (!message.startsWith("no config found; searched:")) {
       diagnostics.push({ target: "advanced", message });
     }
@@ -95,13 +86,14 @@ export function updateStudioAdvancedSettings(
   options: StudioAdvancedSettingsOptions = {},
 ): StudioAdvancedSettingsPayload {
   const cwd = options.cwd ?? process.cwd();
-  const userConfigPath = configPathForScope("user", cwd);
+  const userConfigPath = configPathForAgentWrite(cwd);
   const existed = existsSync(userConfigPath);
   const previousContent = existed
     ? readFileSync(userConfigPath, { encoding: "utf-8" })
     : "schema_version = 1\n";
   const nextConfig = loadConfigFromContent(previousContent, userConfigPath);
   applyAdvancedSettingsUpdate(nextConfig, request);
+  validateAgentmeshConfig(nextConfig);
   const nextContent = replaceAdvancedSections(previousContent, nextConfig);
   mkdirSync(path.dirname(userConfigPath), { recursive: true });
   writeFileSync(userConfigPath, nextContent, { encoding: "utf-8" });
@@ -123,77 +115,14 @@ function applyAdvancedSettingsUpdate(
   request: StudioAdvancedSettingsUpdateRequest,
 ): void {
   if (request.run_defaults) {
-    applyNumberField(config.run_defaults, "dispatch_timeout_secs", request.run_defaults.dispatch_timeout_secs);
     applyNumberField(config.run_defaults, "adapter_timeout_secs", request.run_defaults.adapter_timeout_secs);
-    applyNumberField(config.run_defaults, "event_page_size", request.run_defaults.event_page_size);
-    applyNumberField(config.run_defaults, "retry_attempts", request.run_defaults.retry_attempts);
   }
   if (request.execution_policy) {
     applyNumberField(config.execution_policy, "max_fanout_concurrency", request.execution_policy.max_fanout_concurrency);
-    applyNumberField(config.execution_policy, "max_dispatch_timeout_secs", request.execution_policy.max_dispatch_timeout_secs);
-    applyNumberField(config.execution_policy, "max_adapter_timeout_secs", request.execution_policy.max_adapter_timeout_secs);
     applyNumberField(config.execution_policy, "max_retry_attempts", request.execution_policy.max_retry_attempts);
     applyBooleanField(config.execution_policy, "require_user_gate", request.execution_policy.require_user_gate);
     applyBooleanField(config.execution_policy, "allow_auto_dispatch", request.execution_policy.allow_auto_dispatch);
   }
-}
-
-function applyDefaultStageTypeUpdates(
-  target: DefaultStageAgentsConfig,
-  updates: Partial<Record<string, { agents?: string[] | null } | null>> | undefined,
-): void {
-  if (updates === undefined) {
-    return;
-  }
-  if (!isRecord(updates)) {
-    throw new Error("default_stage_agents.stage_types must be a table");
-  }
-  for (const [stage, update] of Object.entries(updates)) {
-    if (!isStudioStageType(stage)) {
-      throw new Error(`default_stage_agents.stage_types.${stage} is not a supported stage type`);
-    }
-    if (update === null) {
-      delete target.stage_types[stage];
-      continue;
-    }
-    if (!isRecord(update)) {
-      throw new Error(`default_stage_agents.stage_types.${stage} must be a table`);
-    }
-    if (!("agents" in update)) {
-      continue;
-    }
-    const agentsValue = (update as { agents?: string[] | null }).agents;
-    const agents = normalizeStringList(
-      agentsValue ?? null,
-      `default_stage_agents.stage_types.${stage}.agents`,
-    );
-    if (agents.length === 0) {
-      delete target.stage_types[stage];
-      continue;
-    }
-    target.stage_types[stage] = { agents };
-  }
-}
-
-function isStudioStageType(value: string): value is StudioStageType {
-  return (STAGE_TYPES as readonly string[]).includes(value);
-}
-
-function applyAgentListField<T extends { agents?: string[] }>(
-  target: T,
-  key: "agents",
-  value: string[] | null | undefined,
-  label: string,
-): void {
-  if (value === undefined) {
-    return;
-  }
-  const agents = normalizeStringList(value, label);
-  if (agents.length === 0) {
-    delete target[key];
-    return;
-  }
-  target[key] = agents;
 }
 
 function applyNumberField(
@@ -234,29 +163,6 @@ function applyBooleanField(
   record[key] = value;
 }
 
-function normalizeStringList(value: string[] | null, label: string): string[] {
-  if (value === null) {
-    return [];
-  }
-  if (!Array.isArray(value)) {
-    throw new Error(`${label} must be a list of strings`);
-  }
-  const seen = new Set<string>();
-  const output: string[] = [];
-  for (const item of value) {
-    if (typeof item !== "string") {
-      throw new Error(`${label} must be a list of strings`);
-    }
-    const trimmed = item.trim();
-    if (!trimmed || seen.has(trimmed)) {
-      continue;
-    }
-    seen.add(trimmed);
-    output.push(trimmed);
-  }
-  return output;
-}
-
 function advancedSettingsConfig(config: AgentmeshConfig): StudioAdvancedSettingsConfig {
   return { run_defaults: { ...config.run_defaults }, execution_policy: { ...config.execution_policy }, model_aliases: cloneRecord(config.model_aliases), capability_profile_preferences: cloneRecord(config.capability_profile_preferences) };
 }
@@ -277,67 +183,10 @@ function replaceAdvancedSections(content: string, config: AgentmeshConfig): stri
   return `${base}\n\n${sections.join("\n\n")}\n`;
 }
 
-function renderDefaultStageAgents(config: DefaultStageAgentsConfig): string {
-  const stageEntries = Object.entries(config.stage_types).filter(([, value]) => value !== undefined);
-  if (config.agents === undefined && stageEntries.length === 0) {
-    return "";
-  }
-  const lines = ["[default_stage_agents]"];
-  if (config.agents !== undefined) {
-    lines.push(`agents = ${tomlArray(config.agents)}`);
-  }
-  for (const [stage, value] of stageEntries) {
-    lines.push("", `[default_stage_agents.stage_types.${stage}]`, `agents = ${tomlArray(value?.agents ?? [])}`);
-  }
-  return lines.join("\n");
-}
-
-function renderFallback(config: FallbackConfig): string {
-  const stageEntries = Object.entries(config.stage_types).filter(([, value]) => value !== undefined);
-  if (
-    config.agents === undefined &&
-    config.max_attempts_per_agent === undefined &&
-    config.timeout_seconds === undefined &&
-    stageEntries.length === 0
-  ) {
-    return "";
-  }
-  const lines = ["[fallback]"];
-  if (config.agents !== undefined) {
-    lines.push(`agents = ${tomlArray(config.agents)}`);
-  }
-  if (config.max_attempts_per_agent !== undefined) {
-    lines.push(`max_attempts_per_agent = ${config.max_attempts_per_agent}`);
-  }
-  if (config.timeout_seconds !== undefined) {
-    lines.push(`timeout_seconds = ${config.timeout_seconds}`);
-  }
-  for (const [stage, value] of stageEntries) {
-    lines.push("", `[fallback.stage_types.${stage}]`);
-    if (value?.agents !== undefined) {
-      lines.push(`agents = ${tomlArray(value.agents)}`);
-    }
-    if (value?.inherit_common !== undefined) {
-      lines.push(`inherit_common = ${value.inherit_common ? "true" : "false"}`);
-    }
-    if (value?.max_attempts_per_agent !== undefined) {
-      lines.push(`max_attempts_per_agent = ${value.max_attempts_per_agent}`);
-    }
-    if (value?.timeout_seconds !== undefined) {
-      lines.push(`timeout_seconds = ${value.timeout_seconds}`);
-    }
-  }
-  return lines.join("\n");
-}
-
 function renderRunDefaults(config: RunDefaultsConfig): string {
-  const lines = renderNumberTable("[run_defaults]", config, [
-    "dispatch_timeout_secs",
+  return renderNumberTable("[run_defaults]", config, [
     "adapter_timeout_secs",
-    "event_page_size",
-    "retry_attempts",
   ]);
-  return lines.join("\n");
 }
 
 function renderExecutionPolicy(config: ExecutionPolicyConfig): string {
@@ -345,8 +194,6 @@ function renderExecutionPolicy(config: ExecutionPolicyConfig): string {
   const lines = ["[execution_policy]"];
   for (const key of [
     "max_fanout_concurrency",
-    "max_dispatch_timeout_secs",
-    "max_adapter_timeout_secs",
     "max_retry_attempts",
   ]) {
     const value = record[key];
@@ -367,7 +214,7 @@ function renderNumberTable(
   header: string,
   config: object,
   keys: string[],
-): string[] {
+): string {
   const record = config as Record<string, unknown>;
   const lines = [header];
   for (const key of keys) {
@@ -376,7 +223,7 @@ function renderNumberTable(
       lines.push(`${key} = ${value}`);
     }
   }
-  return lines.length > 1 ? lines : [];
+  return lines.length > 1 ? lines.join("\n") : "";
 }
 
 function removeTomlSectionTree(content: string, section: string): string {
@@ -430,10 +277,6 @@ function emptyConfig(label: string): AgentmeshConfig {
 
 function cloneRecord<T>(value: Record<string, T>): Record<string, T> {
   return JSON.parse(JSON.stringify(value)) as Record<string, T>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function errorMessage(error: unknown): string {

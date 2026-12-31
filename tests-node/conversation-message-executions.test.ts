@@ -10,7 +10,9 @@ import { createConversationApi } from "../packages/runtime/src/conversations/api
 import { ConversationExecutor, type ConversationTurnRunner } from "../packages/runtime/src/conversations/executor.js";
 import { conversationPrompt } from "../packages/runtime/src/conversations/prompt.js";
 import { controlMessageExecution, resumeMessageExecutions, assertMessageExecutionTurn, durationForTurn, requestRemainingMs } from "../packages/runtime/src/conversations/message-executions.js";
-import { freezeConversationTurn, requestConversationControl } from "../packages/runtime/src/conversations/lifecycle.js";
+import { queueCoordinatedRetry } from "../packages/runtime/src/conversations/coordinated-retry.js";
+import { conversationMessageEvidence } from "../packages/runtime/src/conversations/evidence.js";
+import { freezeConversationTurn, requestConversationControl, unfreezeResolvedUnknownQueue } from "../packages/runtime/src/conversations/lifecycle.js";
 import { workspaceFileService } from "../packages/runtime/src/workspaces/file-api.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { ConversationClient } from "../packages/sdk/src/client.js";
@@ -501,4 +503,84 @@ test("prepare failures keep only sanitized classification and mark only transien
   assert.deepEqual(generic, { name: "Error", category: "prepare", retryable: false });
   assert.doesNotMatch(prepareFailureMessage(generic), /token|abc/);
   assert.equal(prepareFailureDetail({ cause: Object.assign(new Error("x"), { code: "EAGAIN" }) }).retryable, true);
+});
+
+test("a paused user reply routes to the waiting member instead of another member's checkpoint", () => {
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", revision: 1, state: "waiting", waitingReason: "user",
+    budget: testExecutionBudget(4, 8, 0, 1800000), resultMessageId: null, closingMessageId: null,
+    delegations: [
+      { id: "db", ownerParticipantId: "b", reviewerParticipantId: null, state: "queued", dependsOn: [], dispatchMessageId: null, resultMessageId: "rb", reviewMessageId: null, inputMessageIds: ["root"], revision: 1 },
+      { id: "dc", ownerParticipantId: "c", reviewerParticipantId: null, state: "queued", dependsOn: [], dispatchMessageId: "old-c", resultMessageId: null, reviewMessageId: null, inputMessageIds: ["root"], revision: 1 },
+    ],
+    pauseCheckpoints: [{ turnId: "tc", participantId: "c", inputMessageIds: ["root"], delegationId: "dc" }] };
+  const value: any = { id: "c", state: "active", participants: ["a", "b", "c"].map(id => ({ id, name: id, enabled: true })),
+    executions: [execution], turns: [], transport: { queue: { frozen: false, reason: "none", ownerInstanceId: "owner" },
+      messages: [{ id: "root", sequence: 1, text: "work", addressedParticipantIds: ["a", "b", "c"], primaryRevision: 0, status: "running" }] } };
+  controlMessageExecution(value, "x", "resume", execution.revision, undefined, "B 的补充回答");
+  const b = value.transport.messages.find((message: any) => message.addressedParticipantIds[0] === "b");
+  const c = value.transport.messages.find((message: any) => message.addressedParticipantIds[0] === "c");
+  assert.equal(b.text, "B 的补充回答");
+  assert.equal(b.internal, false, "the waiting member receives the user's reply as a user message");
+  assert.equal(c.text.includes("B 的补充回答"), false, "the running member's checkpoint only receives a generic continuation");
+  assert.match(c.text, /用户已明确继续/);
+  assert.equal(c.internal, true);
+});
+
+test("unconfirmed results cannot be replayed through retry, coordinated retry or a paused grant resume", () => {
+  const at = new Date().toISOString();
+  const root: any = { id: "root", sequence: 1, text: "danger", addressedParticipantIds: ["a", "b"], effectiveParticipantIds: ["a"], primaryRevision: 0,
+    status: "failed", routing: { version: 2, mode: "coordinated", coordinatorParticipantId: "a", primaryRevision: 0 },
+    attempts: [{ id: "t", epoch: 1, state: "failed", code: "RESULT_UNCONFIRMED", unspawned: false, startedAt: at, endedAt: at }],
+    deliveries: [{ participantId: "a", turnId: "t", state: "failed", outputMessageId: null }] };
+  const execution: any = { id: "e", rootMessageId: "root", ownerParticipantId: "a", revision: 0, state: "failed", delegations: [], resultMessageId: null, closingMessageId: null,
+    budget: testExecutionBudget(1, 8, 1000, 1800000) };
+  const value: any = { id: "c", state: "active", participants: [{ id: "a", name: "a", enabled: true }, { id: "b", name: "b", enabled: true }],
+    executions: [execution], turns: [{ id: "t", messageId: "root", participantId: "a", executionId: "e", state: "failed" }],
+    transport: { queue: { frozen: false, reason: "none", ownerInstanceId: "owner" }, messages: [root], events: [], receipts: [] } };
+  assert.equal(conversationMessageEvidence(value, root).canRetry, false);
+  assert.throws(() => queueCoordinatedRetry(value, "e"), /EXECUTION_RETRY_UNSAFE/);
+  assert.throws(() => controlMessageExecution(value, "e", "resume", 0), /WAITING_RECONCILE/);
+});
+
+test("a paused user-freeze conversation offers retry for a confirmed-unstarted failure", () => {
+  const at = new Date().toISOString();
+  const root: any = { id: "root", sequence: 1, text: "retry me", addressedParticipantIds: ["a"], effectiveParticipantIds: ["a"], primaryRevision: 0,
+    status: "failed", attempts: [{ id: "t", epoch: 1, state: "failed", code: "PROVIDER_PREPARE_FAILED", unspawned: true, startedAt: null, endedAt: at }],
+    deliveries: [{ participantId: "a", turnId: "t", state: "failed", outputMessageId: null }] };
+  const value: any = { id: "c", state: "paused", participants: [{ id: "a", name: "a", enabled: true }], turns: [],
+    transport: { queue: { frozen: true, reason: "user", ownerInstanceId: "owner" }, messages: [root], events: [], receipts: [] } };
+  assert.equal(conversationMessageEvidence(value, root).canRetry, true);
+  value.transport.queue = { ...value.transport.queue, reason: "service_restart" };
+  assert.equal(conversationMessageEvidence(value, root).canRetry, false, "a restart freeze does not admit a paused retry");
+  value.transport.queue = { ...value.transport.queue, reason: "user" };
+  value.transport.messages.push({ id: "other", sequence: 2, text: "unknown", addressedParticipantIds: ["a"], primaryRevision: 0, status: "unknown", senderParticipantId: "a" });
+  assert.equal(conversationMessageEvidence(value, root).canRetry, false, "an unresolved unknown blocks paused grants");
+});
+
+test("a settled unconfirmed result keeps the user queue frozen until manually closed", () => {
+  const value: any = { state: "active", transport: { queue: { frozen: true, reason: "user", ownerInstanceId: "o" }, messages: [{ id: "bad", sequence: 1, text: "x",
+    addressedParticipantIds: ["a"], primaryRevision: 0, status: "failed", senderParticipantId: "a",
+    attempts: [{ id: "t", state: "failed", code: "RESULT_UNCONFIRMED", unspawned: false, startedAt: null, endedAt: null }] }] },
+    turns: [{ id: "t", messageId: "bad", executionId: "e", state: "failed", failureCode: "RESULT_UNCONFIRMED" }],
+    executions: [{ id: "e", rootMessageId: "bad", manualClose: undefined }] };
+  unfreezeResolvedUnknownQueue(value);
+  assert.equal(value.transport.queue.frozen, true);
+  value.executions[0].manualClose = { requestId: "r", closedAt: "x", resultUnverified: true, turnProofs: [{ turnId: "t", evidenceHash: "h" }] };
+  unfreezeResolvedUnknownQueue(value);
+  assert.equal(value.transport.queue.frozen, false);
+});
+
+test("coordinated retry is blocked while any request has an unresolved unknown", () => {
+  const root: any = { id: "root", sequence: 1, text: "x", status: "failed", addressedParticipantIds: ["a", "b"], primaryRevision: 0,
+    routing: { version: 2, mode: "coordinated", coordinatorParticipantId: "a", primaryRevision: 0 } };
+  const execution: any = { id: "e", rootMessageId: "root", ownerParticipantId: "a", revision: 0, state: "failed",
+    delegations: [{ id: "d", ownerParticipantId: "b", state: "failed", dispatchMessageId: "dispatch", resultMessageId: null }],
+    resultMessageId: null, closingMessageId: null, budget: testExecutionBudget(2, 8, 0, 1000) };
+  const unknown: any = { id: "u", sequence: 2, text: "y", status: "unknown", senderParticipantId: "b", addressedParticipantIds: ["b"], primaryRevision: 0,
+    attempts: [{ id: "tu", epoch: 1, state: "unknown", code: null, unspawned: false, startedAt: null, endedAt: null }] };
+  const value: any = { state: "active", participants: [{ id: "a", name: "a", enabled: true }, { id: "b", name: "b", enabled: true }],
+    transport: { queue: { frozen: false, reason: "none" }, messages: [root, unknown] }, executions: [execution], turns: [] };
+  assert.throws(() => queueCoordinatedRetry(value, "e"), /EXECUTION_RETRY_UNSAFE/);
+  value.state = "paused"; value.transport.queue = { frozen: true, reason: "user" };
+  assert.throws(() => queueCoordinatedRetry(value, "e"), /CONVERSATION_NOT_ACTIVE/);
 });

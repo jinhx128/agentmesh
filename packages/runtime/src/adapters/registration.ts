@@ -27,6 +27,11 @@ export interface AgentRegistrationCandidateInput {
   label?: string;
   timeoutSeconds?: number;
   contextLevel?: ContextLevel;
+  promptFileArg?: string;
+  promptArg?: string;
+  outputFileArg?: string;
+  stdin?: boolean;
+  disabled?: boolean;
 }
 
 export interface AgentRegistrationReadinessOptions {
@@ -68,6 +73,11 @@ export function buildAgentRegistrationCandidate(
     reasoning_effort: reasoningEffort,
     ...(timeoutSeconds === undefined ? {} : { timeout_seconds: timeoutSeconds }),
     context_level: contextLevel,
+    ...(input.promptFileArg === undefined ? {} : { prompt_file_arg: input.promptFileArg }),
+    ...(input.promptArg === undefined ? {} : { prompt_arg: input.promptArg }),
+    ...(input.outputFileArg === undefined ? {} : { output_file_arg: input.outputFileArg }),
+    ...(input.stdin ? { stdin: true } : {}),
+    ...(input.disabled ? { disabled: true } : {}),
   };
 }
 

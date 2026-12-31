@@ -178,7 +178,7 @@ test("review fanout runs certified read-only lanes in parallel and publishes bot
   }, cwd);
   const statusBefore = loadStatus(runDir);
   assert.deepEqual(statusBefore.stage_lane_modes?.review, { reader_a: "read", reader_b: "read" });
-  assert.equal((statusBefore as any).resolved_execution_policy?.max_fanout_concurrency, 2);
+  assert.equal((statusBefore as any).resolved_execution_policy?.max_fanout_concurrency, 3);
   await dispatchFlowStage(runDir, "review", { configPath, timeoutSecs: 10 }, cwd);
   const status = loadStatus(runDir);
   assert.equal(status.stage_status.review, "completed");

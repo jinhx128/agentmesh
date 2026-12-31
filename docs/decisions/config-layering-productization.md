@@ -2,18 +2,21 @@
 
 `schema_version`: 1
 
+> 2026-12-31 更新：隐式项目配置层（`.agentmesh/config.toml`、`agentmesh.toml`）已移除；当前只保留
+> 用户配置和显式 `--config` / `AGENTMESH_CONFIG` overlay。下文中关于项目层的设计为历史记录。
+
 Decision: AgentMesh 继续支持 user/project 分层，但 project 层现在表示当前 checkout
 里的本地项目配置，不表示要随仓库同步给团队。运行事实继续留在 packet，敏感信息
 继续留在宿主 CLI / env / 系统凭证里。
 
 ## 当前事实
 
-详细现状以 `docs/contracts/config-layering.md` 的 Current Inventory 为准。本方案只记录后续产品化方向。
+现状以 `docs/contracts/config-layering.md` 为准。本方案只记录后续产品化方向。
 
 - Agent registry 已支持用户级和项目级写入，默认写用户级。
 - Workflow registry 已支持 built-in、用户级、项目级和一次性 `--workflow-file`。
 - `workflow_defaults` 和 `mcp_servers` 已经在 layered config 中解析，但 MCP 的 add/remove scope、Studio 展示和 doctor 诊断还没有完整产品化。
-- `context_policy` 仍只是目标位置，执行语义尚未落地。
+- `context_policy` 已在 run 创建前落地执行（上限、必带/拒绝/脱敏、新鲜度）；Studio 设置页暂未展示。
 - Packet 还没有完整记录 config source layer、config hash 和 resolved policy provenance。
 
 ## 方案到计划的映射

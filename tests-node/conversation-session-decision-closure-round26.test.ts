@@ -372,10 +372,14 @@ test("conversation session decision closure round26 scenarios (part 2)", grouped
       expectedWorkRevision: value.work![0].goal.revision, expectedAuthorityRevision: value.work![0].authority.authorityRevision }, randomUUID(), value.revision);
     value = f.read();
     const decision = (await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions!.find(item => item.participantId === c)!;
-    await f.client.command(f.workspaceId, f.conversationId, { kind: "sessionDecision.answer", participantId: c, messageId: decision.messageId,
-      attemptId: decision.attemptId, expectedEpoch: decision.epoch, decision: "cancel" }, randomUUID(), value.revision);
+    await assert.rejects(f.client.command(f.workspaceId, f.conversationId, { kind: "sessionDecision.answer", participantId: c, messageId: decision.messageId,
+      attemptId: decision.attemptId, expectedEpoch: decision.epoch, decision: "cancel" }, randomUUID(), value.revision), /WORK_NOT_ACTIVE/);
   } finally { releaseB(); }
   await until(f, () => f.read().work![0].goal.state === "paused", 35);
+  value = f.read();
+  const pausedDecision = (await f.client.show(f.workspaceId, f.conversationId)).sessionDecisions!.find(item => item.participantId === c)!;
+  await f.client.command(f.workspaceId, f.conversationId, { kind: "sessionDecision.answer", participantId: c, messageId: pausedDecision.messageId,
+    attemptId: pausedDecision.attemptId, expectedEpoch: pausedDecision.epoch, decision: "cancel" }, randomUUID(), value.revision);
   value = f.read();
   assert.equal(value.work![0].workSuspendedState, "waiting_user");
   await f.client.command(f.workspaceId, f.conversationId, { kind: "work.control", workItemId: value.work![0].goal.id, action: "resume",

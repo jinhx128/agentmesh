@@ -172,6 +172,15 @@ export function assertHistoryGrantExpansion(previous: HistoryGrant, next: Histor
   if (previous.summaryRef !== null && previous.summaryRef !== next.summaryRef) throw new Error("history grant cannot remove its summary");
   if (!previous.sourceRefs.every(ref => next.sourceRefs.includes(ref))) throw new Error("history grant cannot shrink source refs");
 }
+/** Which user request roots the next conversation continue may restore by default.
+ * Absent on legacy records; an empty rootMessageIds means the current request has no resumable pause. */
+export const ConversationResumeScopeSchema = z.strictObject({
+  pauseRequestId: Id.optional(),
+  rootMessageIds: z.array(Id).max(32),
+  foregroundRootMessageId: Id.nullable(),
+}).superRefine((scope, ctx) => {
+  if (new Set(scope.rootMessageIds).size !== scope.rootMessageIds.length) ctx.addIssue({ code: "custom", path: ["rootMessageIds"], message: "duplicate resume root" });
+});
 export const ConversationSchema = z.strictObject({
   schemaVersion: z.literal(CONVERSATION_SCHEMA_VERSION), id: Id, workspaceId: Id, title: Text,
   /** The title was derived automatically; the coordinator may replace it with a short summary on the first request. */
@@ -195,6 +204,7 @@ export const ConversationSchema = z.strictObject({
   participants: z.array(ConversationParticipantSchema).min(1), historyGrants: z.array(HistoryGrantSchema),
   providerSessionBindings: z.array(ProviderSessionBindingSchema),
   dispatchGrants: z.array(ConversationDispatchGrantSchema).max(1000).optional(),
+  resumeScope: ConversationResumeScopeSchema.optional(),
   historyRecoveries: z.array(ConversationHistoryRecoverySchema).optional(),
   executionRootId: Id.nullable(), executionEpoch: z.number().int().positive(), revision: Revision,
   executionPending: z.strictObject({requestId:Id,reason:z.enum(["configure","apply"]),requestHash:Hash,wasFrozen:z.boolean()}).optional(),

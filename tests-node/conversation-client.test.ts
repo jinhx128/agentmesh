@@ -4,10 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { createConversationApi } from "../packages/runtime/src/conversations/api.js";
+import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
 import { ConversationStorage } from "../packages/runtime/src/conversations/storage.js";
 import { runRuntimeService } from "../packages/runtime/src/service/server.js";
 import { AgentMeshClientError, ConversationClient, DATA_VERSION, PROTOCOL_VERSION } from "../packages/sdk/src/client.js";
 import { startDesktopRuntimeProxy } from "../packages/app-server/src/desktop-runtime.js";
+import { conversationFixture } from "./fixtures/coordination.js";
 
 test("client persists receipts, replays events, freezes restart queues and hard deletes conversation-owned data", async () => {
   const temp = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-client-")));
@@ -78,6 +80,53 @@ test("client persists receipts, replays events, freezes restart queues and hard 
     await assert.rejects(client.show("another-workspace", created.conversationId), /NOT_FOUND/);
     await assert.rejects(new ConversationClient({ ...service.endpoint, token: "member-of-another-conversation" }).show(workspace.id, created.conversationId), /401/);
   } finally { await proxy?.close(); await service.close(); rmSync(temp, { recursive: true, force: true }); }
+});
+
+test("a manually paused conversation keeps its user pause and default continue target across a service restart", async () => {
+  const temp = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-paused-restart-")));
+  const workspacePath = path.join(temp, "workspace"); mkdirSync(workspacePath);
+  const root = path.join(temp, "client-v1"), directory = path.join(temp, "runtime");
+  const start = async () => { const api = createConversationApi({ root }); return { api, service: await runRuntimeService({ directory, handler: api.handle, onStart: api.start, onStop: api.stop }) }; };
+  let current = await start();
+  try {
+    const workspace = await current.api.store.openWorkspace(workspacePath);
+    const fixture = conversationFixture({ workspaceId: workspace.id, instanceId: current.service.endpoint.instanceId });
+    await current.api.store.save(fixture);
+    let client = new ConversationClient(current.service.endpoint);
+    const sent = await client.send(workspace.id, fixture.id, "开始", "send-paused", ["a"]);
+    let started!: () => void; const startedPromise = new Promise<void>(resolve => started = resolve);
+    const executor = new ConversationExecutor(current.api, { async run({ signal }) {
+      started();
+      return new Promise(resolve => signal.addEventListener("abort", () => resolve({ state: "cancelled" as const, code: "CANCELLED_SESSION_REUSABLE", text: "", unspawned: false, startedAt: null, endedAt: new Date().toISOString() }), { once: true }));
+    } });
+    try {
+      await executor.tick(); await startedPromise;
+      let value = current.api.store.read(workspace.id, fixture.id);
+      await client.command(workspace.id, fixture.id, { kind: "pause" }, "pause", value.revision);
+      for (let i = 0; i < 3; i++) { await executor.tick(); await executor.idle(); }
+    } finally { await executor.stop(); }
+    let value = await client.show(workspace.id, fixture.id);
+    assert.equal(value.state, "paused"); assert.equal(value.transport?.queue.reason, "user");
+    assert.equal(value.messageRevisionStatus?.continueMessageId, sent.messageId);
+    const queuedWhilePaused = await client.send(workspace.id, fixture.id, "暂停中追加", "send-while-paused", ["a"]);
+    const beforeRestart = current.api.store.read(workspace.id, fixture.id);
+    assert.ok((beforeRestart.dispatchGrants ?? []).some(grant => grant.rootMessageId === queuedWhilePaused.messageId && grant.state === "active"));
+    await current.service.close();
+    current = await start(); client = new ConversationClient(current.service.endpoint);
+    const afterRestart = current.api.store.read(workspace.id, fixture.id);
+    assert.equal((afterRestart.dispatchGrants ?? []).filter(grant => grant.state === "active").length, 0);
+    value = await client.show(workspace.id, fixture.id);
+    assert.equal(value.state, "paused"); assert.equal(value.transport?.queue.reason, "user");
+    assert.equal(value.messageRevisionStatus?.continueMessageId, sent.messageId);
+    assert.equal(value.messageRevisionStatus?.resumeTargets?.[0]?.isDefault, true);
+    const resumed = new ConversationExecutor(current.api, { async run() { return { state: "succeeded" as const, code: null, text: "完成", unspawned: false, startedAt: null, endedAt: null, workOutput: { text: "完成", disposition: "done" as const, actions: [] } }; } });
+    try {
+      await client.command(workspace.id, fixture.id, { kind: "resume" }, "resume-paused", value.revision);
+      for (let i = 0; i < 5; i++) { await resumed.tick(); await resumed.idle(); }
+      value = await client.show(workspace.id, fixture.id);
+      assert.equal(value.executions?.[0].state, "completed");
+    } finally { await resumed.stop(); }
+  } finally { await current.service.close(); rmSync(temp, { recursive: true, force: true }); }
 });
 
 test("SDK refuses remote endpoints and incompatible versions before sending credentials", () => {

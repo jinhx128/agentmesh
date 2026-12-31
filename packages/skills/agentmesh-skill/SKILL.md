@@ -321,12 +321,12 @@ If a host has no stable local convention yet, use `agentmesh skill show` or
 `agentmesh skill export --format markdown` and place the markdown in that
 host's supported rule, skill, extension, or plugin system. Existing different
 files require `--force`.
-For checkout-local project config outputs, `agentmesh init` keeps `.agentmesh/`
-in the project `.gitignore` so local config, workflow drafts, and run packets do
-not enter normal project commits by accident. Each teammate should create their
-own local AgentMesh config after cloning or pulling the repository. For older
-checkouts, replace a legacy `.agentmesh/runs/` ignore line with `.agentmesh/`.
-For config outputs outside the current project, gitignore mutation is skipped.
+`agentmesh init` creates `.agentmesh/` and keeps it in the project `.gitignore` so
+workflow drafts, project spec, and run packets do not enter normal project commits
+by accident. AgentMesh no longer auto-loads project config; use the user config
+`~/.config/agentmesh/config.toml` or an explicit `--config` / `AGENTMESH_CONFIG`
+overlay. For older checkouts, replace a legacy `.agentmesh/runs/` ignore line with
+`.agentmesh/`.
 
 ## Run and Workflow Commands
 

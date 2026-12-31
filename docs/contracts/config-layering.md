@@ -1,7 +1,10 @@
 # 配置分层（当前）
 
-用户、项目和显式 `--config` 层继续支持 Agents、MCP、context policy、review/release policy、
-run defaults、execution policy、模型别名和能力配置。项目层仍不能保存用户级 review/release policy。
+配置层只支持用户配置 `~/.config/agentmesh/config.toml` 和显式 `--config` / `AGENTMESH_CONFIG`
+overlay；不再自动读取项目目录下的 `.agentmesh/config.toml` 或 `agentmesh.toml`。`review_policy`、
+`release_policy` 和 `capability_profiles` 只能写在显式 overlay 中，不能写进用户配置。
+`agentmesh init` 只初始化 `.agentmesh/` 目录并维护 `.gitignore`。旧 packet 中的 `project`
+来源字段保留为兼容读取值。
 
 工作流分工与替补属于 Workflow，不再接受 `workflow_defaults`、`default_stage_agents` 或全局
 `fallback` 作为运行入口。`review_policy` 和 `release_policy` 按当前工作流 ID 及受控来源工作；

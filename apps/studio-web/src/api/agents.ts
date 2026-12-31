@@ -13,6 +13,7 @@ export interface StudioAgentSummary {
   env: string[];
   model?: string;
   reasoning_effort?: string;
+  timeout_seconds?: number;
   context_level?: ContextLevel;
   source_layer?: string;
   source_path?: string;
@@ -52,7 +53,7 @@ export interface StudioAgentUpdateRequest {
   model: string;
   label?: string;
   reasoning_effort?: string;
-  timeout_seconds?: number;
+  timeout_seconds?: number | null;
   context_level?: ContextLevel;
   command?: string;
   args?: string[];

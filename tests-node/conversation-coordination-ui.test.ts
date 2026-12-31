@@ -81,6 +81,8 @@ test("conversation coordination ui scenarios", groupedScenarios([
     ["PRIMARY_CHANGE_BUSY", /完成或取消.*请求/], ["PRIMARY_REVISION_CONFLICT", /主 Agent.*变化.*草稿/],
     ["HISTORY_SCOPE_DENIED", /授权.*协调.*成员/], ["REQUEST_EXIT_UNCONFIRMED", /进程.*退出.*核对/],
     ["REQUEST_REVISION_CONFLICT", /请求状态.*更新/], ["DELEGATION_WAIT_CYCLE", /等待.*循环/],
+    ["EXECUTION_REVISION_CONFLICT", /请求状态.*更新.*刷新/], ["RESUME_TARGET_UNAVAILABLE", /继续目标.*变化|继续目标.*不可恢复/],
+    ["MEMBERS_RUNNING", /仍有成员请求正在运行/],
   ] as const) assert.match(conversationErrorMessage(new Error(code)), expected, code);
 }],
   ["participation summary and headline stay consistent before the root message page loads", () => {

@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 
 import {
+  DEFAULT_ADAPTER_TIMEOUT_SECONDS,
+  DEFAULT_ALLOW_AUTO_DISPATCH,
+  DEFAULT_FANOUT_CONCURRENCY,
+  DEFAULT_MAX_RETRY_ATTEMPTS,
+  DEFAULT_REQUIRE_USER_GATE,
   type ConfigSourceRef,
   type ExecutionPolicyConfig,
   type LoadedAgentmeshConfig,
@@ -15,11 +20,18 @@ export interface ResolvedExecutionPolicy
   policy_hash: string;
 }
 
-export const DEFAULT_FANOUT_CONCURRENCY = 2;
+export { DEFAULT_FANOUT_CONCURRENCY };
 export const LEGACY_FANOUT_CONCURRENCY = 1;
 
 export function defaultExecutionPolicy(): ResolvedExecutionPolicy {
-  const base = { source_layers: [] as ConfigSourceRef[], max_fanout_concurrency: DEFAULT_FANOUT_CONCURRENCY };
+  const base = {
+    source_layers: [] as ConfigSourceRef[],
+    max_fanout_concurrency: DEFAULT_FANOUT_CONCURRENCY,
+    adapter_timeout_secs: DEFAULT_ADAPTER_TIMEOUT_SECONDS,
+    max_retry_attempts: DEFAULT_MAX_RETRY_ATTEMPTS,
+    require_user_gate: DEFAULT_REQUIRE_USER_GATE,
+    allow_auto_dispatch: DEFAULT_ALLOW_AUTO_DISPATCH,
+  };
   return {
     ...base,
     policy_hash: `sha256:${createHash("sha256").update(JSON.stringify(base)).digest("hex")}`,
@@ -37,7 +49,7 @@ export function resolveExecutionPolicyForRun(
   if (Object.keys(defaults).length === 0 && Object.keys(policy).length === 0) {
     return undefined;
   }
-  const resolved = clampDefaultsToPolicy({ ...defaults, ...policy });
+  const resolved = { ...defaults, ...policy };
   const sourceLayers = uniqueSourceLayers([
     ...loadedConfig.runDefaultsSources,
     ...loadedConfig.executionPolicySources,
@@ -72,29 +84,9 @@ export function fanoutConcurrencyLimit(status: PacketStatus): number | undefined
   return policy?.max_fanout_concurrency;
 }
 
-export function adapterTimeoutSecsForDispatch(
-  status: PacketStatus,
-  requestedTimeoutSecs?: number,
-): number | undefined {
-  const policy = executionPolicyFromStatus(status);
-  const max = policy?.max_adapter_timeout_secs;
-  if (requestedTimeoutSecs !== undefined) {
-    if (max !== undefined && requestedTimeoutSecs > max) {
-      throw new Error(
-        `execution_policy max_adapter_timeout_secs exceeded: ${requestedTimeoutSecs} > ${max}`,
-      );
-    }
-    return requestedTimeoutSecs;
-  }
-  return policy?.adapter_timeout_secs;
-}
-
 export function assertRetryAllowed(status: PacketStatus, stage: string): void {
   const policy = executionPolicyFromStatus(status);
-  const maxRetryAttempts = policy?.max_retry_attempts;
-  if (maxRetryAttempts === undefined) {
-    return;
-  }
+  const maxRetryAttempts = policy?.max_retry_attempts ?? 1;
   const attemptCount = status.stage_timing[stage]?.attempt_count ?? 0;
   const completedRetries = Math.max(0, attemptCount - 1);
   if (completedRetries >= maxRetryAttempts) {
@@ -102,23 +94,6 @@ export function assertRetryAllowed(status: PacketStatus, stage: string): void {
       `execution_policy max_retry_attempts exceeded for stage ${stage}: ${completedRetries} >= ${maxRetryAttempts}`,
     );
   }
-}
-
-function clampDefaultsToPolicy(
-  input: RunDefaultsConfig & ExecutionPolicyConfig,
-): RunDefaultsConfig & ExecutionPolicyConfig {
-  return {
-    ...input,
-    ...(input.dispatch_timeout_secs !== undefined && input.max_dispatch_timeout_secs !== undefined
-      ? { dispatch_timeout_secs: Math.min(input.dispatch_timeout_secs, input.max_dispatch_timeout_secs) }
-      : {}),
-    ...(input.adapter_timeout_secs !== undefined && input.max_adapter_timeout_secs !== undefined
-      ? { adapter_timeout_secs: Math.min(input.adapter_timeout_secs, input.max_adapter_timeout_secs) }
-      : {}),
-    ...(input.retry_attempts !== undefined && input.max_retry_attempts !== undefined
-      ? { retry_attempts: Math.min(input.retry_attempts, input.max_retry_attempts) }
-      : {}),
-  };
 }
 
 function isResolvedExecutionPolicy(value: unknown): value is ResolvedExecutionPolicy {

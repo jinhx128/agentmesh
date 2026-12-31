@@ -698,6 +698,40 @@ test("conversation coordination execution scenarios (part 3)", groupedScenarios(
     assert.match(execution.nonParticipation?.find(entry => entry.participantId === "c")?.reason ?? "", /协调者判断该成员无需参与/);
   } finally { await executor.stop(); }
 })],
+  ["a completed round retries a member whose unstarted dispatch was taken over", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId);
+  const read = () => api.store.read(value.workspaceId, value.id);
+  let bCalls = 0;
+  const executor = new ConversationExecutor(api, { async run({ turn, context }) {
+    const text = context.messages.find(m => m.id === turn.messageId)?.text ?? "";
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b")]);
+    if (turn.participantId === "b") {
+      bCalls++;
+      return bCalls === 1 ? { ...done(""), state: "failed" as const, code: "PROVIDER_PREPARE_FAILED", unspawned: true, startedAt: null } : done("b result");
+    }
+    if (text.startsWith("以下步骤失败")) return done("taking over", [{ kind: "task.rework", taskId: "b", request: "do it myself", ownerParticipantId: "a", expectedTaskRevision: 1 }]);
+    if (text.startsWith("请本轮协调成员重试未启动的成员分工")) return done("retry plan", [delegate("b")]);
+    if (turn.delegationId === "b") return done("taken over result");
+    return done("final summary");
+  } });
+  try {
+    for (let i = 0; i < 10; i++) { await executor.tick(); await executor.idle(); }
+    const completed = read().executions![0];
+    assert.equal(completed.state, "completed");
+    assert.equal(completed.delegations.find(edge => edge.id === "b")!.takenOverBy, "a");
+    assert.equal(completed.nonParticipation?.find(entry => entry.participantId === "b")?.kind, "not-started");
+    const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: completed.id }, "retry-partial", read().revision);
+    const retryMessage = read().transport!.messages.find(message => message.id === retry.messageId)!;
+    assert.match(retryMessage.text, /重试未启动的成员分工（b）/);
+    assert.deepEqual(retryMessage.addressedParticipantIds, ["a", "b"]);
+    assert.deepEqual(retryMessage.effectiveParticipantIds, ["a"]);
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    const after = read();
+    assert.equal(after.executions!.find(execution => execution.id === completed.id)!.retryMessageId, retry.messageId);
+    assert.equal(after.executions!.find(execution => execution.rootMessageId === retry.messageId)!.state, "completed");
+    assert.equal(bCalls, 2);
+  } finally { await executor.stop(); }
+})],
   ["rework cannot reach a member omitted by the auto-participation cap", () => coordinationFixture(async ({ api, value, client }) => {
   await api.update(value.workspaceId, value.id, v => { for (const id of ["e", "f"]) v.participants.push({ ...v.participants[1], id, name: id }); }, "fixture.more-members");
   await client.command(value.workspaceId, value.id, { kind: "participation.set", enabled: true }, "auto", (await client.show(value.workspaceId, value.id)).revision);
@@ -956,5 +990,68 @@ test("a failed disposition retry reactivates the same execution without re-runni
     assert.equal(memberCalls, 2, "the failed member runs once more only after the disposition reworks it");
     assert.equal(calls.filter(participant => participant === "a").length, 5, "root, failed disposition, failed correction, manual retry disposition, closing");
     assert.equal(stored.transport!.messages.find(m => m.id === completed.resultMessageId)!.text, "final summary");
+  } finally { await executor.stop(); }
+}));
+
+test("a review failure retry addresses the reviewer instead of the completed member", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId), read = () => api.store.read(value.workspaceId, value.id);
+  let bCalls = 0, cCalls = 0, retryId = "";
+  const failedTurn = { state: "failed" as const, code: "PROVIDER_FAILED", text: "", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() };
+  const executor = new ConversationExecutor(api, { async run({ turn, context }) {
+    const text = context.messages.find(message => message.id === turn.messageId)?.text ?? "";
+    if (turn.messageId === root.messageId) return done("plan", [{ ...delegate("b"), reviewerParticipantId: "c" }]);
+    if (turn.delegationId === "b" && turn.reviewTask) { cCalls++; return failedTurn; }
+    if (turn.delegationId === "b") { bCalls++; return done("b result"); }
+    if (text.startsWith("以下步骤失败")) return failedTurn;
+    if (turn.messageId === retryId) return done("retry plan", [delegate("review-c", "c")]);
+    if (turn.delegationId === "review-c") { cCalls++; return done("review ok"); }
+    return done("final");
+  } });
+  try {
+    for (let i = 0; i < 10; i++) { await executor.tick(); await executor.idle(); }
+    const prior = read().executions![0];
+    assert.equal(prior.state, "failed");
+    assert.equal(prior.delegations[0].state, "failed");
+    assert.equal(bCalls, 1); assert.equal(cCalls, 1);
+    const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: prior.id }, "retry-review", read().revision);
+    retryId = retry.messageId!;
+    const retryMessage = read().transport!.messages.find(message => message.id === retryId)!;
+    assert.ok(retryMessage.addressedParticipantIds.includes("c"), "the failed reviewer is part of the retry scope");
+    assert.ok(retryMessage.addressedParticipantIds.includes("a"));
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    const current = read(), retried = current.executions!.find(execution => execution.rootMessageId === retryId)!;
+    assert.equal(retried.state, "completed");
+    assert.equal(bCalls, 1, "the completed member's work is reused, not executed again");
+    assert.equal(cCalls, 2);
+  } finally { await executor.stop(); }
+}));
+
+test("a completed-partial retry still delegates the missing member when the coordinator returns no actions", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await send(client, value.workspaceId), read = () => api.store.read(value.workspaceId, value.id);
+  let bCalls = 0, retryId = "";
+  const executor = new ConversationExecutor(api, { async run({ turn, context }) {
+    const text = context.messages.find(message => message.id === turn.messageId)?.text ?? "";
+    if (turn.messageId === root.messageId) return done("plan", [delegate("b")]);
+    if (turn.messageId === retryId) return done("retry plan");
+    if (turn.participantId === "b") {
+      bCalls++;
+      return bCalls === 1 ? { ...done(""), state: "failed" as const, code: "PROVIDER_PREPARE_FAILED", unspawned: true, startedAt: null } : done("b result");
+    }
+    if (text.startsWith("以下步骤失败")) return done("taking over", [{ kind: "task.rework", taskId: "b", request: "do it myself", ownerParticipantId: "a", expectedTaskRevision: 1 }]);
+    if (turn.delegationId === "b") return done("taken over result");
+    return done("final summary");
+  } });
+  try {
+    for (let i = 0; i < 10; i++) { await executor.tick(); await executor.idle(); }
+    const completed = read().executions![0];
+    assert.equal(completed.state, "completed");
+    assert.equal(completed.nonParticipation?.find(entry => entry.participantId === "b")?.kind, "not-started");
+    const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: completed.id }, "retry-partial-empty", read().revision);
+    retryId = retry.messageId!;
+    for (let i = 0; i < 10; i++) { await executor.tick(); await executor.idle(); }
+    const current = read(), retried = current.executions!.find(execution => execution.rootMessageId === retryId)!;
+    assert.equal(retried.state, "completed");
+    assert.equal(bCalls, 2, "the missing member is still delegated when the coordinator sends no actions");
+    assert.ok(retried.delegations.some(edge => edge.ownerParticipantId === "b" && edge.state === "done"));
   } finally { await executor.stop(); }
 }));

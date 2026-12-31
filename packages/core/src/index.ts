@@ -207,10 +207,12 @@ export const ReleaseGateResultSchema = z
 export type ReleaseGateResult = z.infer<typeof ReleaseGateResultSchema>;
 
 const NonNegativeIntegerSchema = z.number().int().nonnegative();
+// Persisted invocation/attempt timeouts may be as low as 1 second (run default
+// or an explicit dispatch override), while agent/workflow config inputs keep 30-3600.
 const InvocationTimeoutSecondsSchema = z
   .number()
   .int()
-  .min(MIN_INVOCATION_TIMEOUT_SECONDS)
+  .min(1)
   .max(MAX_INVOCATION_TIMEOUT_SECONDS);
 
 export const RuntimeTimingSchema = z

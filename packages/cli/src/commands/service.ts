@@ -40,6 +40,7 @@ export async function routeCliExecution(args: string[], configPath?: string): Pr
     }
   }
   const endpoint = await ensureAppRuntime({ directory: process.env.AGENTMESH_RUNTIME_DIRECTORY });
+  const effectiveConfigPath = configPath ?? process.env.AGENTMESH_CONFIG;
   // Ctrl-C ends the wait, not the task: the runtime keeps running it, and the request id finds it again.
   const interrupted = () => { console.error(unknownOutcome(identity.requestId, "已停止等待")); process.exit(130); };
   process.once("SIGINT", interrupted);
@@ -47,7 +48,7 @@ export async function routeCliExecution(args: string[], configPath?: string): Pr
   try {
     result = await dispatchRuntimeCliCommand(endpoint, command,
       cleaned, realpathSync(process.cwd()),
-      configPath === undefined ? undefined : realpathSync(configPath), identity);
+      effectiveConfigPath === undefined ? undefined : realpathSync(effectiveConfigPath), identity);
   } catch (error) {
     if (!(error instanceof RuntimeOutcomeUnknownError)) throw error;
     console.error(unknownOutcome(identity.requestId, "连接在收到结果前中断"));

@@ -7,9 +7,6 @@ import type {
 import type {
   ConfigProvenance,
   ContextPolicyConfig,
-  DefaultStageAgentsConfig,
-  FallbackConfig,
-  FallbackStageTypeConfig,
 } from "../config.js";
 import type { ResolvedReviewReleasePolicy } from "../review/policy.js";
 import type { ResolvedExecutionPolicy } from "./execution-policy.js";
@@ -51,13 +48,9 @@ export interface FlowRunInput {
   workflowCompatibility?: WorkflowCompatibilityInput;
   preset?: string;
   presetSource?: Record<string, unknown>;
-  presetDefaultStageAgents?: DefaultStageAgentsConfig;
-  globalDefaultStageAgents?: DefaultStageAgentsConfig;
   workflowFailurePolicy?: FailurePolicyConfig;
   workflowFallback?: FallbackRoutingConfig;
   presetFailurePolicy?: FailurePolicyConfig;
-  presetFallback?: FallbackRoutingConfig;
-  globalFallback?: FallbackConfig;
   agentTimeoutSeconds?: Record<string, number>;
   timeoutSeconds?: number;
   configuredAgentIds?: ReadonlySet<string>;
@@ -90,6 +83,20 @@ export interface FlowRunInput {
 export interface FailurePolicyConfig {
   stage_types: Partial<Record<StageType, StageFailurePolicy>>;
   nodes: Record<string, StageFailurePolicy>;
+}
+
+export interface FallbackConfig {
+  agents?: string[];
+  max_attempts_per_agent?: number;
+  timeout_seconds?: number;
+  stage_types: Partial<Record<StageType, FallbackStageTypeConfig>>;
+}
+
+export interface FallbackStageTypeConfig {
+  agents?: string[];
+  inherit_common?: boolean;
+  max_attempts_per_agent?: number;
+  timeout_seconds?: number;
 }
 
 export interface FallbackNodeConfig extends FallbackStageTypeConfig {

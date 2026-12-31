@@ -888,7 +888,7 @@ test("workspace conversation ui scenarios", groupedScenarios([
 }],
   ["workspace settings restores the full resource and platform sections", ()=>{
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceSettingsView,{client:{} as any})));
- assert.match(html,/配置界面显示、会话默认值和权限模式等常用偏好/);assert.match(html,/通用/);assert.match(html,/资源/);assert.match(html,/高级/);assert.match(html,/关于/);assert.match(html,/使用手册/);assert.doesNotMatch(html,/管理资源、环境集成、版本信息和使用说明/);assert.doesNotMatch(html,/设置与恢复<\/h2>/);
+ assert.match(html,/配置会话默认值以及 Run 默认策略/);assert.match(html,/通用/);assert.match(html,/资源/);assert.doesNotMatch(html,/>高级/);assert.match(html,/关于/);assert.match(html,/使用手册/);assert.doesNotMatch(html,/管理资源、环境集成、版本信息和使用说明/);assert.doesNotMatch(html,/设置与恢复<\/h2>/);
  assert.match(html,/class="settings-sidebar"/);assert.match(html,/class="workspace-brand"[\s\S]*\/brand\/agentmesh\.svg[\s\S]*AgentMesh/,"设置页左侧栏顶部显示 AgentMesh logo");
  assert.match(html,/拖动调整设置导航宽度/);assert.match(html,/aria-valuenow="260"/);assert.match(html,/--workspace-sidebar-width/,"设置页左侧栏共享同一可调宽度");
  const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
@@ -1332,6 +1332,15 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(retry,/class="wsc-stage-member-tabs"[^>]*role="tablist"|role="tablist"[^>]*class="wsc-stage-member-tabs"/,"retry attempts are switchable member tabs");
  assert.match(retry,/>a-retry · 第 1 次<\/span>/);
  assert.match(retry,/>a-retry · 第 2 次<\/span>/);
+ const running=renderRun({...base,run_status:'running',stage_status:{review:'running'},stage_assignments:{review:['a-978c3779','a-ec0466d8']},stage_attempts:{review:[
+  {lane_id:'review:a-978c3779',primary_agent:'a-978c3779',actual_agent:'a-978c3779',attempt:1,status:'running',started_at:'2026-12-29T02:01:00Z'},
+ ]}});
+ assert.match(running,/<h4>成员<\/h4><span>2 个成员<\/span>/);
+ assert.match(running,/<button[^>]*role="tab"[^>]*aria-selected="true"[^>]*><span>a-978c3779<\/span><\/button>/);
+ assert.match(running,/<button[^>]*role="tab"[^>]*aria-selected="false"[^>]*><span>a-ec0466d8<\/span><\/button>/,"assigned member without an attempt stays listed while the stage is running");
+ assert.match(running,/data-status="pending"[^>]*><span>a-ec0466d8<\/span>/);
+ assert.match(running,/<span class="wsc-stage-summary-agent">a-ec0466d8<\/span>/);
+ assert.match(running,/<div><dt>过程<\/dt><dd>尚未开始<\/dd><\/div>/);
  const direct=renderRun({...base,stage_assignments:{review:[]},stage_results:{review:{version:1,task:'汇总审查',outcome:'阶段已完成',process:'综合成员结果',source:'stage',generated_at:'2026-12-29T02:02:00Z',source_ref:'outputs/review/stage-summary.md',node_id:'review'}}});
  assert.doesNotMatch(direct,/<h4>阶段汇总<\/h4>|<h4>阶段概览<\/h4>|wsc-stage-overview/);
  assert.doesNotMatch(direct,/wsc-stage-members|wsc-stage-summary-list/,"stages without member cards hide the member group");

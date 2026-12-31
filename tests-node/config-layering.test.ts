@@ -31,7 +31,7 @@ function userConfig(home: string): string {
   return path.join(home, ".config", "agentmesh", "config.toml");
 }
 
-function projectConfig(workspace: string): string {
+function legacyProjectConfig(workspace: string): string {
   return path.join(workspace, ".agentmesh", "config.toml");
 }
 
@@ -64,15 +64,6 @@ function withAgentmeshEnv(
   }
 }
 
-function assertProjectConfigThrows(lines: string[], pattern: RegExp): void {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(projectConfig(sandbox.workspace), lines);
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(() => loadConfig(undefined, sandbox.workspace), pattern);
-  });
-}
-
 function assertUserConfigThrows(lines: string[], pattern: RegExp): void {
   const sandbox = makeSandbox();
   test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
@@ -95,6 +86,33 @@ test("loadConfig reads user config when no project config exists", () => {
   withAgentmeshEnv(sandbox.home, undefined, () => {
     const config = loadConfig(undefined, sandbox.workspace);
     assert.deepEqual(Object.keys(config.agents), ["user_planner"]);
+  });
+});
+
+test("loadConfig ignores legacy project config files", () => {
+  const sandbox = makeSandbox();
+  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
+  writeConfig(legacyProjectConfig(sandbox.workspace), [
+    "schema_version = 1",
+    "",
+    "[agents.project_executor]",
+    'adapter = "command"',
+    "",
+    "[context_policy]",
+    "max_files = 5",
+  ]);
+  writeConfig(path.join(sandbox.workspace, "agentmesh.toml"), [
+    "schema_version = 1",
+    "",
+    "[context_policy]",
+    "max_files = 9",
+  ]);
+
+  withAgentmeshEnv(sandbox.home, undefined, () => {
+    assert.throws(
+      () => loadConfig(undefined, sandbox.workspace),
+      /no config found; searched:/,
+    );
   });
 });
 
@@ -149,60 +167,6 @@ test("loadConfig maps pre-2.1.4 Agent fields into the three context levels", () 
   assert.throws(() => resolveAgent(loaded, "legacy_lean"), /agent is disabled: legacy_lean/);
 });
 
-test("loadConfig rejects resource sections in project config", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(projectConfig(sandbox.workspace), [
-    "schema_version = 1",
-    "",
-    "[agents.project_executor]",
-    'adapter = "command"',
-  ]);
-
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /agents are user-scoped and cannot be set in project config/,
-    );
-  });
-});
-
-test("loadConfig rejects MCP server sections in project config", () => {
-  assertProjectConfigThrows([
-    "schema_version = 1",
-    "",
-    "[mcp_servers.docs]",
-    'command = "docs-mcp"',
-  ], /mcp_servers are user-scoped and cannot be set in project config/);
-});
-
-test("loadConfig merges user resources and project policy layers", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(userConfig(sandbox.home), [
-    "schema_version = 1",
-    "",
-    "[agents.user_planner]",
-    'adapter = "command"',
-    "",
-    "[mcp_servers.user_docs]",
-    'command = "docs-mcp"',
-  ]);
-  writeConfig(projectConfig(sandbox.workspace), [
-    "schema_version = 1",
-    "",
-    "[context_policy]",
-    "max_files = 5",
-  ]);
-
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    const config = loadConfig(undefined, sandbox.workspace);
-    assert.deepEqual(Object.keys(config.agents), ["user_planner"]);
-    assert.deepEqual(Object.keys(config.mcp_servers), ["user_docs"]);
-    assert.equal(config.context_policy.max_files, 5);
-  });
-});
-
 test("loadConfig treats explicit config as highest-precedence overlay", () => {
   const sandbox = makeSandbox();
   test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
@@ -212,18 +176,18 @@ test("loadConfig treats explicit config as highest-precedence overlay", () => {
     "",
     "[agents.user_planner]",
     'adapter = "command"',
-  ]);
-  writeConfig(projectConfig(sandbox.workspace), [
-    "schema_version = 1",
     "",
     "[context_policy]",
-    "max_files = 5",
+    "max_files = 8",
   ]);
   writeConfig(overlayConfig, [
     "schema_version = 1",
     "",
     "[agents.overlay_reviewer]",
     'adapter = "command"',
+    "",
+    "[context_policy]",
+    "max_files = 5",
   ]);
 
   withAgentmeshEnv(sandbox.home, undefined, () => {
@@ -246,12 +210,6 @@ test("loadConfig treats AGENTMESH_CONFIG as highest-precedence overlay", () => {
     "[agents.user_planner]",
     'adapter = "command"',
   ]);
-  writeConfig(projectConfig(sandbox.workspace), [
-    "schema_version = 1",
-    "",
-    "[context_policy]",
-    "max_files = 5",
-  ]);
   writeConfig(envConfig, [
     "schema_version = 1",
     "",
@@ -265,7 +223,6 @@ test("loadConfig treats AGENTMESH_CONFIG as highest-precedence overlay", () => {
       "env_reviewer",
       "user_planner",
     ]);
-    assert.equal(config.context_policy.max_files, 5);
   });
 });
 
@@ -308,7 +265,7 @@ test("loadConfig rejects duplicate MCP server ids across user and explicit layer
     "schema_version = 1",
     "",
     "[mcp_servers.docs]",
-    'command = "project-docs"',
+    'command = "explicit-docs"',
   ]);
 
   withAgentmeshEnv(sandbox.home, undefined, () => {
@@ -331,12 +288,6 @@ test("loadConfig rejects malformed MCP server configs", () => {
     "[mcp_servers.bad_args]",
     'command = "mcp-server"',
     'args = ["ok", 7]',
-    "",
-    '[mcp_servers."bad id"]',
-    'command = "mcp-server"',
-    "",
-    '[mcp_servers."bad:colon"]',
-    'command = "mcp-server"',
   ]);
 
   withAgentmeshEnv(sandbox.home, undefined, () => {
@@ -391,7 +342,6 @@ test("loadConfig rejects malformed agent registration metadata", () => {
     'adapter = "command"',
     "timeout_seconds = 10",
   ], /agents\.runner\.timeout_seconds must be between 30 and 3600/);
-
 });
 
 test("loadConfig merges context policy layers conservatively", () => {
@@ -409,21 +359,15 @@ test("loadConfig merges context policy layers conservatively", () => {
     'denied_paths = ["secrets"]',
     'redact_patterns = ["API_KEY=[A-Za-z0-9]+"]',
   ]);
-  writeConfig(projectConfig(sandbox.workspace), [
-    "schema_version = 1",
-    "",
-    "[context_policy]",
-    "max_bytes = 1024",
-    'required_sources = ["docs/project.md"]',
-    'denied_paths = ["docs/private.md"]',
-    'redact_patterns = ["SECRET=[^\\\\n]+"]',
-  ]);
   writeConfig(overlayConfig, [
     "schema_version = 1",
     "",
     "[context_policy]",
+    "max_bytes = 1024",
     "max_files = 2",
     'required_sources = ["docs/overlay.md"]',
+    'denied_paths = ["docs/private.md"]',
+    'redact_patterns = ["SECRET=[^\\\\n]+"]',
   ]);
 
   withAgentmeshEnv(sandbox.home, undefined, () => {
@@ -432,7 +376,7 @@ test("loadConfig merges context policy layers conservatively", () => {
       max_bytes: 1024,
       max_files: 2,
       freshness_max_age_seconds: 86400,
-      required_sources: ["docs/base.md", "docs/project.md", "docs/overlay.md"],
+      required_sources: ["docs/base.md", "docs/overlay.md"],
       denied_paths: ["secrets", "docs/private.md"],
       redact_patterns: ["API_KEY=[A-Za-z0-9]+", "SECRET=[^\\n]+"],
     });
@@ -440,47 +384,27 @@ test("loadConfig merges context policy layers conservatively", () => {
 });
 
 test("loadConfig rejects malformed context policy configs", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(projectConfig(sandbox.workspace), [
+  assertUserConfigThrows([
     "schema_version = 1",
     "",
     "[context_policy]",
     "max_bytes = -1",
     'required_sources = ["docs/base.md", 7]',
-  ]);
+  ], /context_policy\.max_bytes must be a positive integer|context_policy\.required_sources must be a list of strings/);
 
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /context_policy\.max_bytes must be a positive integer|context_policy\.required_sources must be a list of strings/,
-    );
-  });
-});
-
-test("loadConfig rejects non-array context policy list fields with schema diagnostics", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(projectConfig(sandbox.workspace), [
+  assertUserConfigThrows([
     "schema_version = 1",
     "",
     "[context_policy]",
     "required_sources = 7",
-  ]);
-
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /context_policy\.required_sources must be a list of strings/,
-    );
-  });
+  ], /context_policy\.required_sources must be a list of strings/);
 });
 
-test("loadConfig merges review and release policies by workflow", () => {
+test("explicit overlay accepts review and release policies; user config rejects them", () => {
   const sandbox = makeSandbox();
   test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
   const overlayConfig = path.join(sandbox.root, "overlay.toml");
-  writeConfig(projectConfig(sandbox.workspace), [
+  writeConfig(overlayConfig, [
     "schema_version = 1",
     "",
     "[review_policy.w-67ef1b1f]",
@@ -490,48 +414,34 @@ test("loadConfig merges review and release policies by workflow", () => {
     'required_evidence = ["tests"]',
     'needs_decision_risks = ["migration"]',
   ]);
-  writeConfig(overlayConfig, [
-    "schema_version = 1",
-    "",
-    "[review_policy.w-67ef1b1f]",
-    'required_review_profiles = ["reviewer.accessibility"]',
-    "",
-    "[release_policy.w-67ef1b1f]",
-    'required_evidence = ["diff-check"]',
-    'needs_decision_risks = ["data-loss"]',
-  ]);
 
   withAgentmeshEnv(sandbox.home, undefined, () => {
     const config = loadConfig(overlayConfig, sandbox.workspace);
     assert.deepEqual(config.review_policy["w-67ef1b1f"], {
-      required_review_profiles: ["reviewer.security", "reviewer.accessibility"],
+      required_review_profiles: ["reviewer.security"],
     });
     assert.deepEqual(config.release_policy["w-67ef1b1f"], {
-      required_evidence: ["tests", "diff-check"],
-      needs_decision_risks: ["migration", "data-loss"],
+      required_evidence: ["tests"],
+      needs_decision_risks: ["migration"],
     });
   });
-});
 
-test("loadConfig rejects user-scoped review and release policy", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(userConfig(sandbox.home), [
+  assertUserConfigThrows([
     "schema_version = 1",
     "",
     "[review_policy.w-67ef1b1f]",
     'required_review_profiles = ["reviewer.security"]',
-  ]);
+  ], /review_policy is explicit-only and cannot be set in user config/);
 
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /review_policy is project-scoped and cannot be set in user config/,
-    );
-  });
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[release_policy.w-67ef1b1f]",
+    'required_evidence = ["tests"]',
+  ], /release_policy is explicit-only and cannot be set in user config/);
 });
 
-test("loadConfig merges run defaults and execution policy conservatively", () => {
+test("loadConfig merges run defaults and execution policy from user and explicit layers", () => {
   const sandbox = makeSandbox();
   test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
   const overlayConfig = path.join(sandbox.root, "overlay.toml");
@@ -539,43 +449,32 @@ test("loadConfig merges run defaults and execution policy conservatively", () =>
     "schema_version = 1",
     "",
     "[run_defaults]",
-    "adapter_timeout_secs = 30",
-    "retry_attempts = 2",
+    "adapter_timeout_secs = 300",
     "",
     "[execution_policy]",
-    "max_adapter_timeout_secs = 20",
+    "max_fanout_concurrency = 4",
     "max_retry_attempts = 3",
     "require_user_gate = false",
     "allow_auto_dispatch = true",
   ]);
-  writeConfig(projectConfig(sandbox.workspace), [
-    "schema_version = 1",
-    "",
-    "[run_defaults]",
-    "adapter_timeout_secs = 25",
-    "event_page_size = 100",
-    "",
-    "[execution_policy]",
-    "max_adapter_timeout_secs = 10",
-    "max_retry_attempts = 1",
-    "require_user_gate = true",
-  ]);
   writeConfig(overlayConfig, [
     "schema_version = 1",
     "",
+    "[run_defaults]",
+    "adapter_timeout_secs = 120",
+    "",
     "[execution_policy]",
+    "max_fanout_concurrency = 2",
+    "max_retry_attempts = 1",
+    "require_user_gate = true",
     "allow_auto_dispatch = false",
   ]);
 
   withAgentmeshEnv(sandbox.home, undefined, () => {
     const config = loadConfig(overlayConfig, sandbox.workspace);
-    assert.deepEqual(config.run_defaults, {
-      adapter_timeout_secs: 25,
-      event_page_size: 100,
-      retry_attempts: 2,
-    });
+    assert.deepEqual(config.run_defaults, { adapter_timeout_secs: 120 });
     assert.deepEqual(config.execution_policy, {
-      max_adapter_timeout_secs: 10,
+      max_fanout_concurrency: 2,
       max_retry_attempts: 1,
       require_user_gate: true,
       allow_auto_dispatch: false,
@@ -583,9 +482,47 @@ test("loadConfig merges run defaults and execution policy conservatively", () =>
   });
 });
 
-test("loadConfig keeps user model aliases and project capability profiles separate", () => {
+test("loadConfig validates adapter_timeout_secs bounds and rejects removed timeout fields", () => {
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[run_defaults]",
+    "adapter_timeout_secs = 0",
+  ], /run_defaults\.adapter_timeout_secs must be between 1 and 3600/);
+
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[run_defaults]",
+    "dispatch_timeout_secs = 60",
+  ], /run_defaults\.dispatch_timeout_secs was removed/);
+
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[run_defaults]",
+    "event_page_size = 100",
+  ], /run_defaults\.event_page_size was removed/);
+
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[execution_policy]",
+    "max_adapter_timeout_secs = 600",
+  ], /execution_policy\.max_adapter_timeout_secs was removed; set run_defaults\.adapter_timeout_secs instead/);
+
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[execution_policy]",
+    "max_dispatch_timeout_secs = 600",
+  ], /execution_policy\.max_dispatch_timeout_secs was removed/);
+});
+
+test("explicit overlay accepts capability profiles; user config rejects them", () => {
   const sandbox = makeSandbox();
   test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
+  const overlayConfig = path.join(sandbox.root, "overlay.toml");
   writeConfig(userConfig(sandbox.home), [
     "schema_version = 1",
     "",
@@ -596,17 +533,16 @@ test("loadConfig keeps user model aliases and project capability profiles separa
     "[capability_profile_preferences.\"reviewer.long_context\"]",
     'agents = ["local_reviewer"]',
   ]);
-  writeConfig(projectConfig(sandbox.workspace), [
+  writeConfig(overlayConfig, [
     "schema_version = 1",
     "",
     "[capability_profiles.\"reviewer.long_context\"]",
     'stage = "review"',
-    'required_capabilities = ["review", "long_context"]',
     "min_count = 1",
   ]);
 
   withAgentmeshEnv(sandbox.home, undefined, () => {
-    const config = loadConfig(undefined, sandbox.workspace);
+    const config = loadConfig(overlayConfig, sandbox.workspace);
     assert.deepEqual(config.model_aliases.mimo, {
       adapter: "codex-cli",
       model: "gpt-5.5",
@@ -619,99 +555,119 @@ test("loadConfig keeps user model aliases and project capability profiles separa
       agents: ["local_reviewer"],
     });
   });
-});
 
-test("loadConfig rejects personal alias sections in project config", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(projectConfig(sandbox.workspace), [
-    "schema_version = 1",
-    "",
-    "[model_aliases.mimo]",
-    'adapter = "codex-cli"',
-    'model = "gpt-5.5"',
-  ]);
-
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /model_aliases is user-scoped and cannot be set in project config/,
-    );
-  });
-});
-
-test("loadConfig rejects project capability profiles in user config", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(userConfig(sandbox.home), [
+  assertUserConfigThrows([
     "schema_version = 1",
     "",
     "[capability_profiles.\"reviewer.long_context\"]",
     'stage = "review"',
-    'required_capabilities = ["review", "long_context"]',
     "min_count = 1",
-  ]);
-
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /capability_profiles is project-scoped and cannot be set in user config/,
-    );
-  });
-});
-
-test("loadConfig rejects project-scoped capability profile preferences", () => {
-  const sandbox = makeSandbox();
-  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
-  writeConfig(projectConfig(sandbox.workspace), [
-    "schema_version = 1",
-    "",
-    "[capability_profile_preferences.\"reviewer.long_context\"]",
-    'agents = ["local_reviewer"]',
-  ]);
-
-  withAgentmeshEnv(sandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, sandbox.workspace),
-      /capability_profile_preferences is user-scoped and cannot be set in project config/,
-    );
-  });
+  ], /capability_profiles is explicit-only and cannot be set in user config/);
 });
 
 test("loadConfig rejects malformed model alias and capability profile configs", () => {
-  const badAliasSandbox = makeSandbox();
-  test.after(() => rmSync(badAliasSandbox.root, { recursive: true, force: true }));
-  writeConfig(userConfig(badAliasSandbox.home), [
+  assertUserConfigThrows([
     "schema_version = 1",
     "",
     "[model_aliases.mimo]",
     'adapter = "codex-cli"',
     'model = "gpt-5.5"',
     'extra = "ignored"',
-  ]);
+  ], /model_aliases\.mimo\.extra is not supported/);
 
-  withAgentmeshEnv(badAliasSandbox.home, undefined, () => {
-    assert.throws(
-      () => loadConfig(undefined, badAliasSandbox.workspace),
-      /model_aliases\.mimo\.extra is not supported/,
-    );
-  });
-
-  const badProfileSandbox = makeSandbox();
-  test.after(() => rmSync(badProfileSandbox.root, { recursive: true, force: true }));
-  writeConfig(projectConfig(badProfileSandbox.workspace), [
+  const sandbox = makeSandbox();
+  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
+  const overlayConfig = path.join(sandbox.root, "overlay.toml");
+  writeConfig(overlayConfig, [
     "schema_version = 1",
     "",
     "[capability_profiles.\"reviewer.long_context\"]",
     'stage = "deploy"',
-    'required_capabilities = ["review", "long_context"]',
     "min_count = 1",
   ]);
-
-  withAgentmeshEnv(badProfileSandbox.home, undefined, () => {
+  withAgentmeshEnv(sandbox.home, undefined, () => {
     assert.throws(
-      () => loadConfig(undefined, badProfileSandbox.workspace),
+      () => loadConfig(overlayConfig, sandbox.workspace),
       /capability_profiles\.reviewer\.long_context\.stage is not a supported stage/,
     );
   });
+});
+
+test("loadConfig rejects removed configuration sections and capability profile keys", () => {
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[rooms]",
+    "enabled = false",
+  ], /unsupported section or key: rooms/);
+
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[workflow_defaults.w-67ef1b1f]",
+    'plan = ["current"]',
+  ], /unsupported section or key: workflow_defaults/);
+
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[default_stage_agents]",
+    'agents = ["current"]',
+  ], /unsupported section or key: default_stage_agents/);
+
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[fallback]",
+    'agents = ["current"]',
+  ], /unsupported section or key: fallback/);
+
+  const sandbox = makeSandbox();
+  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
+  const overlayConfig = path.join(sandbox.root, "overlay.toml");
+  writeConfig(overlayConfig, [
+    "schema_version = 1",
+    "",
+    "[capability_profiles.\"reviewer.long_context\"]",
+    'stage = "review"',
+    'required_capabilities = ["review"]',
+    "min_count = 1",
+  ]);
+  withAgentmeshEnv(sandbox.home, undefined, () => {
+    assert.throws(
+      () => loadConfig(overlayConfig, sandbox.workspace),
+      /capability_profiles\.reviewer\.long_context\.required_capabilities is not supported/,
+    );
+  });
+});
+
+test("loadConfig defaults max_fanout_concurrency to 3 and enforces 1-10", () => {
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[execution_policy]",
+    "max_fanout_concurrency = 0",
+  ], /execution_policy\.max_fanout_concurrency must be between 1 and 10/);
+
+  assertUserConfigThrows([
+    "schema_version = 1",
+    "",
+    "[execution_policy]",
+    "max_fanout_concurrency = 11",
+  ], /execution_policy\.max_fanout_concurrency must be between 1 and 10/);
+
+  const sandbox = makeSandbox();
+  test.after(() => rmSync(sandbox.root, { recursive: true, force: true }));
+  const overlayConfig = path.join(sandbox.root, "overlay.toml");
+  writeConfig(overlayConfig, ["schema_version = 1"]);
+  withAgentmeshEnv(sandbox.home, undefined, () => {
+    const config = loadConfig(overlayConfig, sandbox.workspace);
+    assert.equal(config.execution_policy.max_fanout_concurrency, 3);
+  });
+  for (const value of [1, 10]) {
+    writeConfig(overlayConfig, ["schema_version = 1", "", "[execution_policy]", `max_fanout_concurrency = ${value}`]);
+    withAgentmeshEnv(sandbox.home, undefined, () => {
+      assert.equal(loadConfig(overlayConfig, sandbox.workspace).execution_policy.max_fanout_concurrency, value);
+    });
+  }
 });

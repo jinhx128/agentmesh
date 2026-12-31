@@ -20,7 +20,7 @@ denied_paths = ["secrets", ".env"]
 redact_patterns = ["API_KEY=[A-Za-z0-9]+"]
 ```
 
-Recommended checkout-local starting point:
+Recommended user-config starting point:
 
 ```toml
 [context_policy]
@@ -56,7 +56,7 @@ Unknown fields fail fast. Array fields must contain only strings.
 
 ## Merge Rules
 
-Config layer order is user -> project -> explicit overlay.
+Config layer order is user -> explicit overlay (project auto-discovery was removed).
 
 - `required_sources`, `denied_paths`, and `redact_patterns` are unioned in layer
   order with duplicates removed.
@@ -127,8 +127,8 @@ available source path/URI/command references near the marker. Agents and
 reviewers must treat truncated context as incomplete evidence and record
 residual risk instead of assuming omitted content is irrelevant.
 
-Studio reads `status.json.resolved_context_policy` through the packet browser
-summary and shows a compact policy summary in the run overview.
+`status.json.resolved_context_policy` records the effective policy for future
+readers. Studio UI does not yet render a context policy summary.
 
 `--exclude-correction <id>` is a per-run escape hatch for active correction
 records that are not relevant to the current task. It does not remove the

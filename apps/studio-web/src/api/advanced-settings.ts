@@ -1,41 +1,18 @@
 import type { StudioApiClient } from "./client.js";
 
-export type StudioConfigSource = "user" | "project" | "explicit";
-export type StudioStageType = "plan" | "execute" | "verify" | "review" | "decide";
+export type StudioConfigSource = "user" | "explicit";
 
 export interface StudioConfigSourceRef {
   source: StudioConfigSource;
   path: string;
 }
 
-export interface StudioDefaultStageAgentsConfig {
-  agents?: string[];
-  stage_types: Partial<Record<StudioStageType, { agents: string[] }>>;
-}
-
-export interface StudioFallbackConfig {
-  agents?: string[];
-  max_attempts_per_agent?: number;
-  timeout_seconds?: number;
-  stage_types: Partial<Record<StudioStageType, {
-    agents?: string[];
-    inherit_common?: boolean;
-    max_attempts_per_agent?: number;
-    timeout_seconds?: number;
-  }>>;
-}
-
 export interface StudioRunDefaultsConfig {
-  dispatch_timeout_secs?: number;
   adapter_timeout_secs?: number;
-  event_page_size?: number;
-  retry_attempts?: number;
 }
 
 export interface StudioExecutionPolicyConfig {
   max_fanout_concurrency?: number;
-  max_dispatch_timeout_secs?: number;
-  max_adapter_timeout_secs?: number;
   max_retry_attempts?: number;
   require_user_gate?: boolean;
   allow_auto_dispatch?: boolean;
@@ -58,15 +35,10 @@ export interface StudioAdvancedSettingsPayload {
 
 export interface StudioAdvancedSettingsUpdateRequest {
   run_defaults?: {
-    dispatch_timeout_secs?: number | null;
     adapter_timeout_secs?: number | null;
-    event_page_size?: number | null;
-    retry_attempts?: number | null;
   };
   execution_policy?: {
     max_fanout_concurrency?: number | null;
-    max_dispatch_timeout_secs?: number | null;
-    max_adapter_timeout_secs?: number | null;
     max_retry_attempts?: number | null;
     require_user_gate?: boolean | null;
     allow_auto_dispatch?: boolean | null;

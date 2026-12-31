@@ -5,12 +5,13 @@ import { coordinationFixture } from "./fixtures/coordination.js";
 import { ConversationExecutor } from "../packages/runtime/src/conversations/executor.js";
 import { visibleConversationMessages, supersededContextIds } from "../packages/runtime/src/conversations/context.js";
 import { controlMessageExecution, resumeMessageExecutions } from "../packages/runtime/src/conversations/message-executions.js";
-import { invalidateRevisedRequestState, isRevisionRoot, expandRevisionScope } from "../packages/runtime/src/conversations/message-revisions.js";
+import { invalidateRevisedRequestState, isRevisionRoot, expandRevisionScope, messageRevisionStatus } from "../packages/runtime/src/conversations/message-revisions.js";
 import { deliveryReceiptBinding } from "../packages/runtime/src/member-sessions/delivery-receipt.js";
 import { createHistoryRecoveries, pendingHistoryRecovery } from "../packages/runtime/src/conversations/history-recovery.js";
 import { canDispatchMessage, rootRequestTerminal } from "../packages/runtime/src/conversations/dispatch-grants.js";
 import { memberSessionKey, revertedPrefixKnownMessageIds } from "../packages/runtime/src/conversations/native-runner.js";
 import { conversationBusy, requestConversationControl, settleConversationControl } from "../packages/runtime/src/conversations/lifecycle.js";
+import { noteUserRootClaim, resolveResumePlan } from "../packages/runtime/src/conversations/resume-scope.js";
 import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 const cancelled = () => ({ state: "cancelled" as const, code: "CANCELLED", text: "", unspawned: false, startedAt: null, endedAt: new Date().toISOString() });
@@ -46,8 +47,8 @@ test("conversation pause resume v2 scenarios", groupedScenarios([
     assert.equal(clone.transport!.messages.filter(message => message.executionId).length, 1, "re-entering resume cannot duplicate the continuation");
   } finally { await executor.stop().catch(() => undefined); }
 })],
-  ["a pause-time new message runs alone and the later continue resumes A before queued B", () => coordinationFixture(async f => {
-  await f.client.send(f.value.workspaceId, f.value.id, "A", "send-a", ["a"]);
+  ["a pause-time new message becomes current and later continue leaves the older pause dormant while queued B runs", () => coordinationFixture(async f => {
+  const a = await f.client.send(f.value.workspaceId, f.value.id, "A", "send-a", ["a"]);
   await f.client.send(f.value.workspaceId, f.value.id, "B", "send-b", ["a"]);
   let first = true, started!: () => void; const startedPromise = new Promise<void>(resolve => started = resolve); const calls: { messageId: string; text: string }[] = [];
   const executor = new ConversationExecutor(f.api, { async run({ turn, context, signal }) {
@@ -69,14 +70,54 @@ test("conversation pause resume v2 scenarios", groupedScenarios([
     current = await f.client.show(f.value.workspaceId, f.value.id);
     assert.deepEqual(calls.slice(beforeNew).map(call => call.messageId), [d.messageId!], "only D receives the pause-time grant");
     assert.equal(current.state, "paused", "D completion keeps the global pause");
+    assert.deepEqual(current.resumeScope?.rootMessageIds, [], "claiming D retires the older default resume scope");
+    assert.equal(current.resumeScope?.foregroundRootMessageId, d.messageId);
+    assert.equal(current.messageRevisionStatus?.continueMessageId, null);
 
-    await command(f, current, "continue");
+    await assert.rejects(f.client.command(f.value.workspaceId, f.value.id, { kind: "resume" }, "resume-no-target", current.revision), /RESUME_TARGET_UNAVAILABLE/);
+    current = await f.client.show(f.value.workspaceId, f.value.id);
+    assert.equal(current.state, "paused", "a generic resume without a default target does not release the queue");
+    assert.equal(current.transport!.queue.frozen, true);
+    await f.client.command(f.value.workspaceId, f.value.id, { kind: "resume", target: { kind: "queue" } }, "queue-restore-after-d", current.revision);
     for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
     current = await f.client.show(f.value.workspaceId, f.value.id);
     const executedAfterContinue = calls.slice(beforeNew + 1);
-    assert.ok(executedAfterContinue[0].text.includes("继续"), "the interrupted root resumes first");
     const b = current.transport!.messages.find(message => message.text === "B")!;
-    assert.equal(executedAfterContinue.at(-1)?.messageId, b.id, "queued B follows the continuation");
+    assert.deepEqual(executedAfterContinue.map(call => call.messageId), [b.id], "queued B runs via explicit queue restore, but the older paused A is not resumed implicitly");
+    const aExecution = current.executions!.find(execution => execution.rootMessageId === a.messageId)!;
+    assert.equal(aExecution.state, "paused");
+    assert.ok(!aExecution.pauseCheckpoints?.[0]?.continuationMessageId, "no hidden continuation is created for the retired root");
+  } finally { await executor.stop().catch(() => undefined); }
+})],
+  ["queue restore unfreezes queued work without resuming older pauses, and explicit roots resume only the selected request", () => coordinationFixture(async f => {
+  const a = await f.client.send(f.value.workspaceId, f.value.id, "A", "send-a", ["a"]);
+  await f.client.send(f.value.workspaceId, f.value.id, "B", "send-b", ["a"]);
+  let first = true, started!: () => void; const startedPromise = new Promise<void>(resolve => started = resolve); const calls: string[] = [];
+  const executor = new ConversationExecutor(f.api, { async run({ turn, signal }) {
+    calls.push(turn.messageId);
+    if (first) { first = false; started(); return new Promise(resolve => signal.addEventListener("abort", () => resolve(cancelled()), { once: true })); }
+    return done(`reply:${turn.messageId}`);
+  } });
+  try {
+    await executor.tick(); await startedPromise;
+    let current = await f.client.show(f.value.workspaceId, f.value.id);
+    await f.client.command(f.value.workspaceId, f.value.id, { kind: "pause" }, "pause", current.revision);
+    await executor.tick(); await executor.idle(); await executor.tick();
+    current = await f.client.show(f.value.workspaceId, f.value.id);
+    assert.equal(current.state, "paused");
+    assert.equal(current.messageRevisionStatus?.continueMessageId, a.messageId);
+    await f.client.command(f.value.workspaceId, f.value.id, { kind: "resume", target: { kind: "queue" } }, "queue-only", current.revision);
+    for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
+    current = await f.client.show(f.value.workspaceId, f.value.id);
+    assert.equal(current.state, "active");
+    assert.equal(current.executions!.find(execution => execution.rootMessageId === a.messageId)!.state, "paused");
+    assert.equal(current.transport!.messages.find(message => message.text === "B")!.status, "succeeded", "queue restore runs queued B");
+    assert.ok(!calls.some(id => current.transport!.messages.find(message => message.id === id)?.text.includes("继续")), "queue-only does not create A continuation");
+
+    await f.client.command(f.value.workspaceId, f.value.id, { kind: "resume", target: { kind: "roots", rootMessageIds: [a.messageId!] } }, "explicit-root", current.revision);
+    for (let i = 0; i < 5; i++) { await executor.tick(); await executor.idle(); }
+    current = await f.client.show(f.value.workspaceId, f.value.id);
+    assert.equal(current.executions!.find(execution => execution.rootMessageId === a.messageId)!.state, "completed");
   } finally { await executor.stop().catch(() => undefined); }
 })],
   ["modifying a successful message creates a context recovery and removes its old request and reply from model context", () => coordinationFixture(async f => {
@@ -157,8 +198,8 @@ test("conversation pause resume v2 scenarios", groupedScenarios([
   assert.equal(settleConversationControl(value), true);
   assert.equal(value.state, "paused");
 }],
-  ["resume puts an older coordinated member fan-out ahead of a newer paused coordinator call", () => {
-  const value: any = { primaryRevision: 0, transport: { messages: [
+  ["explicitly selected older coordinated member fan-out resumes ahead of a newer paused coordinator call", () => {
+  const value: any = { primaryRevision: 0, resumeScope: { rootMessageIds: ["old-root", "new-root"], foregroundRootMessageId: "new-root" }, transport: { messages: [
       { id: "old-root", sequence: 1, text: "old", status: "cancelled", addressedParticipantIds: ["a", "b", "c"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a" }, primaryRevision: 0 },
       { id: "new-root", sequence: 2, text: "new", status: "cancelled", addressedParticipantIds: ["a", "b", "c"], routing: { mode: "coordinated", version: 2, coordinatorParticipantId: "a" }, primaryRevision: 0 },
     ] }, participants: [], turns: [
@@ -175,7 +216,7 @@ test("conversation pause resume v2 scenarios", groupedScenarios([
   assert.deepEqual(created.map((message: any) => message.addressedParticipantIds[0]), ["b", "c", "a"], "existing member work gets the earlier queue positions");
   assert.deepEqual(created.map((message: any) => message.dispatchOrder), [1, 2, 3]);
 }],
-  ["continue orders the most recently interrupted task before older paused roots, then unsent FIFO", () => {
+  ["default continue restores only the current paused root and leaves older paused roots dormant", () => {
   const value: any = { state: "paused", transport: { messages: [
       { id: "a", sequence: 1, text: "A", status: "cancelled", addressedParticipantIds: ["a"], primaryRevision: 0 },
       { id: "b", sequence: 2, text: "B", status: "queued", addressedParticipantIds: ["a"], primaryRevision: 0 },
@@ -188,9 +229,25 @@ test("conversation pause resume v2 scenarios", groupedScenarios([
     ] };
   resumeMessageExecutions(value);
   const byText = new Map<string, any>(value.transport.messages.map((message: any) => [message.text, message]));
-  assert.equal(byText.get("B").dispatchOrder, 3);
+  assert.equal(byText.get("B").dispatchOrder, 2);
   assert.equal(value.executions.find((execution: any) => execution.id === "ed").pauseCheckpoints[0].continuationMessageId, value.transport.messages.find((message: any) => message.dispatchOrder === 1 && message.executionId).id);
-  assert.equal(value.executions.find((execution: any) => execution.id === "ea").pauseCheckpoints[0].continuationMessageId, value.transport.messages.find((message: any) => message.dispatchOrder === 2 && message.executionId).id);
+  const older = value.executions.find((execution: any) => execution.id === "ea");
+  assert.equal(older.state, "paused");
+  assert.equal(older.pauseCheckpoints[0].continuationMessageId, undefined, "the older paused root is not resumed by default");
+}],
+  ["a failed latest request hides an older paused root even when its internal turn is newer", () => {
+  const value: any = { state: "paused", participants: [], transport: { queue: { frozen: true, reason: "user" }, messages: [
+      { id: "old", sequence: 1, text: "old", status: "cancelled", addressedParticipantIds: ["a"], primaryRevision: 0 },
+      { id: "latest", sequence: 2, text: "latest", status: "failed", addressedParticipantIds: ["a"], primaryRevision: 0, attempts: [{ id: "latest-turn", state: "failed" }] },
+      { id: "internal", sequence: 3, text: "retry", status: "cancelled", executionId: "old-exec", internal: true, addressedParticipantIds: ["a"], primaryRevision: 0 },
+    ] }, turns: [
+      { id: "old-turn", executionId: "old-exec", participantId: "a", channel: "control", epoch: 1, messageId: "old" },
+      { id: "internal-turn", executionId: "old-exec", participantId: "a", channel: "control", epoch: 1, messageId: "internal" },
+    ], executions: [{ id: "old-exec", rootMessageId: "old", ownerParticipantId: "a", state: "paused", suspendedState: "active", revision: 0, delegations: [],
+      pauseCheckpoints: [{ turnId: "old-turn", participantId: "a", inputMessageIds: ["old"] }], budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null }] };
+  const status = messageRevisionStatus(value);
+  assert.equal(status.continueMessageId, null, "the failed current request blocks fallback to the old pause");
+  assert.deepEqual(status.resumeTargets.map((target: any) => [target.rootMessageId, target.isDefault]), [["old", false]]);
 }],
   ["a blocked history recovery still fences the binding until a retry proves it applied", () => {
   const value: any = { participants: [{ id: "a", profile: { toolId: "codex-cli" } }], providerSessionBindings: [{ participantId: "a", channel: "control", epoch: 1 }],
@@ -334,3 +391,218 @@ test("conversation pause resume v2 scenarios", groupedScenarios([
   assert.equal(new Set(created.map((message: any) => message.id)).size, 2);
 }],
 ]));
+
+test("a paused coordinated retry root resumes under the original user request", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await client.send(value.workspaceId, value.id, "coordinate", "root", ["b", "c"], { routingVersion: 1, expectedPrimaryRevision: 0 });
+  const read = () => api.store.read(value.workspaceId, value.id);
+  let retryId = "", started!: () => void, calls = 0;
+  const startedPromise = new Promise<void>(resolve => started = resolve);
+  const executor = new ConversationExecutor(api, { async run({ turn, signal, context }) {
+    if (turn.messageId === root.messageId) return { ...done(""), state: "failed" as const, code: "PROVIDER_FAILED", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() };
+    const text = context.messages.find(message => message.id === turn.messageId)?.text ?? "";
+    if (!turn.delegationId && calls++ === 0) {
+      started();
+      return new Promise(resolve => signal.addEventListener("abort", () => resolve(cancelled()), { once: true }));
+    }
+    if (!turn.delegationId && text.startsWith("用户已明确继续")) return { ...done("retry plan"), workOutput: { text: "retry plan", disposition: "done" as const, actions: [{ kind: "task.delegate", id: "b", ownerParticipantId: "b", title: "b", request: "work", dependsOn: [] }] } };
+    if (!turn.delegationId) return done("final summary");
+    return done("child result");
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    const failed = read().executions![0];
+    assert.equal(failed.state, "failed");
+    const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: failed.id }, "retry", read().revision);
+    retryId = retry.messageId!;
+    await executor.tick(); await startedPromise;
+    let current = await client.show(value.workspaceId, value.id);
+    await client.command(value.workspaceId, value.id, { kind: "pause" }, "pause-retry", current.revision);
+    await executor.tick(); await executor.idle(); await executor.tick();
+    current = await client.show(value.workspaceId, value.id);
+    assert.equal(current.state, "paused");
+    assert.equal(current.resumeScope?.foregroundRootMessageId, root.messageId, "the retry root maps to the original user request");
+    assert.deepEqual(current.resumeScope?.rootMessageIds, [root.messageId]);
+    assert.equal(current.messageRevisionStatus?.continueMessageId, root.messageId);
+    const retryExecution = current.executions!.find(execution => execution.rootMessageId === retryId)!;
+    assert.equal(retryExecution.state, "paused");
+    const target = current.messageRevisionStatus?.resumeTargets?.find(item => item.rootMessageId === root.messageId);
+    assert.ok(target?.executionIds.includes(retryExecution.id));
+    await client.command(value.workspaceId, value.id, { kind: "resume" }, "resume-retry", current.revision);
+    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
+    current = read();
+    assert.equal(current.executions!.find(execution => execution.id === retryExecution.id)!.state, "completed");
+    assert.ok(current.transport!.messages.some(message => message.executionId === retryExecution.id && message.text.startsWith("用户已明确继续")));
+  } finally { await executor.stop().catch(() => undefined); }
+}));
+
+test("work supplements stay off the request-root list and queued work roots count toward queue restore", () => {
+  const value: any = { state: "paused", resumeScope: { foregroundRootMessageId: "origin", rootMessageIds: ["origin"] },
+    transport: { queue: { frozen: true, reason: "user" }, messages: [
+      { id: "origin", sequence: 1, text: "origin", status: "queued", workItemId: "w", addressedParticipantIds: ["a"], primaryRevision: 0 },
+      { id: "supp", sequence: 2, text: "supplement", status: "queued", workItemId: "w", addressedParticipantIds: ["a"], primaryRevision: 0 },
+      { id: "queued-work", sequence: 3, text: "queued work", status: "queued", workItemId: "w2", addressedParticipantIds: ["a"], primaryRevision: 0 },
+    ] }, work: [
+      { goal: { id: "w", state: "paused" }, authority: { originMessageId: "origin" }, conversationSuspendedState: "active" },
+      { goal: { id: "w2", state: "active" }, authority: { originMessageId: "queued-work" }, conversationSuspendedState: "active" },
+    ], executions: [], turns: [] };
+  noteUserRootClaim(value, value.transport.messages[1]);
+  assert.deepEqual(value.resumeScope, { foregroundRootMessageId: "origin", rootMessageIds: ["origin"] });
+  const plan = resolveResumePlan(value);
+  assert.deepEqual(plan.defaultRootIds, ["origin"]);
+  assert.deepEqual(plan.queueMessageIds, ["origin", "queued-work"]);
+});
+
+test("active paused executions and scheduler-only pauses project resume targets; queued retries stay restorable", () => {
+  const active: any = { state: "active", participants: [], transport: { queue: { frozen: false, reason: "none" }, messages: [
+      { id: "root", sequence: 1, text: "root", status: "cancelled", addressedParticipantIds: ["a"], primaryRevision: 0 },
+      { id: "extra", sequence: 2, text: "extra", status: "queued", addressedParticipantIds: ["a"], primaryRevision: 0 },
+    ] }, turns: [], executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "paused", suspendedState: "active", revision: 1,
+      delegations: [{ id: "d", ownerParticipantId: "b", reviewerParticipantId: null, state: "queued", dispatchMessageId: null, dependsOn: [], inputMessageIds: ["root"], revision: 0 }],
+      budget: testExecutionBudget(2, 8, 0, 1000), resultMessageId: null, closingMessageId: null }] };
+  const plan = resolveResumePlan(active);
+  assert.deepEqual(plan.defaultRootIds, ["root"], "a scheduler-owned queued step is resumable without a checkpoint or dispatch message");
+  const status = messageRevisionStatus(active);
+  assert.equal(status.continueMessageId, "root");
+  assert.deepEqual(status.resumeTargets?.map(target => [target.rootMessageId, target.executionIds]), [["root", ["x"]]]);
+  assert.equal(status.resumeQueue.count, 0, "queue restore remains scoped to paused conversations");
+
+  const retryValue: any = { state: "paused", participants: [], transport: { queue: { frozen: true, reason: "user" }, messages: [
+      { id: "old", sequence: 1, text: "old", status: "failed", addressedParticipantIds: ["a"], primaryRevision: 0 },
+      { id: "retry", sequence: 2, text: "retry", status: "queued", addressedParticipantIds: ["a"], primaryRevision: 0, retryOfExecutionId: "old-x" },
+    ] }, executions: [{ id: "old-x", rootMessageId: "old", ownerParticipantId: "a", state: "failed", delegations: [],
+      budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null }], turns: [] };
+  const retryStatus = messageRevisionStatus(retryValue);
+  assert.equal(retryStatus.continueMessageId, null);
+  assert.equal(retryStatus.resumeQueue.count, 1);
+  assert.deepEqual(retryStatus.resumeQueue.messageIds, ["retry"]);
+});
+
+test("a queued coordinated retry paused before dispatch runs after queue restore", () => coordinationFixture(async f => {
+  const root = await f.client.send(f.value.workspaceId, f.value.id, "coordinate", "root", ["b", "c"], { routingVersion: 1, expectedPrimaryRevision: 0 });
+  let retryId = "";
+  const executor = new ConversationExecutor(f.api, { async run({ turn }) {
+    if (turn.messageId === root.messageId) return { ...done(""), state: "failed" as const, code: "PROVIDER_FAILED", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() };
+    if (turn.messageId === retryId) return done("retry plan");
+    return done("reply");
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    let current = await f.client.show(f.value.workspaceId, f.value.id);
+    const failed = current.executions![0]; assert.equal(failed.state, "failed");
+    const retry = await f.client.command(f.value.workspaceId, f.value.id, { kind: "execution.retryCoordinated", executionId: failed.id }, "retry", current.revision);
+    retryId = retry.messageId!;
+    current = await f.client.show(f.value.workspaceId, f.value.id);
+    await f.client.command(f.value.workspaceId, f.value.id, { kind: "pause" }, "pause-retry", current.revision);
+    current = await f.client.show(f.value.workspaceId, f.value.id);
+    assert.equal(current.state, "paused");
+    assert.equal(current.messageRevisionStatus?.continueMessageId, null);
+    assert.equal(current.messageRevisionStatus?.resumeQueue?.count, 1);
+    assert.deepEqual(current.messageRevisionStatus?.resumeQueue?.messageIds, [retryId]);
+    await f.client.command(f.value.workspaceId, f.value.id, { kind: "resume", target: { kind: "queue" } }, "queue-retry", current.revision);
+    for (let i = 0; i < 6; i++) { await executor.tick(); await executor.idle(); }
+    current = f.api.store.read(f.value.workspaceId, f.value.id);
+    assert.equal(current.executions!.find(execution => execution.rootMessageId === retryId)?.state, "completed");
+  } finally { await executor.stop().catch(() => undefined); }
+}));
+
+test("queue restore reactivates paused work whose origin message was queued", () => coordinationFixture(async f => {
+  const created = await f.client.command(f.value.workspaceId, f.value.id, { kind: "work.create", text: "do it", participantIds: ["a"] }, "work", 0);
+  let current = await f.client.show(f.value.workspaceId, f.value.id);
+  await f.client.command(f.value.workspaceId, f.value.id, { kind: "pause" }, "pause-work", current.revision);
+  current = await f.client.show(f.value.workspaceId, f.value.id);
+  assert.equal(current.state, "paused");
+  assert.equal(current.work![0].goal.state, "paused");
+  assert.ok(current.messageRevisionStatus?.resumeQueue?.messageIds.includes(created.messageId!));
+  await f.client.command(f.value.workspaceId, f.value.id, { kind: "resume", target: { kind: "queue" } }, "queue-work", current.revision);
+  current = await f.client.show(f.value.workspaceId, f.value.id);
+  assert.equal(current.state, "active");
+  assert.equal(current.work![0].goal.state, "active");
+}));
+
+test("a granted request can resume its own waiting execution while the conversation stays paused", () => coordinationFixture(async f => {
+  const old = await f.client.send(f.value.workspaceId, f.value.id, "old", "old", ["a"]);
+  let current = await f.client.show(f.value.workspaceId, f.value.id);
+  await f.client.command(f.value.workspaceId, f.value.id, { kind: "pause" }, "pause-grant", current.revision);
+  const granted = await f.client.send(f.value.workspaceId, f.value.id, "new", "new", ["a"]);
+  let first = true;
+  const executor = new ConversationExecutor(f.api, { async run({ turn }) {
+    if (turn.messageId === granted.messageId && first) { first = false; return { ...done("need info"), workOutput: { text: "need info", disposition: "wait" as const, actions: [] } }; }
+    return done("resumed");
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    current = await f.client.show(f.value.workspaceId, f.value.id);
+    assert.equal(current.state, "paused");
+    const execution = current.executions!.find(item => item.rootMessageId === granted.messageId)!;
+    assert.equal(execution.state, "waiting");
+    assert.equal(execution.waitingReason, "user");
+    assert.equal(current.transport!.messages.find(message => message.id === old.messageId)!.status, "queued");
+    await f.client.command(f.value.workspaceId, f.value.id, { kind: "execution.control", executionId: execution.id, action: "resume",
+      expectedExecutionRevision: execution.revision, text: "补充信息" }, "grant-resume", current.revision);
+    for (let i = 0; i < 4; i++) { await executor.tick(); await executor.idle(); }
+    current = f.api.store.read(f.value.workspaceId, f.value.id);
+    assert.equal(current.executions!.find(item => item.id === execution.id)!.state, "completed");
+    assert.equal(current.state, "paused");
+    assert.equal(current.transport!.messages.find(message => message.id === old.messageId)!.status, "queued");
+  } finally { await executor.stop().catch(() => undefined); }
+}));
+
+test("a paused conversation admits coordinated retry with a fresh dispatch grant", () => coordinationFixture(async ({ api, value, client }) => {
+  const old = await client.send(value.workspaceId, value.id, "old", "old", ["a"]);
+  let current = await client.show(value.workspaceId, value.id);
+  await client.command(value.workspaceId, value.id, { kind: "pause" }, "pause-retry-grant", current.revision);
+  const root = await client.send(value.workspaceId, value.id, "coordinate", "root", ["b", "c"], { routingVersion: 1, expectedPrimaryRevision: 0 });
+  let retryId = "";
+  const calls: string[] = [];
+  const executor = new ConversationExecutor(api, { async run({ turn }) {
+    calls.push(turn.messageId);
+    if (turn.messageId === root.messageId) return { ...done(""), state: "failed" as const, code: "PROVIDER_FAILED", unspawned: false, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() };
+    if (!turn.delegationId && turn.messageId === retryId) return { ...done("retry plan"), workOutput: { text: "retry plan", disposition: "done" as const, actions: [{ kind: "task.delegate", id: "b", ownerParticipantId: "b", title: "b", request: "work", dependsOn: [] }] } };
+    return done("result");
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    current = api.store.read(value.workspaceId, value.id);
+    const failed = current.executions![0];
+    assert.equal(failed.state, "failed");
+    assert.equal(current.dispatchGrants?.find(grant => grant.rootMessageId === root.messageId)?.state, "consumed");
+    const retry = await client.command(value.workspaceId, value.id, { kind: "execution.retryCoordinated", executionId: failed.id }, "retry-paused", current.revision);
+    retryId = retry.messageId!;
+    current = api.store.read(value.workspaceId, value.id);
+    assert.equal(current.state, "paused");
+    assert.ok(current.dispatchGrants?.some(grant => grant.rootMessageId === retryId && grant.state === "active"), "the retry root receives its own dispatch grant");
+    assert.equal(current.transport!.messages.find(message => message.id === old.messageId)!.status, "queued");
+    for (let i = 0; i < 8; i++) { await executor.tick(); await executor.idle(); }
+    current = api.store.read(value.workspaceId, value.id);
+    assert.ok(calls.includes(retryId), "the retried coordinator runs while the conversation stays paused");
+    assert.equal(current.executions!.find(item => item.rootMessageId === retryId)!.state, "completed");
+    assert.equal(current.state, "paused");
+    assert.equal(current.transport!.messages.find(message => message.id === old.messageId)!.status, "queued");
+  } finally { await executor.stop().catch(() => undefined); }
+}));
+
+test("a paused conversation retries a confirmed-unstarted failure through the API and grants the retry", () => coordinationFixture(async ({ api, value, client }) => {
+  const root = await client.send(value.workspaceId, value.id, "first", "first", ["a"]);
+  let calls = 0;
+  const executor = new ConversationExecutor(api, { async run() {
+    calls++;
+    if (calls === 1) return { ...done(""), state: "failed" as const, code: "PROVIDER_PREPARE_FAILED", text: "", unspawned: true, startedAt: null, endedAt: new Date().toISOString() };
+    return done("retry ok");
+  } });
+  try {
+    await executor.tick(); await executor.idle();
+    let current = await client.show(value.workspaceId, value.id);
+    assert.equal(current.transport!.messages.find(message => message.id === root.messageId)!.status, "failed");
+    await client.command(value.workspaceId, value.id, { kind: "pause" }, "pause-before-retry", current.revision);
+    current = await client.show(value.workspaceId, value.id);
+    assert.equal(current.state, "paused");
+    await client.command(value.workspaceId, value.id, { kind: "retry", messageId: root.messageId! }, "paused-retry", current.revision);
+    current = api.store.read(value.workspaceId, value.id);
+    assert.ok(current.dispatchGrants?.some(grant => grant.rootMessageId === root.messageId && grant.state === "active"), "the paused retry receives its own dispatch grant");
+    assert.equal(current.transport!.messages.find(message => message.id === root.messageId)!.status, "queued");
+    for (let i = 0; i < 4; i++) { await executor.tick(); await executor.idle(); }
+    current = api.store.read(value.workspaceId, value.id);
+    assert.equal(current.transport!.messages.find(message => message.id === root.messageId)!.status, "succeeded");
+    assert.equal(current.state, "paused");
+  } finally { await executor.stop().catch(() => undefined); }
+}));

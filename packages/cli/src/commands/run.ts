@@ -69,6 +69,7 @@ async function createRun(args: string[], configPath?: string): Promise<number> {
   if (optionError) { console.error(optionError); return 2; }
   if (hasOptionWithoutValue(args, "--file")) { console.error("--file requires a path"); return 2; }
   if (hasOptionWithoutValue(args, "--attachment")) { console.error("--attachment requires a handle"); return 2; }
+  if (hasOptionWithoutValue(args, "--timeout-seconds")) { console.error("--timeout-seconds requires a value"); return 2; }
   const cwd = process.cwd();
   const workflowId = optionValue(args, "--workflow"), workflowFile = optionValue(args, "--workflow-file");
   if (Boolean(workflowId) === Boolean(workflowFile)) { console.error("--workflow and --workflow-file are mutually exclusive"); return 2; }
@@ -135,6 +136,7 @@ async function createRun(args: string[], configPath?: string): Promise<number> {
 async function mutate(args: string[], configPath: string | undefined, action: "dispatch" | "retry" | "resume"): Promise<number> {
   if (args.includes("--stage")) { console.error("--stage was removed; use --node <node>"); return 2; }
   const run = positionalArgs(args)[0], node = optionValue(args, "--node");
+  if (hasOptionWithoutValue(args, "--timeout-secs")) { console.error("--timeout-secs requires a value"); return 2; }
   if (!run || (action === "dispatch" && !node) || (args.includes("--node") && (!node || node.startsWith("--")))) {
     console.error(`usage: agentmesh run ${action} <run>${action === "dispatch" ? " --node <node|all>" : " [--node <node>]"} [--timeout-secs <n>]`); return 2;
   }

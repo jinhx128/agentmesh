@@ -25,10 +25,9 @@ import { getToolCatalog } from "./tool-catalog.js";
 type DesktopAutoUpdatePreferenceState = NonNullable<import("../settings/SettingsAboutPanel.js").SettingsAboutPanelProps["desktopAutoUpdate"]>["state"];
 
 const SETTINGS_HEADERS: Record<SettingsTabId, { title: string; subtitle: string }> = {
-  general: { title: "通用", subtitle: "配置界面显示、会话默认值和权限模式等常用偏好。" },
+  general: { title: "通用", subtitle: "配置会话默认值以及 Run 默认策略。" },
   agents: { title: "Agents", subtitle: "管理可用于会话的 Agent 成员预设。" },
   resources: { title: "资源", subtitle: "管理工作流和 MCP 服务。" },
-  advanced: { title: "高级", subtitle: "配置用户默认值、阶段默认 Agent 和 Fallback 设置。" },
   about: { title: "关于", subtitle: "查看版本信息、更新和桌面端设置。" },
   skills: { title: "Skill 集成", subtitle: "管理各 Agent 应用的 CLI 接入、AgentMesh Skill 安装与生效状态。" },
   manual: { title: "使用手册", subtitle: "工作空间、会话与团队、运行记录、退出与恢复的使用说明。" },
@@ -143,7 +142,6 @@ export function WorkspaceSettingsView({ client: providedClient, initialCli, init
   useEffect(() => {
     if (updateStatusSettled) onUpdateAvailableChange?.(updateAvailable);
   }, [updateAvailable, updateStatusSettled, onUpdateAvailableChange]);
-  const agentOptions = agentsState.status === "ready" ? agentsState.agents : [];
 
   const createAgent = async (request: StudioAgentCreateRequest) => {
     const result = await submitStudioAgentLifecycleOperation(client, { action: "create", request });
@@ -247,7 +245,7 @@ export function WorkspaceSettingsView({ client: providedClient, initialCli, init
       sidebarHeader={<WorkspaceBrand />}
       header={(tab) => { const heading = SETTINGS_HEADERS[tab]; return <div className="workspace-settings-heading"><Title order={1}>{heading.title}</Title><Text size="sm" c="dimmed">{heading.subtitle}</Text></div>; }}
       resources={{ state: catalogState, agentLifecycle: { state: agentsState, onCreateAgent: createAgent, onAgentAction: submitAgent, onLoadAgentModels: adapter => loadStudioAgentModels(client, adapter) }, onCreateWorkflow: request => workflowResult(() => submitStudioWorkflowCreate(client, request)), onUpdateWorkflow: (id, request) => workflowResult(() => submitStudioWorkflowUpdate(client, id, request)), onDeleteWorkflow: id => workflowResult(() => submitStudioWorkflowDelete(client, id)) }}
-      advanced={{ state: advancedState, agents: agentOptions, onSaveAdvancedSettings: saveAdvanced }}
+      advanced={{ state: advancedState, onSaveAdvancedSettings: saveAdvanced }}
       environment={{ state: integrationsState, onRefreshIntegrations: refreshIntegrations, onInstallAgentSkills: installSkills }}
       general={{ state: generalState, onSave: saveGeneral }}
       about={{ state: aboutState, refreshBusy: refreshingVersion, commandLineTool: { state: commandLineTool, onInstall: submitCliInstall, onRefresh: refreshCliStatus }, desktopUpdater: { state: updaterState, ...(updaterRefreshError ? { refreshError: updaterRefreshError } : {}), onInstall: installUpdater }, desktopAutoUpdate: isDesktopPreferencesAvailable() ? { state: desktopAutoUpdate, onChange: saveDesktopUpdate } : undefined, cliAutoCheck: isDesktopPreferencesAvailable() ? { state: cliAutoCheck, onChange: saveCliCheck } : undefined, onRefreshUpdate: refreshDesktopUpdate }}

@@ -1,6 +1,4 @@
-import { readdirSync } from "node:fs";
 import { parentPort, workerData } from "node:worker_threads";
-import { storageDirectory } from "@agentmesh/runtime/src/fs/transactions.js";
 
 // A fixed, read-only task set. No user-supplied module or executable is loaded.
 try {
@@ -19,24 +17,11 @@ try {
     const { RoomStore } = await import("@agentmesh/runtime/src/member-sessions/store.js");
     const { RoomMemberRecovery } = await import("@agentmesh/runtime/src/member-sessions/member-session.js");
     value = new RoomMemberRecovery(new RoomService(new RoomStore(workerData.input.workspace))).inspect(workerData.input.roomId, workerData.input.memberId);
-  }
-  else if (workerData.kind === "rooms") {
-    try {
-      value = readdirSync(storageDirectory(workerData.input.workspace, [".agentmesh", "rooms"]))
-        .filter(id => id.length <= 160 && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id));
-    } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") value = []; else throw error; }
-  } else if (workerData.kind === "roomsEnabled") {
-    const { loadConfig } = await import("@agentmesh/runtime/src/config.js");
-    try { value = loadConfig(workerData.input.configPath, workerData.input.workspace).rooms?.enabled !== false; }
-    catch (error) {
-      if (error instanceof Error && error.message.startsWith("no config found;")) value = true;
-      else throw error;
-    }
   } else throw new Error("unknown Studio discovery task");
   parentPort!.postMessage({ ok: true, value });
 } catch (error) {
   const code = (error as NodeJS.ErrnoException)?.code;
-  const configuration = ["roomsEnabled", "catalog", "agents", "settings"].includes(workerData.kind);
+  const configuration = ["catalog", "agents", "settings"].includes(workerData.kind);
   const { line, column } = error as { line?: number; column?: number };
   const location = Number.isSafeInteger(line) && Number.isSafeInteger(column) && line! > 0 && column! > 0 ? `（第${line}行，第${column}列）` : "";
   // TOML errors can include nearby configuration values; never put those

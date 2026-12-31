@@ -15,7 +15,12 @@ export function groupedScenarios(
 ): () => Promise<void> {
   return async () => {
     const failures: string[] = [];
-    for (const [name, run] of scenarios) {
+    const pattern = process.env.AGENTMESH_TEST_SCENARIO_PATTERN;
+    const selected = pattern ? scenarios.filter(([name]) => new RegExp(pattern).test(name)) : scenarios;
+    if (pattern && selected.length === 0) {
+      throw new Error(`AGENTMESH_TEST_SCENARIO_PATTERN matched no scenarios: ${pattern}`);
+    }
+    for (const [name, run] of selected) {
       try {
         await hooks.beforeEach?.();
         await run();
@@ -32,7 +37,7 @@ export function groupedScenarios(
       }
     }
     if (failures.length > 0) {
-      throw new Error(`${failures.length} of ${scenarios.length} grouped scenarios failed:\n${failures.join("\n")}`);
+      throw new Error(`${failures.length} of ${selected.length} grouped scenarios failed:\n${failures.join("\n")}`);
     }
   };
 }

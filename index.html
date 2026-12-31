@@ -1057,8 +1057,8 @@ agentmesh sessions purge --expired --json</code></pre>
           <div class="section-title">
             <h2>配置和安全边界</h2>
             <p>
-              AgentMesh 是本地文件协议。用户级配置保存本机 agents 和 MCP servers，
-              项目配置保存 workflow defaults、context policy 和 release policy。
+              AgentMesh 是本地文件协议。用户配置保存本机 agents、MCP servers、默认策略和 context policy，
+              需要临时覆盖时通过显式 <code>--config</code> / <code>AGENTMESH_CONFIG</code> overlay 注入。
             </p>
           </div>
           <div class="grid-4">
@@ -1067,8 +1067,8 @@ agentmesh sessions purge --expired --json</code></pre>
               <p><code>~/.config/agentmesh/config.toml</code> 保存 agents、MCP servers、model aliases 和个人偏好。</p>
             </article>
             <article class="card">
-              <h3>项目配置</h3>
-              <p><code>./.agentmesh/config.toml</code> 适合 workflow defaults、default stage agents、fallback 和 context policy。</p>
+              <h3>显式覆盖</h3>
+              <p><code>--config</code> / <code>AGENTMESH_CONFIG</code> 用于分层的 review/release policy、能力配置或临时覆盖；不再自动读取仓库内配置。</p>
             </article>
             <article class="card">
               <h3>MCP context</h3>

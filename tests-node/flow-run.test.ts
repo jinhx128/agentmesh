@@ -787,7 +787,6 @@ test("flow run scenarios", groupedScenarios([
       "",
       "[capability_profiles.\"reviewer.long_context\"]",
       'stage = "review"',
-      'required_capabilities = ["review", "long_context"]',
       "min_count = 1",
       "",
       "[capability_profile_preferences.\"reviewer.long_context\"]",
@@ -847,7 +846,6 @@ test("flow run scenarios", groupedScenarios([
       "",
       "[capability_profiles.\"reviewer.long_context\"]",
       'stage = "review"',
-      'required_capabilities = ["review", "long_context"]',
       "min_count = 1",
       "",
       "[review_policy.w-67ef1b1f]",
@@ -889,7 +887,6 @@ test("flow run scenarios", groupedScenarios([
       "",
       "[capability_profiles.\"reviewer.long_context\"]",
       'stage = "review"',
-      'required_capabilities = ["review", "long_context"]',
       "min_count = 1",
       "",
       "[review_policy.w-67ef1b1f]",
@@ -1056,10 +1053,8 @@ test("flow run scenarios", groupedScenarios([
     [
       "[run_defaults]",
       "adapter_timeout_secs = 20",
-      "retry_attempts = 2",
       "",
       "[execution_policy]",
-      "max_adapter_timeout_secs = 10",
       "max_retry_attempts = 1",
       "require_user_gate = true",
       "allow_auto_dispatch = true",
@@ -1091,13 +1086,12 @@ test("flow run scenarios", groupedScenarios([
     readFileSync(path.join(workspace, ".agentmesh", "runs", "execution-policy-flow", "status.json"), "utf-8"),
   );
   assert.equal(status.user_gate, true);
-  assert.equal(status.resolved_execution_policy.adapter_timeout_secs, 10);
-  assert.equal(status.resolved_execution_policy.retry_attempts, 1);
-  assert.equal(status.resolved_execution_policy.max_adapter_timeout_secs, 10);
+  assert.equal(status.resolved_execution_policy.adapter_timeout_secs, 20);
+  assert.equal("max_adapter_timeout_secs" in status.resolved_execution_policy, false);
   assert.equal(status.resolved_execution_policy.max_retry_attempts, 1);
   assert.equal(status.resolved_execution_policy.require_user_gate, true);
   assert.equal(status.resolved_execution_policy.allow_auto_dispatch, true);
-  assert.equal(status.resolved_execution_policy.source_layers[0].source, "explicit");
+  assert.equal(status.resolved_execution_policy.source_layers[0].source, "user");
   assert.equal(status.config_provenance.schema_version, 1);
   assert.match(status.config_provenance.layers[0].sha256, /^sha256:[a-f0-9]{64}$/);
 }],

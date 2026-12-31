@@ -7,8 +7,18 @@ export function manuallyClosedTurn(value: Conversation, turn: Pick<Turn, "id" | 
   return !!receipt?.turnProofs.some(proof => proof.turnId === turn.id);
 }
 export function manuallyClosedMessage(value: Conversation, message: NonNullable<Conversation["transport"]>["messages"][number]): boolean {
-  return !!value.executions?.some(e => e.manualClose && (e.rootMessageId === message.id || e.id === message.executionId))
-    || !!value.work?.some(w => w.manualClose && (w.goal.id === message.workItemId || w.authority.originMessageId === message.id));
+  const executionClosed = !!value.executions?.some(e => e.manualClose && (e.rootMessageId === message.id || e.id === message.executionId));
+  const workClosed = !!value.work?.some(w => w.manualClose && (w.goal.id === message.workItemId || w.authority.originMessageId === message.id));
+  if (!executionClosed && !workClosed) return false;
+  const turnClosed = (turnId: string | undefined) => {
+    if (!turnId) return false;
+    const turn = value.turns?.find(item => item.id === turnId);
+    return !!turn && manuallyClosedTurn(value, turn);
+  };
+  if (value.turns?.some(turn => turn.messageId === message.id && (turn.state === "unknown" || turn.failureCode === "RESULT_UNCONFIRMED") && !manuallyClosedTurn(value, turn))) return false;
+  if (message.deliveries?.some(delivery => delivery.state === "unknown" && !turnClosed(delivery.turnId))) return false;
+  if (message.attempts?.some(attempt => (attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED") && !turnClosed(attempt.id))) return false;
+  return true;
 }
 export function primaryChangeStatus(value: Conversation) {
   const reasons: Array<{ code: string; messageId?: string }> = [];

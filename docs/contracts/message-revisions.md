@@ -34,8 +34,19 @@ messageRevisionStatus?: {
   supersededMessageIds: string[];
   waitingMessageIds: string[];
   continueMessageId: string | null;
+  resumeTargets?: Array<{
+    rootMessageId: string;
+    sequence: number;
+    preview: string;
+    executionIds: string[];
+    workItemIds: string[];
+    isDefault: boolean;
+  }>;
+  resumeQueue?: { count: number; messageIds: string[] };
 };
 ```
+
+`continueMessageId` 只指向当前用户请求根中默认可恢复的暂停目标；内部重试 turn 不会把更早根消息提升为当前请求。`resumeTargets` 列出全部仍有可续接内容的暂停根（含历史项，`isDefault` 标明是否属于默认继续范围）；`resumeQueue` 只统计可单独恢复的排队消息。后续用户请求首次持久化领取后，旧暂停保留状态与证据但退出默认范围，只能按 `rootMessageId` 显式恢复；`resume` 缺省目标由服务端解析，不得回退到历史暂停或恢复全部 paused execution。
 
 - 最新候选完成，或 provider 已启动后失败/取消且证据已结算，可修订。消费状态依据 attempt、delivery、turn、execution 和工作证据，不只看顶层 status。
 - 正在分类、运行、启动、等待选择，存在活跃 turn/execution/work、`pendingControl`、unknown 未核对、blocked history recovery 或未决会话选择时不可修订。

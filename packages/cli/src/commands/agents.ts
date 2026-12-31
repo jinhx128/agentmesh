@@ -7,10 +7,10 @@ import {
   type AgentLifecycleRuntimeResult,
 } from "@agentmesh/runtime/src/agents/lifecycle.js";
 import { listAgents as listSdkAgents } from "@agentmesh/sdk";
-import { optionalInteger, optionValue, positionalArgs } from "../flags.js";
+import { hasOptionWithoutValue, optionalInteger, optionValue, positionalArgs } from "../flags.js";
 
 const AGENTS_ADD_USAGE = "usage: agentmesh agents add --adapter <adapter> --model <model-or-alias> [--timeout-seconds <n>] [--context-level full|skills|lean] [--skip-verify]";
-const AGENTS_UPDATE_USAGE = "usage: agentmesh agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>] [--context-level full|skills|lean] [--skip-verify] [--reasoning-effort <value>] [--label <label>]";
+const AGENTS_UPDATE_USAGE = "usage: agentmesh agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <n>|--clear-timeout-seconds] [--context-level full|skills|lean] [--skip-verify] [--reasoning-effort <value>] [--label <label>]";
 
 export function agentsList(args: string[], configPath?: string): number {
   const json = args.includes("--json");
@@ -81,12 +81,17 @@ export function agentsAdd(args: string[], configPath?: string): number {
     console.error(AGENTS_ADD_USAGE);
     return 2;
   }
+  const timeoutSeconds = optionalInteger(args, "--timeout-seconds");
+  if (hasOptionWithoutValue(args, "--timeout-seconds") || Number.isNaN(timeoutSeconds)) {
+    console.error(AGENTS_ADD_USAGE);
+    return 2;
+  }
   return printLifecycleResult(createAgentRegistration({
     adapter,
     model,
     label: optionValue(args, "--label"),
     reasoningEffort: optionValue(args, "--reasoning-effort"),
-    timeoutSeconds: optionalInteger(args, "--timeout-seconds"),
+    timeoutSeconds,
     ...(contextLevel === undefined ? {} : { contextLevel }),
     skipVerify: args.includes("--skip-verify"),
   }, { configPath, cwd: process.cwd() }));
@@ -106,7 +111,16 @@ export function agentsUpdate(args: string[], configPath?: string): number {
   const positional = positionalArgs(args);
   const agentId = positional[0];
   const contextLevel = contextLevelOption(args);
-  if (!agentId || positional.length !== 1 || contextLevel === null) {
+  const clearTimeout = args.includes("--clear-timeout-seconds");
+  const timeoutSeconds = optionalInteger(args, "--timeout-seconds");
+  if (
+    !agentId ||
+    positional.length !== 1 ||
+    contextLevel === null ||
+    hasOptionWithoutValue(args, "--timeout-seconds") ||
+    Number.isNaN(timeoutSeconds) ||
+    (clearTimeout && args.includes("--timeout-seconds"))
+  ) {
     console.error(AGENTS_UPDATE_USAGE);
     return 2;
   }
@@ -115,7 +129,7 @@ export function agentsUpdate(args: string[], configPath?: string): number {
     ...(optionValue(args, "--model") ? { model: optionValue(args, "--model") } : {}),
     ...(optionValue(args, "--label") ? { label: optionValue(args, "--label") } : {}),
     ...(optionValue(args, "--reasoning-effort") ? { reasoningEffort: optionValue(args, "--reasoning-effort") } : {}),
-    ...(optionalInteger(args, "--timeout-seconds") !== undefined ? { timeoutSeconds: optionalInteger(args, "--timeout-seconds") } : {}),
+    ...(clearTimeout ? { timeoutSeconds: null } : timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
     ...(contextLevel === undefined ? {} : { contextLevel }),
     skipVerify: args.includes("--skip-verify"),
   }, { configPath, cwd: process.cwd() }));

@@ -49,7 +49,11 @@ export function firstPresent(args: string[], names: string[]): string | undefine
 
 export function optionalInteger(args: string[], name: string): number | undefined {
   const value = optionValue(args, name);
-  return value ? Number.parseInt(value, 10) : undefined;
+  if (value === undefined) {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return /^-?\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
 }
 
 export function readOptionFile(args: string[], name: string): string | undefined {
@@ -60,7 +64,7 @@ export function readOptionFile(args: string[], name: string): string | undefined
 export function positionalArgs(args: string[]): string[] {
   const output: string[] = [];
   const optionsWithValues = new Set([
-    "--workspace-id", "--request-id", "--expected-revision", "--expected-primary-revision", "--after", "--limit", "--participant-id", "--coordinator-id", "--permissions-file", "--mime-type",
+    "--workspace-id", "--request-id", "--expected-revision", "--root-message-id", "--expected-primary-revision", "--after", "--limit", "--participant-id", "--coordinator-id", "--permissions-file", "--mime-type",
     "--execution-id", "--execution-revision", "--action", "--add-calls", "--add-duration-ms", "--add-calls-target",
     "--work-item-id", "--request-revision",
     "--agent",

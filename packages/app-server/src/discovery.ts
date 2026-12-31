@@ -14,8 +14,6 @@ export interface StudioDiscoveryInputs {
   conversationToolModels: { toolId: string };
   runs: StudioReadOptions;
   calls: NonNullable<Parameters<typeof listStudioCalls>[0]>;
-  rooms: { workspace: string };
-  roomsEnabled: { workspace: string; configPath?: string };
   catalog: StudioCatalogOptions;
   agents: StudioCatalogOptions;
   settings: StudioCatalogOptions;
@@ -25,7 +23,7 @@ export interface StudioDiscoveryInputs {
 }
 interface StudioDiscoveryResults {
   conversationTools: { tools: ConversationTool[] }; conversationToolModels: ConversationToolModels;
-  runs: StudioRunIndex; calls: StudioCallIndex; rooms: string[]; roomsEnabled: boolean;
+  runs: StudioRunIndex; calls: StudioCallIndex;
   catalog: StudioCatalog; agents: StudioAgentListPayload; settings: StudioAdvancedSettingsPayload;
   integrations: StudioIntegrationsReport;
   permitRecovery: Awaited<ReturnType<InvocationResourcePermits["inspectRecovery"]>>;

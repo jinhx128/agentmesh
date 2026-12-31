@@ -39,7 +39,7 @@ export type ExecutionCommand =
 export interface FileGrant {participantId:string;path:string;kind:"file"|"directory";access:"read"|"edit";epoch?:number}
 export type ConversationCommand = { kind: "permission.set"; permissionMode: ConversationPermissionMode; confirmedFullAccess?: boolean; confirmChanges?: boolean }
   | { kind: "member.permission.set"; participantId: string; permissionMode: ConversationPermissionMode | null; confirmedFullAccess?: boolean; confirmChanges?: boolean | null }| ({ kind: "send" | "intent.submit"; text: string; participantIds?: string[] } & MessageRoutingOptions) | { kind: "intent.resolve"; messageId: string; decision: "chat" | "work.create" | "retry_classification" | "confirm_control"; participantIds?: string[]; expectedWorkRevision?: number; expectedAuthorityRevision?: number; expectedResultRevision?: number }
-  | { kind: "pause" | "resume" | "delete" } | { kind: "title.set"; title: string } | { kind: "retry"; messageId: string; replacement?: { participantId: string; expectedEpoch: number } }
+  | { kind: "pause" | "delete" } | { kind: "resume"; target?: { kind: "default" } | { kind: "queue" } | { kind: "roots"; rootMessageIds: string[] } } | { kind: "title.set"; title: string } | { kind: "retry"; messageId: string; replacement?: { participantId: string; expectedEpoch: number } }
   | { kind: "execution.retryCoordinated"; executionId: string }
   | { kind: "execution.control"; executionId: string; action: "pause" | "resume" | "cancel"; expectedExecutionRevision: number; text?: string; allowance?: { calls: number; durationMs: number; target?: { kind: "coordinator" } | { kind: "member"; participantId: string } } }
   | { kind: "message.edit"; messageId: string; text: string } | { kind: "message.cancel"; messageId: string }
@@ -105,12 +105,19 @@ export interface ConversationView {
     waitingMessageIds: string[];
     editable: null | { messageId: string; impact: { consumed: boolean; memberIds: string[]; laterUserInputIds: string[]; startedToolCount: number; confirmedEditCount: number; externalToolCount: number; unconfirmedStarts: number } };
     continueMessageId: string | null;
+    resumeTargets?: Array<{ rootMessageId: string; sequence: number; preview: string; executionIds: string[]; workItemIds: string[]; isDefault: boolean }>;
+    resumeQueue?: { count: number; messageIds: string[] };
   };
+  resumeScope?: { pauseRequestId?: string; rootMessageIds: string[]; foregroundRootMessageId: string | null };
   primaryChange?: { allowed: boolean; reasons: Array<{ code: string; messageId?: string }> };
+  /** Whole-conversation recovery projection independent of the paginated message window. */
+  executionRecovery?: { unconfirmedExecutionIds: string[]; unconfirmedRootMessageIds: string[]; unconfirmedWorkItemIds?: string[]; partialFailures: Record<string, Array<{ participantId: string; messageId: string }>>;
+    /** Runtime-authoritative check used by paused grants and the composer's reconcile guard. */
+    unknownBlocked?: boolean };
   requestClosures?: Array<{ executionId?: string; workItemId?: string; expectedRequestRevision: number; messageId: string | null; allowed: boolean; participantIds: string[] }>;
   attachments?: Array<{ id: string; conversationId: string; uploaderParticipantId?: "user"; createdAt?: string; name: string; mimeType: string; size: number; contentHash: string; permissionRevision: number; permissions: Array<{ participantId: string; access: "read" | "edit"; revision: number }>;
     source: { kind: "upload"; attachmentId: string; contentHash: string } | { kind: "workspace"; workspaceId: string; executionRootId: string | null; relativePath: string; contentHash: string } | { kind: "derived"; parentAttachmentIds: string[]; operation: string } }>;
-  work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { originMessageId?:string|null; coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null }>;
+  work?: Array<{ goal: { id: string; title: string; state: string; revision: number }; authority: { originMessageId?:string|null; coordinatorParticipantId: string; authorityRevision: number }; tasks: Array<{ id: string; title: string; state: string; ownerId: string | null; revision: number }>; resultRevision?: number; resultMessageId?: string | null; pendingControl?: { kind?: string } | null; conversationSuspendedState?: string; workSuspendedState?: string; manualClose?: { requestId: string; closedAt: string; resultUnverified: true } }>;
   executions?: MessageExecution[];
   dispatchGrants?: Array<{ id: string; rootMessageId: string; state: "active" | "consumed" | "revoked"; createdAt: string; consumedAt?: string }>;
   historyRecoveries?: Array<{ id: string; revisionMessageId: string; sourceMessageIds: string[]; participantId: string; channel: "control" | "execution"; epoch: number; executionEpoch?: number;

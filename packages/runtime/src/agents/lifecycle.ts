@@ -45,7 +45,7 @@ export interface AgentUpdateInput {
   model?: string;
   label?: string;
   reasoningEffort?: string;
-  timeoutSeconds?: number;
+  timeoutSeconds?: number | null;
   contextLevel?: ContextLevel;
   command?: string;
   args?: string[];
@@ -158,6 +158,11 @@ export function createAgentRegistration(
     label: candidate.label,
     timeoutSeconds: candidate.timeout_seconds,
     contextLevel: candidate.context_level ?? "full",
+    promptFileArg: candidate.prompt_file_arg,
+    promptArg: candidate.prompt_arg,
+    outputFileArg: candidate.output_file_arg,
+    stdin: candidate.stdin === true,
+    disabled: candidate.disabled === true,
   });
 
   const lines = [
@@ -257,6 +262,11 @@ export async function createAgentRegistrationAsync(
     label: candidate.label,
     timeoutSeconds: candidate.timeout_seconds,
     contextLevel: candidate.context_level ?? "full",
+    promptFileArg: candidate.prompt_file_arg,
+    promptArg: candidate.prompt_arg,
+    outputFileArg: candidate.output_file_arg,
+    stdin: candidate.stdin === true,
+    disabled: candidate.disabled === true,
   });
 
   const lines = [
@@ -339,8 +349,13 @@ export function updateAgentRegistration(
       env: input.env ?? existingAgent.env,
       reasoningEffort: reasoningEffortForAdapter(adapter, requestedReasoningEffort),
       label: input.label ?? existingAgent.label,
-      timeoutSeconds: input.timeoutSeconds ?? existingAgent.timeout_seconds,
+      timeoutSeconds: input.timeoutSeconds === null ? undefined : input.timeoutSeconds ?? existingAgent.timeout_seconds,
       contextLevel: input.contextLevel ?? existingAgent.context_level ?? "full",
+      promptFileArg: existingAgent.prompt_file_arg,
+      promptArg: existingAgent.prompt_arg,
+      outputFileArg: existingAgent.output_file_arg,
+      stdin: existingAgent.stdin === true,
+      disabled: existingAgent.disabled === true,
     });
   } catch (error) {
     const message = errorMessage(error);
@@ -390,6 +405,11 @@ export function updateAgentRegistration(
         label: candidate.label,
       timeoutSeconds: candidate.timeout_seconds,
       contextLevel: candidate.context_level ?? "full",
+      promptFileArg: candidate.prompt_file_arg,
+      promptArg: candidate.prompt_arg,
+      outputFileArg: candidate.output_file_arg,
+      stdin: candidate.stdin === true,
+      disabled: candidate.disabled === true,
     });
   } catch (error) {
     return failure("update", errorMessage(error), 1, currentAgentId, targetConfigPath);
@@ -453,8 +473,13 @@ export async function updateAgentRegistrationAsync(
       env: input.env ?? existingAgent.env,
       reasoningEffort: reasoningEffortForAdapter(adapter, requestedReasoningEffort),
       label: input.label ?? existingAgent.label,
-      timeoutSeconds: input.timeoutSeconds ?? existingAgent.timeout_seconds,
+      timeoutSeconds: input.timeoutSeconds === null ? undefined : input.timeoutSeconds ?? existingAgent.timeout_seconds,
       contextLevel: input.contextLevel ?? existingAgent.context_level ?? "full",
+      promptFileArg: existingAgent.prompt_file_arg,
+      promptArg: existingAgent.prompt_arg,
+      outputFileArg: existingAgent.output_file_arg,
+      stdin: existingAgent.stdin === true,
+      disabled: existingAgent.disabled === true,
     });
   } catch (error) {
     const message = errorMessage(error);
@@ -504,6 +529,11 @@ export async function updateAgentRegistrationAsync(
       label: candidate.label,
       timeoutSeconds: candidate.timeout_seconds,
       contextLevel: candidate.context_level ?? "full",
+      promptFileArg: candidate.prompt_file_arg,
+      promptArg: candidate.prompt_arg,
+      outputFileArg: candidate.output_file_arg,
+      stdin: candidate.stdin === true,
+      disabled: candidate.disabled === true,
     });
   } catch (error) {
     return failure("update", errorMessage(error), 1, currentAgentId, targetConfigPath);

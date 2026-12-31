@@ -73,7 +73,7 @@ test("mcp list reports configured servers without starting them", async () => {
   assert.equal(existsSync(logPath), false);
 });
 
-test("mcp list reports project MCP configs as diagnostics", async () => {
+test("mcp list ignores legacy project MCP configs", async () => {
   const workspace = makeWorkspace();
   const home = path.join(workspace, "home");
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
@@ -94,8 +94,7 @@ test("mcp list reports project MCP configs as diagnostics", async () => {
   assert.equal(result.status, 0, result.stderr);
   const payload = JSON.parse(result.stdout);
   assert.deepEqual(payload.servers, []);
-  assert.equal(payload.diagnostics[0].classification, "config_layer_error");
-  assert.match(payload.diagnostics[0].message, /mcp_servers are user-scoped and cannot be set in project config/);
+  assert.deepEqual(payload.diagnostics, []);
 });
 
 test("mcp add writes a user-level server entry without secret-bearing fields", async () => {

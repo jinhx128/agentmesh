@@ -2,20 +2,28 @@ import type { Conversation, ConversationTransport } from "@agentmesh/core";
 import { pendingSessionDecisionsForParticipant } from "./session-decisions.js";
 import { pendingWorkCalls } from "./work-state.js";
 import { canDispatchMessage } from "./dispatch-grants.js";
+import { manuallyClosedTurn } from "./primary-idle.js";
 
 type Message = ConversationTransport["messages"][number];
-export function deliveryStatus(message: Message): Message["status"] {
-  const deliveries = message.deliveries ?? [];
+export function deliveryStatus(message: Message, value?: Conversation): Message["status"] {
+  const closedTurn = (turnId: string | undefined) => {
+    if (!value || !turnId) return false;
+    const turn = value.turns?.find(item => item.id === turnId);
+    return !!turn && manuallyClosedTurn(value, turn);
+  };
+  const closedExecutionOwners = new Set((value?.executions ?? []).filter(execution => execution.manualClose && execution.rootMessageId === message.id)
+    .map(execution => execution.ownerParticipantId));
+  const deliveries = (message.deliveries ?? []).filter(item => !(item.state === "unknown" && closedTurn(item.turnId)));
   if (deliveries.some(item => item.state === "unknown")) return "unknown";
   if (deliveries.some(item => item.state === "starting" || item.state === "running")) return "running";
-  const recipients = message.effectiveParticipantIds ?? message.addressedParticipantIds;
+  const recipients = (message.effectiveParticipantIds ?? message.addressedParticipantIds).filter(id => !closedExecutionOwners.has(id));
   if (recipients.some(id => !deliveries.some(item => item.participantId === id))) return "queued";
   if (deliveries.some(item => item.state === "failed")) return "failed";
   return deliveries.every(item => item.state === "succeeded") ? "succeeded" : "cancelled";
 }
 
 export function coordinatedQueueHolders(value: Conversation) {
-  return (value.executions ?? []).filter(e => !e.manualClose && (!["completed", "failed", "cancelled"].includes(e.state) || value.turns?.some(t => t.executionId === e.id && ["starting", "running", "unknown"].includes(t.state))))
+  return (value.executions ?? []).filter(e => !e.manualClose && e.state !== "paused" && (!["completed", "failed", "cancelled"].includes(e.state) || value.turns?.some(t => t.executionId === e.id && ["starting", "running", "unknown"].includes(t.state))))
     .flatMap(e => {
       const root = value.transport?.messages.find(m => m.id === e.rootMessageId);
       return root?.routing?.mode === "coordinated" ? [{ root, execution: e, participantId: root.routing.coordinatorParticipantId }] : [];
@@ -77,6 +85,11 @@ export function isMemberQueueHead(value: Conversation, message: Message, partici
     if (waiting.some(record => record.messageId === previous.id)) return true;
     if (["pending", "classifying", "needs_user_choice"].includes(previous.intentStatus ?? "")) return true;
     if (previous.intentStatus === "failed" || !["queued", "running", "unknown"].includes(previous.status)) return false;
+    const memberDelivery = previous.deliveries?.find(delivery => delivery.participantId === participantId);
+    if (previous.status === "unknown" && memberDelivery && (memberDelivery.state !== "unknown" || (() => {
+      const turn = value.turns?.find(turn => turn.id === memberDelivery.turnId);
+      return !!turn && manuallyClosedTurn(value, turn);
+    })())) return false;
     const work = value.work?.find(work => work.goal.id === previous.workItemId);
     if (work && ["completed", "cancelled", "failed"].includes(work.goal.state)) return false;
     // Queued tool continuations and pending supplement sources wait with suspended work and must
@@ -106,6 +119,10 @@ export function isMemberQueueHead(value: Conversation, message: Message, partici
     }
     if (previous.executionId && value.executions?.find(e => e.id === previous.executionId)?.state !== "active") return false;
     const delivery = previous.deliveries?.find(delivery => delivery.participantId === participantId);
+    if (delivery?.state === "unknown") {
+      const turn = value.turns?.find(turn => turn.id === delivery.turnId);
+      if (turn && manuallyClosedTurn(value, turn)) return false;
+    }
     return !delivery || ["starting", "running", "unknown"].includes(delivery.state);
   });
 }

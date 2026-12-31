@@ -105,7 +105,8 @@ export function applyWorkControl(value: Conversation, command: Extract<Conversat
   if (work.goal.revision !== command.expectedWorkRevision || work.authority.authorityRevision !== command.expectedAuthorityRevision) throw new ConversationControlError(409, "WORK_REVISION_CONFLICT");
   if (command.action === "progress") return;
   if (workTerminal(work.goal.state)) throw new ConversationControlError(409, "WORK_TERMINAL");
-  if (value.turns?.some(turn => turn.workItemId === work.goal.id && turn.state === "unknown")) throw new ConversationControlError(409, "WAITING_RECONCILE");
+  if (value.turns?.some(turn => turn.workItemId === work.goal.id && (turn.state === "unknown" || turn.failureCode === "RESULT_UNCONFIRMED"
+    || value.transport?.messages.find(message => message.id === turn.messageId)?.attempts?.some(attempt => attempt.id === turn.id && (attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED"))))) throw new ConversationControlError(409, "WAITING_RECONCILE");
   if (command.action === "resume") {
     if (work.pendingControl || value.state !== "active" || value.transport?.queue.frozen) throw new ConversationControlError(409, "QUEUE_FROZEN");
     if (!["paused", "waiting_user"].includes(work.goal.state)) return;

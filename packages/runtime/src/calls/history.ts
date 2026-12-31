@@ -165,6 +165,7 @@ export interface SelectCallResultInput {
 }
 
 export function isAgentMeshWorkspace(cwd: string): boolean {
+  // agentmesh.toml is no longer loaded as project config; it remains a legacy workspace marker.
   return existsSync(path.join(cwd, "agentmesh.toml")) || existsSync(path.join(cwd, ".agentmesh"));
 }
 

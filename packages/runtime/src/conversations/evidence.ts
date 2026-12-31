@@ -1,4 +1,5 @@
 import { deliveryFailureReason, type Conversation, type ConversationTransport } from "@agentmesh/core";
+import { canGrantPausedDispatch } from "./dispatch-grants.js";
 import { responseFailureDetails } from "./response-diagnostic.js";
 import { pendingSessionDecisions } from "./session-decisions.js";
 import { executionRetryBlocked, workTaskRetryBlocked } from "./message-executions.js";
@@ -14,9 +15,12 @@ export function conversationMessageEvidence(conversation: Conversation, message:
   const work = message.workItemId ? conversation.work?.find(item => item.goal.id === message.workItemId) : undefined;
   const workClosed = !!work && ["completed", "failed", "cancelled"].includes(work.goal.state);
   const retiredClosing = !!work?.retiredClosingMessageIds?.includes(message.id);
-  const canRetry = !pendingDecision && !workClosed && !retiredClosing && !executionRetryBlocked(conversation, message) && !workTaskRetryBlocked(conversation, message) && conversation.state === "active" && message.status === "failed" && latest?.state === "failed"
-    && latest.unspawned && latest.startedAt === null && (needsBinding ? bindingCheck : attempts.length < 3) && !message.supersededBy && !conversation.pendingControl && !conversation.transport?.queue.frozen
-    && !["CONTEXT_LIMIT_REQUIRES_NEW_EPOCH", "HISTORY_SCOPE_DENIED", "PARTICIPANT_NOT_FOUND", "PROFILE_UNAVAILABLE"].includes(latest?.code ?? "")
+  // Paused conversations still admit an explicitly granted retry of a confirmed-unstarted failure.
+  const canDispatch = conversation.state === "active" && !conversation.pendingControl && !conversation.transport?.queue.frozen
+    || canGrantPausedDispatch(conversation);
+  const canRetry = !pendingDecision && !workClosed && !retiredClosing && !executionRetryBlocked(conversation, message) && !workTaskRetryBlocked(conversation, message) && canDispatch && message.status === "failed" && latest?.state === "failed"
+    && latest.unspawned && latest.startedAt === null && (needsBinding ? bindingCheck : attempts.length < 3) && !message.supersededBy
+    && !["CONTEXT_LIMIT_REQUIRES_NEW_EPOCH", "HISTORY_SCOPE_DENIED", "PARTICIPANT_NOT_FOUND", "PROFILE_UNAVAILABLE", "RESULT_UNCONFIRMED"].includes(latest?.code ?? "")
     && (message.effectiveParticipantIds ?? message.addressedParticipantIds).length === 1
     && (message.effectiveParticipantIds ?? message.addressedParticipantIds).every(id => conversation.participants.some(p => p.id === id && p.enabled)
       && !conversation.turns?.some(turn => turn.participantId === id && ["starting", "running", "unknown"].includes(turn.state)));

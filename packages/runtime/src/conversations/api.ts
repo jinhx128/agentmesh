@@ -7,7 +7,7 @@ import { ConversationStorage, type ConversationStorageOptions } from "./storage.
 import { prepareBindingRetry } from "./binding-retry.js";
 import { defaultConversationPermission, generalSettingsPathForRoot, readGeneralSettings, updateGeneralSettings } from "../general-settings.js";
 import { conversationMessageEvidence } from "./evidence.js";
-import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl, conversationBusy, applyPreviousConfiguration, settleConversationControl } from "./lifecycle.js";
+import { ConversationControlError as ApiError, applyMemberControl, assertConversationQuiescent, profileHash, memberRemovalImpact, replaceParticipantEpoch, requestConversationControl, conversationBusy, applyPreviousConfiguration, settleConversationControl, unfreezeResolvedUnknownQueue } from "./lifecycle.js";
 import { cancelSessionDecisionDelivery, pendingSessionDecisionForAttempt, pendingSessionDecisions, resolvePendingSessionDecisions, resolveSessionDecision, sessionDecisionViews, unresolvedSessionDecisions } from "./session-decisions.js";
 import { deliveryStatus } from "./member-queue.js";
 import { visibleConversationMessages } from "./context.js";
@@ -16,7 +16,7 @@ import { queueCoordinatedRetry } from "./coordinated-retry.js";
 import { freezeMessageRouting } from "./routing.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
 import { executionStateSnapshot, executionStateChanges } from "./context-state.js";
-import { primaryChangeStatus } from "./primary-idle.js";
+import { manuallyClosedMessage, manuallyClosedTurn, primaryChangeStatus } from "./primary-idle.js";
 import { closeConversationRequest, requestCloseStatus } from "./request-close.js";
 import { expandHistoryGrant, validateHistorySelection } from "./grants.js";
 import { approvalWaiting, deliverApproval, deliverQuestion, questionWaiting, type ApprovalDecision, type QuestionDecision } from "./approvals.js";
@@ -38,7 +38,9 @@ import { conversationProfileFailure } from "./profile-validation.js";
 import { assertDirectoryIdentity } from '../workspaces/identity.js';
 import { pinPermissionRoot, requireFullAccessConfirmation, resetPermissionModesForRoot, setPermissionMode } from "./permission-settings.js";
 import { activityActor, activityNotice, activitySnapshot, conversationTimeline, recentConversationActivity } from "./activity.js";
-import { grantMessageDispatch, revokeDispatchGrants, revokeMessageDispatch } from "./dispatch-grants.js";
+import { canUsePausedDispatchGrant, grantMessageDispatch, hasUnresolvedDispatchUnknown, revokeDispatchGrants, revokeMessageDispatch } from "./dispatch-grants.js";
+import { resolveResumePlan, settleResumeScopeAfterResume } from "./resume-scope.js";
+import { completedUnstartedFailures } from "./retry-chain.js";
 
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify(value));
@@ -146,8 +148,63 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     work: undefined, turns: undefined, executions: undefined,
     transport: conversation.transport ? { ...conversation.transport, messages: visibleConversationMessages(conversation, participantId) } : undefined,
   });
+  const executionRecoveryStatus = (conversation: Conversation) => {
+    const allMessages = conversation.transport?.messages ?? [], turns = conversation.turns ?? [], executions = conversation.executions ?? [];
+    const unconfirmedExecutionIds = new Set<string>(), unconfirmedRootMessageIds = new Set<string>(), unconfirmedWorkItemIds = new Set<string>();
+    const unconfirmedAttempt = (attempt: { state?: string | null; code?: string | null } | undefined) => attempt?.state === "unknown" || attempt?.code === "RESULT_UNCONFIRMED";
+    const addExecution = (id?: string) => { if (id && !executions.find(execution => execution.id === id)?.manualClose) unconfirmedExecutionIds.add(id); };
+    const addWorkItem = (id?: string) => { if (id && !conversation.work?.find(work => work.goal.id === id)?.manualClose) unconfirmedWorkItemIds.add(id); };
+    for (const message of allMessages) {
+      if (!(message.status === "unknown" || message.attempts?.some(unconfirmedAttempt) || message.deliveries?.some(delivery => delivery.state === "unknown")
+        || message.classificationAttempts?.some(attempt => attempt.state === "unknown"))) continue;
+      if (message.executionId) addExecution(message.executionId);
+      if (message.workItemId) addWorkItem(message.workItemId);
+      if (!message.senderParticipantId && !message.internal && !manuallyClosedMessage(conversation, message)) unconfirmedRootMessageIds.add(message.id);
+      const mapped = new Set<string>();
+      for (const delivery of message.deliveries ?? []) if (delivery.state === "unknown") {
+        const turn = turns.find(item => item.id === delivery.turnId);
+        if (turn?.executionId) mapped.add(turn.executionId);
+        if (turn?.workItemId) addWorkItem(turn.workItemId);
+      }
+      for (const attempt of message.attempts ?? []) if (unconfirmedAttempt(attempt)) {
+        const turn = turns.find(item => item.id === attempt.id);
+        if (turn?.executionId) mapped.add(turn.executionId);
+        if (turn?.workItemId) addWorkItem(turn.workItemId);
+      }
+      for (const execution of executions) {
+        if (execution.closingMessageId === message.id || execution.dispositionMessageId === message.id) mapped.add(execution.id);
+      }
+      if (message.status === "unknown") for (const turn of turns) if (turn.messageId === message.id && !manuallyClosedTurn(conversation, turn)
+        && (turn.state === "unknown" || turn.failureCode === "RESULT_UNCONFIRMED" || unconfirmedAttempt(message.attempts?.find(attempt => attempt.id === turn.id)))) {
+        if (turn.executionId) mapped.add(turn.executionId);
+        if (turn.workItemId) addWorkItem(turn.workItemId);
+      }
+      for (const id of mapped) addExecution(id);
+      // Legacy shared roots without turn links still tie to their executions.
+      if (!mapped.size && !message.executionId && !turns.some(turn => turn.messageId === message.id && turn.executionId)) {
+        for (const execution of executions) if (execution.rootMessageId === message.id) addExecution(execution.id);
+      }
+    }
+    for (const turn of turns) {
+      const message = allMessages.find(item => item.id === turn.messageId);
+      const attempt = message?.attempts?.find(item => item.id === turn.id);
+      if (turn.state !== "unknown" && turn.failureCode !== "RESULT_UNCONFIRMED" && !unconfirmedAttempt(attempt)) continue;
+      if (manuallyClosedTurn(conversation, turn)) continue;
+      if (turn.executionId) addExecution(turn.executionId);
+      if (turn.workItemId) addWorkItem(turn.workItemId);
+      if (message && !manuallyClosedMessage(conversation, message) && !message.senderParticipantId && !message.internal) unconfirmedRootMessageIds.add(message.id);
+    }
+    const partialFailures: Record<string, Array<{ participantId: string; messageId: string }>> = {};
+    for (const execution of executions) {
+      const failures = completedUnstartedFailures(conversation, execution);
+      if (failures.length) partialFailures[execution.id] = failures.map(({ participantId, messageIds }) => ({ participantId, messageId: messageIds[0]! }));
+    }
+    return { unconfirmedExecutionIds: [...unconfirmedExecutionIds], unconfirmedRootMessageIds: [...unconfirmedRootMessageIds], unconfirmedWorkItemIds: [...unconfirmedWorkItemIds], partialFailures,
+      unknownBlocked: hasUnresolvedDispatchUnknown(conversation) };
+  };
   const view = (conversation: Conversation, messages = 20, participantScoped = false, scopedParticipantId?: string) => {
-    const revisionStatus = participantScoped ? { supersededMessageIds: [], waitingMessageIds: [], editable: null, continueMessageId: null } : messageRevisionStatus(conversation);
+    const revisionStatus = participantScoped ? { supersededMessageIds: [], waitingMessageIds: [], editable: null, continueMessageId: null, resumeTargets: [], resumeQueue: { count: 0, messageIds: [] } } : messageRevisionStatus(conversation);
+    const executionRecovery = participantScoped ? { unconfirmedExecutionIds: [], unconfirmedRootMessageIds: [], unconfirmedWorkItemIds: [], partialFailures: {}, unknownBlocked: false } : executionRecoveryStatus(conversation);
     const decisions = sessionDecisionViews(conversation)
       .filter(decision => !participantScoped || decision.participantId === scopedParticipantId)
       .map(decision => decision.previousConfig
@@ -161,8 +218,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     }
     return { ...conversation, ...(participantScoped ? { participants: conversation.participants.map(redactParticipant) } : {}), primaryCoordination: conversation.primaryCoordination ?? false, coordinatorAutoParticipation: conversation.coordinatorAutoParticipation ?? false, rebindOnRouteChange: generalSettings().rebindOnRouteChange,
       lastUserMessageId: participantScoped ? null : lastUserMessage(conversation)?.id ?? null, messageRevisionStatus: revisionStatus, capabilities: { routingVersions: [1, 2], messageRevisions: true },
-      sessionDecisions: decisions, primaryChange: primaryChangeStatus(conversation),
-      requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && !["completed", "cancelled"].includes(e.state)).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
+      sessionDecisions: decisions, primaryChange: primaryChangeStatus(conversation), executionRecovery,
+      requestClosures: [...(conversation.executions ?? []).filter(e => !e.manualClose && (!["completed", "cancelled"].includes(e.state) || executionRecovery.unconfirmedExecutionIds.includes(e.id))).map(e => ({ executionId: e.id, expectedRequestRevision: e.revision, messageId: e.rootMessageId, ...requestCloseStatus(conversation, { executionId: e.id }, store.root) })),
         ...(conversation.work ?? []).filter(w => !w.manualClose && !["completed", "cancelled"].includes(w.goal.state)).map(w => ({ workItemId: w.goal.id, expectedRequestRevision: w.goal.revision, messageId: w.authority.originMessageId, ...requestCloseStatus(conversation, { workItemId: w.goal.id }, store.root) }))].map(({ turnProofs: _proofs, ...safe }) => safe),
       ...(conversation.transport ? { transport: { queue: conversation.transport.queue, messages: selectedMessages, events: [], messageCount: allMessages.length, eventCount: conversation.transport.events.length } } : {}) };
   };
@@ -183,7 +240,11 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
     const revision = value.revision;
     const before = activitySnapshot(value);
     const wasFrozen = transport.queue.frozen;
-    transport.queue = { frozen: true, reason: "service_restart", ownerInstanceId: instanceId };
+    const preserveUserPause = value.state === "paused" && transport.queue.reason === "user";
+    transport.queue = { frozen: true, reason: preserveUserPause ? "user" : "service_restart", ownerInstanceId: instanceId };
+    // A restart always invalidates dispatch grants from the old runtime instance, even when the
+    // user pause state itself is preserved for the resume targets.
+    revokeDispatchGrants(value);
     // No call survives a restart, so nothing is waiting for these answers any more.
     for (const item of [...(value.approvals ?? []), ...(value.questions ?? [])]) if (item.state === "pending") { item.state = "cancelled"; item.decidedAt = new Date().toISOString(); }
     for (const message of transport.messages) {
@@ -589,16 +650,21 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             applyMemberControl(value, command, envelope.requestId);
             if (command.kind === "work.handoff") abandonWorkSessionDecisions(value, command.workItemId);
           } else if (command.kind === "work.control") {
+            if (command.action === "resume" && hasUnresolvedDispatchUnknown(value)) throw new ApiError(409, "WAITING_RECONCILE");
             applyWorkControl(value, command);
           } else if (command.kind === "execution.retryCoordinated") {
             messageId = queueCoordinatedRetry(value, command.executionId);
           } else if (command.kind === "execution.control") {
-            if (value.pendingControl || value.state !== "active" || transport.queue.frozen) throw new ApiError(409, "CONVERSATION_NOT_ACTIVE");
+            const execution = value.executions?.find(item => item.id === command.executionId);
+            const grantAllowed = command.action === "resume" && !!execution && canUsePausedDispatchGrant(value, execution.rootMessageId);
+            if (command.action === "resume" && hasUnresolvedDispatchUnknown(value)) throw new ApiError(409, "WAITING_RECONCILE");
+            if (value.pendingControl || (value.state !== "active" && !grantAllowed) || (transport.queue.frozen && !grantAllowed)) throw new ApiError(409, "CONVERSATION_NOT_ACTIVE");
             if (command.allowance && command.action !== "resume") throw new ApiError(400, "EXECUTION_ALLOWANCE_INVALID");
             controlMessageExecution(value, command.executionId, command.action, command.expectedExecutionRevision, command.allowance, command.text);
           } else if (command.kind === "request.close") {
             closeConversationRequest(value, command, envelope.requestId, store.root);
             settleConversationControl(value);
+            unfreezeResolvedUnknownQueue(value);
             if (value.state === "deleted") controlState = "deleted";
           } else if (command.kind === "work.create") {
             if (value.pendingControl?.kind === "delete") throw new ApiError(409, "CONVERSATION_DELETING");
@@ -742,7 +808,12 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (!pending || pending.messageId !== message.id || pending.participantId !== member.id) throw new ApiError(409, "SESSION_DECISION_NOT_PENDING");
             if (attempt.state !== "failed" || delivery.state !== "failed" || turn.state !== "failed" || attempt.code !== pending.failureCode)
               throw new ApiError(409, "SESSION_DECISION_NOT_PENDING");
-            if (value.state !== "active" || value.pendingControl || transport.queue.frozen) throw new ApiError(409, "CONVERSATION_NOT_ACTIVE");
+            const decisionRoot = pending.executionId ? value.executions?.find(item => item.id === pending.executionId)?.rootMessageId
+              : pending.workItemId ? value.work?.find(item => item.goal.id === pending.workItemId)?.authority.originMessageId
+              : message.executionId ? value.executions?.find(item => item.id === message.executionId)?.rootMessageId
+              : message.workItemId ? value.work?.find(item => item.goal.id === message.workItemId)?.authority.originMessageId : message.id;
+            const grantAllowed = canUsePausedDispatchGrant(value, decisionRoot);
+            if (value.pendingControl || (value.state !== "active" && !grantAllowed) || (transport.queue.frozen && !grantAllowed)) throw new ApiError(409, "CONVERSATION_NOT_ACTIVE");
             if (command.expectedEpoch !== member.sessionEpoch || member.sessionEpoch !== pending.epoch || member.sessionEpoch !== turn.epoch) throw new ApiError(409, "SESSION_EPOCH_CONFLICT");
             if (member.pendingConfig || !member.profile || member.configHash !== pending.profileHash || member.configRevision !== pending.configRevision
               || turn.profileHash !== pending.profileHash || turn.configRevision !== pending.configRevision) throw new ApiError(409, "SESSION_DECISION_STALE");
@@ -768,7 +839,8 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
             if (pending.workItemId) {
               const work = value.work?.find(item => item.goal.id === pending.workItemId);
               if (!work || ["completed", "failed", "cancelled"].includes(work.goal.state)) throw new ApiError(409, "SESSION_DECISION_STALE");
-              if (command.decision === "replace" && ((work.goal.state !== "active" && !(work.goal.state === "waiting_user" && work.closingMessageId === message.id)) || work.pendingControl)) throw new ApiError(409, "WORK_NOT_ACTIVE");
+              if (work.pendingControl) throw new ApiError(409, "WORK_NOT_ACTIVE");
+              if (command.decision === "replace" && (work.goal.state !== "active" && !(work.goal.state === "waiting_user" && work.closingMessageId === message.id))) throw new ApiError(409, "WORK_NOT_ACTIVE");
               if (command.decision === "replace") {
                 const supplementSource = (work.supplements ?? []).some(item => item.messageId === message.id);
                 const pendingReviews = pendingReviewCalls(value, work);
@@ -821,7 +893,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
                 }
               }
               message.deliveries = (message.deliveries ?? []).filter(item => !(item.participantId === member.id && item.turnId === turn.id));
-              message.status = retireClosing ? "cancelled" : deliveryStatus(message);
+              message.status = retireClosing ? "cancelled" : deliveryStatus(message, value);
               resolveSessionDecision(value, pending.id, "answered", "replace");
             } else {
               const otherDecisions = pending.previousConfig
@@ -900,6 +972,7 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
           } else if (command.kind === "retry") {
             const message = transport.messages.find(message => message.id === command.messageId);
             if (!message) throw new ApiError(404, "NOT_FOUND");
+            if (hasUnresolvedDispatchUnknown(value)) throw new ApiError(409, "WAITING_RECONCILE");
             const recipients = new Set(message.effectiveParticipantIds ?? message.addressedParticipantIds);
             if (pendingSessionDecisions(value).some(item => item.messageId === message.id || recipients.has(item.participantId) || item.participantId === command.replacement?.participantId))
               throw new ApiError(409, "SESSION_DECISION_PENDING");
@@ -916,18 +989,44 @@ export function createConversationApi(options: ConversationStorageOptions & { ma
               controlState = requestConversationControl(value, command.kind, envelope.requestId);
             }
             else {
+              if (command.kind !== "resume") throw new ApiError(400, "UNSUPPORTED_COMMAND");
               if (value.pendingControl) throw new ApiError(409, "CONTROL_PENDING");
+              if (hasUnresolvedDispatchUnknown(value)) throw new ApiError(409, "WAITING_RECONCILE");
               assertConversationQuiescent(value);
+              const targetKind = command.target?.kind ?? "default";
+              const plan = resolveResumePlan(value);
+              const selectedRootIds = targetKind === "queue" ? []
+                : targetKind === "roots" ? (command.target as { kind: "roots"; rootMessageIds: string[] }).rootMessageIds
+                : plan.defaultRootIds;
+              if (targetKind === "roots" && selectedRootIds.some(rootId => !plan.resumableRootIds.includes(rootId)))
+                throw new ApiError(409, "RESUME_TARGET_UNAVAILABLE");
+              // A restart freeze is unfrozen on its own; a generic resume must not silently release queued work.
+              const restartUnfreeze = targetKind === "default" && !selectedRootIds.length && value.state === "active" && transport.queue.reason === "service_restart";
+              const emptyUnfreeze = targetKind === "default" && !selectedRootIds.length
+                && !plan.foregroundRootMessageId && !plan.resumableRootIds.length && !plan.queueMessageIds.length;
+              if (targetKind === "default" && !selectedRootIds.length && !restartUnfreeze && !emptyUnfreeze)
+                throw new ApiError(409, "RESUME_TARGET_UNAVAILABLE");
               value.state = "active";
               transport.queue = { frozen: false, reason: "none", ownerInstanceId: context.instanceId };
-              resumeMessageExecutions(value);
-              for (const work of value.work ?? []) {
-                if (work.goal.state !== "paused" || !work.conversationSuspendedState) continue;
-                if (work.workSuspendedState) { delete work.conversationSuspendedState; continue; }
-                work.goal.state = work.conversationSuspendedState; work.goal.revision++;
-                delete work.conversationSuspendedState;
-                if (work.goal.state === "active") queueWorkContinuation(value, work);
+              const resumeWork = (rootIds: ReadonlySet<string>) => {
+                for (const work of value.work ?? []) {
+                  if (work.goal.state !== "paused" || !work.conversationSuspendedState || work.pendingControl) continue;
+                  if (!rootIds.has(work.authority.originMessageId ?? "")) continue;
+                  if (work.workSuspendedState) { delete work.conversationSuspendedState; continue; }
+                  work.goal.state = work.conversationSuspendedState; work.goal.revision++;
+                  delete work.conversationSuspendedState;
+                  if (work.goal.state === "active") queueWorkContinuation(value, work);
+                }
+              };
+              if (targetKind === "queue") {
+                // Queue restore also reactivates paused work whose queued origin is being restored.
+                resumeWork(new Set(plan.queueMessageIds));
+              } else {
+                const selected = new Set(selectedRootIds);
+                resumeMessageExecutions(value, selected);
+                resumeWork(selected);
               }
+              settleResumeScopeAfterResume(value, selectedRootIds, targetKind);
             }
           }
           if (routing?.routing?.mode === "coordinated") assertDelegationWaitGraph(value);

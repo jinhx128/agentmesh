@@ -80,7 +80,15 @@ export const ConversationCommandSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("message.cancel"), messageId: Id }),
   z.strictObject({ kind: z.literal("message.deliver"), messageId: Id }),
   z.strictObject({ kind: z.literal("request.close"), executionId: Id.optional(), workItemId: Id.optional(), expectedRequestRevision: Revision }).refine(v => !!v.executionId !== !!v.workItemId, "exactly one root request is required"),
-  z.strictObject({ kind: z.literal("pause") }), z.strictObject({ kind: z.literal("resume") }),
+  z.strictObject({ kind: z.literal("pause") }),
+  z.strictObject({ kind: z.literal("resume"), target: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("default") }),
+    z.strictObject({ kind: z.literal("queue") }),
+    z.strictObject({ kind: z.literal("roots"), rootMessageIds: z.array(Id).min(1).max(32) }),
+  ]).optional() }).superRefine((command, ctx) => {
+    if (command.target?.kind === "roots" && new Set(command.target.rootMessageIds).size !== command.target.rootMessageIds.length)
+      ctx.addIssue({ code: "custom", path: ["target", "rootMessageIds"], message: "duplicate resume target root" });
+  }),
   z.strictObject({ kind: z.literal("execution.retryCoordinated"), executionId: Id }),
   z.strictObject({ kind: z.literal("execution.control"), executionId: Id, action: z.enum(["pause", "resume", "cancel"]), expectedExecutionRevision: Revision,
     text: z.string().trim().min(1).max(65536).optional(),

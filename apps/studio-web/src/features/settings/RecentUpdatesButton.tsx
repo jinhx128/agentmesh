@@ -12,6 +12,15 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.12",
+    items: [
+      { tag: "新增", text: "会话继续只恢复当前请求根，可显式继续历史请求或恢复队列；结果未确认的请求支持人工结束并保留证据" },
+      { tag: "优化", text: "设置页精简为通用、Agents、资源、Skill 集成、关于与使用手册，Run 默认策略并入通用，Agent 支持配置或清除超时时间" },
+      { tag: "优化", text: "配置只读取用户配置与显式 overlay，移除旧项目配置及 workflow、fallback、rooms 等字段并明确报错" },
+      { tag: "修复", text: "完善暂停恢复、协调者重试、执行预算耗尽继续、共享根关闭与失败/重试状态展示" },
+    ],
+  },
+  {
     version: "2.1.11",
     items: [
       { tag: "优化", text: "运行记录与阶段详情依次展示阶段名与状态胶囊，成员卡片更紧凑，侧栏会话字号统一为 13px 并调整主 Agent 配色" },

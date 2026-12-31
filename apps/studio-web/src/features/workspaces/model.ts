@@ -83,12 +83,27 @@ export function deliveryExplanation(kind: string, code?: string | null, cliError
   };
   return descriptions[kind] ?? "请查看该消息的实际调用证据和恢复状态。";
 }
+export function conversationHasUnresolvedUnknown(conversation: ConversationView): boolean {
+  const projected = conversation.executionRecovery?.unknownBlocked;
+  if (projected !== undefined) return projected;
+  const closedExecutions = new Set((conversation.executions ?? []).filter(execution => execution.manualClose).map(execution => execution.id));
+  const closedRoots = new Set((conversation.executions ?? []).filter(execution => execution.manualClose).map(execution => execution.rootMessageId));
+  const unconfirmed = (attempt: { state?: string | null; code?: string | null }) => attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED";
+  if (conversation.executionRecovery?.unconfirmedExecutionIds?.some(id => !closedExecutions.has(id))) return true;
+  if (conversation.executionRecovery?.unconfirmedRootMessageIds?.some(id => !closedRoots.has(id))) return true;
+  const turns = (conversation as { turns?: Array<{ state?: string; failureCode?: string; executionId?: string }> }).turns ?? [];
+  if (turns.some(turn => (turn.state === "unknown" || turn.failureCode === "RESULT_UNCONFIRMED") && !(turn.executionId && closedExecutions.has(turn.executionId)))) return true;
+  return conversation.transport?.messages?.some(message => !closedRoots.has(message.id) && !(message.executionId && closedExecutions.has(message.executionId))
+    && (message.status === "unknown" || message.classificationAttempts?.some(attempt => attempt.state === "unknown")
+      || message.attempts?.some(unconfirmed) || message.deliveries?.some(delivery => delivery.state === "unknown"))) === true;
+}
+
 export function shouldAutoResumeOnOpen(conversation: ConversationView): boolean {
   return conversation.state === "active"
     && !conversation.pendingControl
     && conversation.transport?.queue.frozen === true
     && conversation.transport.queue.reason === "service_restart"
-    && !conversation.transport.messages.some(message => message.status === "unknown" || message.classificationAttempts?.some(attempt => attempt.state === "unknown"));
+    && !conversationHasUnresolvedUnknown(conversation);
 }
 
 export interface WorkspaceMeta { id: string; path: string; label: string; dev: number; ino: number; enabled?: boolean }

@@ -63,10 +63,10 @@ function MemberList({ conversation, tools, client, onCommand, onInvite }: Pick<I
 function SessionStatus({ conversation, reconnecting }: Pick<Info, "conversation" | "reconnecting">) {
   if (reconnecting) return <>正在重新连接本地服务…</>;
   const control = composerControl(conversation);
-  if (control === "reconcile") return <>有执行结果待核对，请查看消息的投递证据。</>;
+  if (control === "reconcile") return <>有执行结果待核对，请查看投递证据。</>;
   if (control === "stopping") return <>正在停止成员调用，等待执行结果。</>;
   if (control === "restoring") return <>后台服务已重启，正在恢复会话…</>;
-  if (conversation.state === "paused") return <>{conversation.transport?.queue.reason === "user" ? "会话已暂停，可在第一条可恢复消息下继续" : "会话已暂停"}</>;
+  if (conversation.state === "paused") return <>{conversation.transport?.queue.reason === "user" ? "会话已暂停，只继续当前暂停请求；历史暂停不会自动恢复" : "会话已暂停"}</>;
   return <>{control === "deleted" ? "已删除" : "会话已连接"}</>;
 }
 

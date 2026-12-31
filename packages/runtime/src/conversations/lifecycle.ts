@@ -8,7 +8,8 @@ import { effectivePermissionMode, isPlanOnlyRequest, stepCommandNetwork, effecti
 import { messageRevisionReady } from "./message-revisions.js";
 import { recordAppliedConfiguration, type ConfigurationSnapshot } from "./session-decisions.js";
 import { pendingHistoryRecovery } from "./history-recovery.js";
-import { canDispatchMessage } from "./dispatch-grants.js";
+import { canDispatchMessage, hasActiveDispatchGrantForRoot, revokeDispatchGrants } from "./dispatch-grants.js";
+import { initializePauseResumeScope, noteUserRootClaim } from "./resume-scope.js";
 export { ConversationControlError } from "./control-error.js";
 function conflict(code: string): never { throw new ConversationControlError(409, code); }
 export const profileHash = (profile: ConversationProfile): string => createHash("sha256").update(JSON.stringify(profile)).digest("hex");
@@ -111,6 +112,7 @@ export function freezeConversationTurn(value: Conversation, messageId: string, p
     const execution = value.executions?.find(item => item.id === turn.executionId);
     if (execution?.pauseCheckpoints) execution.pauseCheckpoints = execution.pauseCheckpoints.filter(checkpoint => checkpoint.continuationMessageId !== messageId);
   }
+  noteUserRootClaim(value, message);
   turn.contextBoundarySequence = value.transport.messages.length;
   (value.turns ??= []).push(turn); message.status = "running";
   (message.deliveries ??= []).push({ participantId, turnId: turn.id, state: "starting", outputMessageId: null });
@@ -179,7 +181,7 @@ export function applyMemberControl(value: Conversation, command: Extract<Convers
       if (disposition?.kind === "redirect") conflict("FROZEN_ROUTING_IMMUTABLE");
       if (message.routing.mode === "direct" && message.addressedParticipantIds.length > 1) {
         (message.deliveries ??= []).push({ participantId: target.id, turnId: randomUUID(), state: "cancelled", outputMessageId: null });
-        message.status = deliveryStatus(message);
+        message.status = deliveryStatus(message, value);
       } else {
         message.status = "cancelled"; message.disposition = "cancelled";
       }
@@ -208,7 +210,16 @@ export function assertConversationQuiescent(value: Conversation): void {
 }
 
 function hasUnknownExecution(value: Conversation): boolean {
-  return !!value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn)) || !!value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && (message.status === "unknown" || message.attempts?.some(attempt => attempt.state === "unknown") || message.classificationAttempts?.some(attempt => attempt.state === "unknown")));
+  return !!value.turns?.some(turn => !manuallyClosedTurn(value, turn) && (turn.state === "unknown" || turn.failureCode === "RESULT_UNCONFIRMED"
+    || value.transport?.messages.find(message => message.id === turn.messageId)?.attempts?.some(attempt => attempt.id === turn.id && (attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED"))))
+    || !!value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && (message.status === "unknown" || message.attempts?.some(attempt => attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED") || message.classificationAttempts?.some(attempt => attempt.state === "unknown")));
+}
+/** Once a stale unknown result has been settled or manually closed, an active conversation's queue must not stay frozen. */
+export function unfreezeResolvedUnknownQueue(value: Conversation): void {
+  if (value.state !== "active" || value.pendingControl || !value.transport?.queue.frozen || value.transport.queue.reason !== "user") return;
+  if (hasUnknownExecution(value)
+    || value.transport?.messages.some(message => !manuallyClosedMessage(value, message) && message.deliveries?.some(delivery => delivery.state === "unknown"))) return;
+  value.transport.queue = { frozen: false, reason: "none", ownerInstanceId: value.transport.queue.ownerInstanceId };
 }
 function hasActiveExecution(value: Conversation): boolean {
   return !!value.turns?.some(turn => ["starting", "running"].includes(turn.state) && !manuallyClosedTurn(value, turn))
@@ -226,7 +237,10 @@ export function conversationBusy(value: Conversation): boolean {
     // dispatch anything, so they must not keep the Desktop quit prompt alive.
     if (value.state !== "paused" || !value.transport?.queue.frozen || value.transport.queue.reason !== "user") return false;
     return value.transport.messages.some(message => !message.supersededBy && !manuallyClosedMessage(value, message)
-      && ["queued", "running"].includes(message.status) && canDispatchMessage(value, message));
+      && ["queued", "running"].includes(message.status) && canDispatchMessage(value, message))
+      // An admitted execution can still generate its next queued step without an existing message.
+      || !!value.executions?.some(execution => execution.state === "active" && !execution.manualClose && !execution.pendingControl
+        && hasActiveDispatchGrantForRoot(value, execution.rootMessageId));
   }
   if (value.pendingControl || value.transport?.queue.frozen) return false;
   return !!value.executions?.some(execution => execution.state === "active" && !execution.manualClose)
@@ -257,6 +271,7 @@ export function settleConversationControl(value: Conversation): boolean {
     if (deleted) delete work.conversationSuspendedState;
     if (deleted) for (const task of work.tasks) if (!["done", "failed", "cancelled"].includes(task.state)) task.state = "cancelled";
   }
+  initializePauseResumeScope(value, pending.requestId, deleted);
   delete value.pendingControl; return true;
 }
 export function requestConversationControl(value: Conversation, kind: "pause" | "delete", requestId: string): "stopping" | "paused" | "deleted" {
@@ -267,6 +282,9 @@ export function requestConversationControl(value: Conversation, kind: "pause" | 
     const state = work.goal.state;
     if (state === "active" || state === "queued" || state === "waiting_user" || state === "ready_for_user") work.conversationSuspendedState ??= state;
   }
+  // Pausing or deleting the conversation cancels all pending dispatch grants, including
+  // the Desktop quit path that enters through pause-busy.
+  revokeDispatchGrants(value);
   const preserveRestart = kind === "pause" && value.transport!.queue.reason === "service_restart";
   value.transport!.queue.frozen = true; value.transport!.queue.reason = preserveRestart ? "service_restart" : "user";
   value.pendingControl = { kind, requestId, requestedAt: new Date().toISOString(), state: "stopping" };

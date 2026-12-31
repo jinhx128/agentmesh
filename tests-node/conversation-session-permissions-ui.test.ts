@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -69,6 +70,9 @@ test("the sidebar marks a conversation waiting for confirmation or running inste
   assert.match(html, /aria-label="2 项操作待确认"[^>]*>待确认</);
   assert.match(html, /aria-label="2 个成员处理中"/, "a running conversation shows a spinner");
   assert.equal((html.match(/有未读回复/g) ?? []).length, 1, "pending confirmations and running calls replace the unread dot");
+  const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(css, /\.workspace-conversation-row>\.workspace-running::before\{width:5px;height:5px\}/);
+  assert.match(css, /\.workspace-conversation-row>\.workspace-unread-dot\{[^}]*width:5px;height:5px/);
 });
 
 test("a member waiting for the workspace says who it waits on", () => {

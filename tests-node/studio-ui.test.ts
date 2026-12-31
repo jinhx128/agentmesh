@@ -465,10 +465,14 @@ test("studio ui scenarios (part 1)", groupedScenarios([
   ["general settings hold global display, permission and session defaults", () => {
   const general = renderGeneralSettingsPanel({ status: "ready", settings: { ...DEFAULT_STUDIO_GENERAL_SETTINGS, defaultPermissionMode: "read-only", rebindOnRouteChange: true } });
   assert.match(general, /data-studio-section="general-settings"/);
-  assert.match(general, /data-studio-section="general-reply-display"/);
-  assert.match(general, /默认折叠成员回复/);
-  assert.match(general, /aria-label="默认折叠成员回复"/);
+  assert.doesNotMatch(general, /data-studio-section="general-reply-display"/);
+  assert.doesNotMatch(general, />界面显示</);
+  assert.match(general, />折叠成员回复</);
+  assert.doesNotMatch(general, /默认折叠成员回复/);
+  assert.match(general, /aria-label="折叠成员回复"/);
   assert.match(general, /data-studio-section="general-session-defaults"/);
+  assert.ok(general.indexOf("data-studio-section=\"general-session-defaults\"") < general.indexOf("data-studio-section=\"general-default-reply-folded\""));
+  assert.ok(general.indexOf("data-studio-section=\"general-session-defaults\"") < general.indexOf("data-studio-section=\"general-default-permission\""));
   assert.match(general, /data-studio-section="general-default-permission"/);
   assert.match(general, /aria-label="默认权限模式"/);
   assert.match(general, /data-studio-section="general-request-duration"/);
@@ -1174,15 +1178,14 @@ test("studio ui scenarios (part 1)", groupedScenarios([
   assert.match(settingsResources, />通用</);
   assert.match(settingsResources, />Agents</);
   assert.match(settingsResources, />资源</);
-  assert.match(settingsResources, />高级</);
+  assert.doesNotMatch(settingsResources, />高级</);
   assert.match(settingsResources, />关于</);
   assert.match(settingsResources, />Skill 集成</);
   assert.match(settingsResources, />使用手册</);
   assert.doesNotMatch(settingsResources, />环境</);
   assert.ok(settingsResources.indexOf(">通用") < settingsResources.indexOf(">Agents"));
   assert.ok(settingsResources.indexOf(">Agents") < settingsResources.indexOf(">资源"));
-  assert.ok(settingsResources.indexOf(">资源") < settingsResources.indexOf(">高级"));
-  assert.ok(settingsResources.indexOf(">高级") < settingsResources.indexOf(">Skill 集成"));
+  assert.ok(settingsResources.indexOf(">资源") < settingsResources.indexOf(">Skill 集成"));
   assert.ok(settingsResources.indexOf(">Skill 集成") < settingsResources.indexOf(">关于"));
   assert.ok(settingsResources.indexOf(">关于") < settingsResources.indexOf(">使用手册"));
   assert.match(settingsResources, /settings-section-tabs-vertical/);
@@ -1208,47 +1211,72 @@ test("studio ui scenarios (part 1)", groupedScenarios([
   const settingsGeneral = renderSettingsView("general");
   assert.match(settingsGeneral, /data-studio-section="settings-general-workspace"/);
   assert.match(settingsGeneral, /data-studio-section="general-settings"/);
-  assert.match(settingsGeneral, /默认折叠成员回复/);
+  assert.match(settingsGeneral, /折叠成员回复/);
   assert.match(settingsGeneral, /默认权限模式/);
   assert.match(settingsGeneral, /每条请求最长运行/);
   assert.match(settingsGeneral, /服务配置变化/);
   assert.doesNotMatch(settingsGeneral, /自动检测更新/);
-
-  const settingsAdvanced = renderSettingsView("advanced");
-  assert.match(settingsAdvanced, /data-studio-section="settings-advanced-workspace"/);
-  assert.match(settingsAdvanced, /data-studio-section="advanced-settings"/);
-  assert.match(settingsAdvanced, /用户默认值/);
-  assert.match(settingsAdvanced, /用户配置/);
-  assert.match(settingsAdvanced, /data-studio-section="advanced-settings-tabs"/);
-  assert.match(settingsAdvanced, /data-studio-section="advanced-user-defaults-tab"/);
-  assert.match(settingsAdvanced, /data-studio-section="advanced-allow-auto-dispatch-help"/);
-  assert.match(settingsAdvanced, /data-studio-section="advanced-require-user-gate-help"/);
-  assert.match(settingsAdvanced, /自动分发/);
-  assert.match(settingsAdvanced, /确认/);
-  assert.match(settingsAdvanced, /保存高级设置/);
-  assert.doesNotMatch(settingsAdvanced, /当前生效/);
+  // Run (workflow) policy settings live in General under the Run group, not a separate Advanced tab.
+  assert.match(settingsGeneral, /data-studio-section="advanced-settings"/);
+  assert.match(settingsGeneral, /data-studio-section="general-session-defaults"/);
+  assert.match(settingsGeneral, />会话</);
+  assert.match(settingsGeneral, />Run</);
+  assert.doesNotMatch(settingsGeneral, /运行（run）/);
+  assert.match(settingsGeneral, /重试次数/);
+  assert.match(settingsGeneral, /Agent 超时秒数/);
+  assert.match(settingsGeneral, /data-studio-section="advanced-settings-tabs"/);
+  assert.match(settingsGeneral, /data-studio-section="advanced-user-defaults-tab"/);
+  assert.match(settingsGeneral, /data-studio-section="advanced-allow-auto-dispatch-help"/);
+  assert.match(settingsGeneral, /data-studio-section="advanced-require-user-gate-help"/);
+  assert.match(settingsGeneral, /自动分发阶段/);
+  assert.match(settingsGeneral, /决策阶段由用户确认/);
+  assert.doesNotMatch(settingsGeneral, /允许自动分发|需要用户确认/);
+  assert.doesNotMatch(settingsGeneral, /用户配置|config\.toml/);
+  assert.doesNotMatch(settingsGeneral, /保存运行设置|保存高级设置/);
+  assert.doesNotMatch(settingsGeneral, /data-studio-section="settings-advanced-workspace"/);
+  assert.doesNotMatch(settingsGeneral, /当前生效/);
+  assert.ok(settingsGeneral.indexOf(">会话<") < settingsGeneral.indexOf(">Run<"));
+  assert.ok(settingsGeneral.indexOf("默认权限模式") < settingsGeneral.indexOf(">Run<"));
   const advancedSettingsSource = readFileSync(path.resolve("apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx"), "utf-8");
-  assert.match(advancedSettingsSource, /className="settings-section-toolbar" data-studio-section="advanced-settings-tabs"/);
-  assert.match(advancedSettingsSource, /className="settings-section-title">\{t\("userDefaults"\)\}/);
-  assert.match(advancedSettingsSource, /meta=\{t\("advancedUserMeta"\)\}/);
+  assert.match(advancedSettingsSource, /className="general-settings-group" data-studio-section="advanced-settings"/);
+  assert.match(advancedSettingsSource, /className="general-settings-group-title" data-studio-section="advanced-settings-tabs">Run</);
+  assert.doesNotMatch(advancedSettingsSource, /运行（run）|advancedUserMeta|userDefaults|settings-advanced-page/);
   assert.doesNotMatch(advancedSettingsSource, /<Tabs|setAdvancedTab|ADVANCED_TAB_META|advancedTab/);
   assert.doesNotMatch(advancedSettingsSource, /advanced-stage-defaults-tab|advanced-fallback-tab|advanced-default-agents-select/);
-  assert.match(advancedSettingsSource, /function sanitizeIntegerText\(value: string\): string/);
-  assert.match(advancedSettingsSource, /return value\.replace\(\/\\D\/g, ""\);/);
-  assert.match(advancedSettingsSource, /setRetryAttempts\(sanitizeIntegerText\(event\.currentTarget\.value\)\)/);
-  assert.match(advancedSettingsSource, /setAdapterTimeout\(sanitizeIntegerText\(event\.currentTarget\.value\)\)/);
-  assert.match(advancedSettingsSource, /pattern="\[0-9\]\*"/);
+  assert.doesNotMatch(advancedSettingsSource, /user_config_path|t\("userConfig"\)/);
+  assert.match(advancedSettingsSource, /默认 900 秒/);
+  assert.doesNotMatch(advancedSettingsSource, /留空不设超时|不限制/);
+  assert.match(advancedSettingsSource, /DEFAULT_RETRY_ATTEMPTS = 1/);
+  assert.match(advancedSettingsSource, /DEFAULT_ADAPTER_TIMEOUT_SECONDS = 900/);
+  assert.match(advancedSettingsSource, /Array\.from\(\{ length: 11 \}/);
+  assert.match(advancedSettingsSource, /value: "2700", label: "2700 秒"/);
+  assert.match(advancedSettingsSource, /import \{ MemberSelect \} from "\.\.\/workspaces\/MemberSelect\.js"/);
+  assert.match(advancedSettingsSource, /data-studio-section="advanced-retry-attempts"/);
+  assert.match(advancedSettingsSource, /data-studio-section="advanced-adapter-timeout"/);
+  assert.match(advancedSettingsSource, /data-studio-section="advanced-max-fanout-concurrency"/);
+  assert.match(advancedSettingsSource, /DEFAULT_FANOUT_CONCURRENCY = 3/);
+  assert.match(advancedSettingsSource, /Array\.from\(\{ length: 10 \}/);
+  assert.match(advancedSettingsSource, /范围 1–10，默认 3/);
+  assert.match(advancedSettingsSource, /execution_policy: \{ max_fanout_concurrency: value \}/);
+  assert.match(advancedSettingsSource, /className="general-setting-select"/);
+  assert.match(advancedSettingsSource, /<MemberSelect[\s\S]*aria-label=\{t\("retryAttempts"\)\}[\s\S]*data=\{optionsWithCurrent\(RETRY_ATTEMPTS_OPTIONS/);
+  assert.match(advancedSettingsSource, /<MemberSelect[\s\S]*aria-label=\{t\("adapterTimeout"\)\}[\s\S]*data=\{optionsWithCurrent\(ADAPTER_TIMEOUT_OPTIONS/);
+  assert.doesNotMatch(advancedSettingsSource, /TextInput|sanitizeIntegerText|optionalInteger|pattern="\[0-9\]\*"/);
   assert.match(advancedSettingsSource, /"advanced-allow-auto-dispatch-help"/);
   assert.match(advancedSettingsSource, /"advanced-require-user-gate-help"/);
-  assert.match(advancedSettingsSource, /<AdvancedSwitchRow[\s\S]*help=\{ALLOW_AUTO_DISPATCH_HELP\}[\s\S]*section="advanced-allow-auto-dispatch-help"[\s\S]*checked=\{allowAutoDispatch\}[\s\S]*onChange=\{setAllowAutoDispatch\}/);
-  assert.match(advancedSettingsSource, /<AdvancedSwitchRow[\s\S]*help=\{REQUIRE_USER_GATE_HELP\}[\s\S]*section="advanced-require-user-gate-help"[\s\S]*checked=\{requireUserGate\}[\s\S]*onChange=\{setRequireUserGate\}/);
+  assert.match(advancedSettingsSource, /<AdvancedSwitchRow[\s\S]*help=\{ALLOW_AUTO_DISPATCH_HELP\}[\s\S]*section="advanced-allow-auto-dispatch-help"[\s\S]*checked=\{formSettings\.execution_policy\.allow_auto_dispatch \?\? true\}[\s\S]*onChange=\{\(checked\) => void persist\(\{ execution_policy: \{ allow_auto_dispatch: checked \} \}\)\}/);
+  assert.match(advancedSettingsSource, /<AdvancedSwitchRow[\s\S]*help=\{REQUIRE_USER_GATE_HELP\}[\s\S]*section="advanced-require-user-gate-help"[\s\S]*checked=\{formSettings\.execution_policy\.require_user_gate \?\? false\}[\s\S]*onChange=\{\(checked\) => void persist\(\{ execution_policy: \{ require_user_gate: checked \} \}\)\}/);
+  assert.match(advancedSettingsSource, /onChange=\{commitRetryAttempts\}/);
+  assert.match(advancedSettingsSource, /onChange=\{commitAdapterTimeout\}/);
+  assert.match(advancedSettingsSource, /execution_policy: \{ max_retry_attempts: value \}/);
+  assert.match(advancedSettingsSource, /run_defaults: \{ adapter_timeout_secs: value \}/);
+  assert.doesNotMatch(advancedSettingsSource, /run_defaults\.retry_attempts|\bretry_attempts\b/);
+  assert.doesNotMatch(advancedSettingsSource, /async function save\(|saveAdvancedSettings|setAllowAutoDispatch|setRequireUserGate/);
   assert.match(advancedSettingsSource, /function AdvancedSwitchRow/);
   assert.match(advancedSettingsSource, /<Switch[\s\S]*aria-label=\{label\}[\s\S]*checked=\{checked\}[\s\S]*onChange=\{\(event\) => onChange\(event\.currentTarget\.checked\)\}/);
-  assert.match(advancedSettingsSource, /<HelpTooltip[\s\S]*title=\{label\}[\s\S]*label=\{help\}[\s\S]*<ActionIcon/);
-  assert.match(advancedSettingsSource, /<ActionIcon[\s\S]*data-studio-section=\{section\}[\s\S]*size=\{18\}[\s\S]*type="button"/);
-  assert.match(advancedSettingsSource, /variant="outline"/);
-  assert.match(advancedSettingsSource, /fontSize: 12/);
-  assert.doesNotMatch(advancedSettingsSource, /advancedSettingLabel|<Popover|variant="subtle"|label=\{advancedSettingLabel/);
+  assert.match(advancedSettingsSource, /<HelpHint title=\{label\} label=\{help\} width=\{280\} section=\{section\}\/>/);
+  assert.doesNotMatch(advancedSettingsSource, /HelpTooltip|ActionIcon|variant="outline"|fontSize: 12/);
+  assert.match(advancedSettingsSource, /className="general-setting-label"/);
   const agentLifecycleSource = readFileSync(path.resolve("apps/studio-web/src/features/agents/AgentLifecyclePanel.tsx"), "utf-8");
   const agentServerSource = readFileSync(path.resolve("packages/app-server/src/agent-lifecycle.ts"), "utf-8");
   const catalogViewSource = readCatalogSources();
@@ -1319,7 +1347,9 @@ test("studio ui scenarios (part 1)", groupedScenarios([
   assert.doesNotMatch(agentServerSource, /generateStudioAgentId/);
   assert.match(catalogViewSource, /data-studio-section=\{`\$\{section\}-source-mode`\}/);
   assert.match(catalogViewSource, /manualWorkflowFields/);
-  assert.match(advancedSettingsSource, /const formSettings = settings\.resolved;/);
+  assert.match(advancedSettingsSource, /const formSettings = settings\.user;/);
+  assert.match(advancedSettingsSource, /data-studio-section="advanced-effective-override"/);
+  assert.match(advancedSettingsSource, /显式覆盖配置使实际生效值不同/);
   assert.doesNotMatch(`${advancedSettingsSource}\n${catalogViewSource}`, /agent\.label\} · \$\{agent\.id\}/);
   assert.doesNotMatch(advancedSettingsSource, /setDefaultAgents\(settings\.user|setFallbackAgents\(settings\.user|SettingSummary/);
   assert.doesNotMatch(copySource, /当前生效/);
@@ -1387,13 +1417,15 @@ test("studio ui scenarios (part 1)", groupedScenarios([
   assert.match(editSource, /<AgentFormSection title="基本信息">[\s\S]*agent-edit-name-field[\s\S]*<\/AgentFormSection>/);
   assert.match(editSource, /<AgentFormSection title="工具与模型">[\s\S]*agent-edit-tool-select[\s\S]*agent-edit-model-select[\s\S]*<\/AgentFormSection>/);
   assert.match(editSource, /<AgentFormSection title="运行配置">[\s\S]*agent-edit-reasoning-select[\s\S]*<ContextLevelSelect section="agent-edit-context-level"[\s\S]*<\/AgentFormSection>/);
-  assert.equal((editSource.match(/<div className="agent-form-field-row">/g) ?? []).length, 2);
+  assert.equal((editSource.match(/<div className="agent-form-field-row">/g) ?? []).length, 3);
+            assert.match(editSource, /data-studio-section="agent-edit-timeout-select"/);
   assert.doesNotMatch(editSource, /agent-create-field-grid/);
   const createSource = agentLifecycleSource.slice(agentLifecycleSource.indexOf('data-studio-section="agent-create-modal"'), agentLifecycleSource.indexOf("<AgentEditModal"));
   assert.match(createSource, /<AgentFormSection title="基本信息">[\s\S]*<TextInput[\s\S]*data-studio-section="agent-create-name-field"[\s\S]*<\/AgentFormSection>/, "create keeps the name field first");
   assert.match(createSource, /<AgentFormSection title="工具与模型">[\s\S]*agent-create-tool-select[\s\S]*agent-create-model-select[\s\S]*<\/AgentFormSection>/);
   assert.match(createSource, /<AgentFormSection title="运行配置">[\s\S]*agent-create-reasoning-select[\s\S]*<ContextLevelSelect section="agent-create-context-level"[\s\S]*<\/AgentFormSection>/);
-  assert.equal((createSource.match(/<div className="agent-form-field-row">/g) ?? []).length, 2);
+  assert.equal((createSource.match(/<div className="agent-form-field-row">/g) ?? []).length, 3);
+            assert.match(createSource, /data-studio-section="agent-create-timeout-select"/);
   assert.doesNotMatch(createSource, /agent-create-field-grid/);
   assert.match(editModal, /agent-context-level-label[^>]*>上下文加载[\s\S]*?help-hint/);
   assert.match(agentLifecycleSource, /function changeTool[\s\S]*?setContextLevel\(current => contextLevelForAdapter\(current, nextToolId, "direct"\)\)/, "changing the create adapter keeps the context level valid");
@@ -1627,7 +1659,7 @@ test("studio ui scenarios (part 1)", groupedScenarios([
   await loadStudioCallDetail(client, "call-1");
   await deleteStudioCall(client, "call-1", "workspace one");
   await loadStudioAdvancedSettings(client);
-  await updateStudioAdvancedSettings(client, { run_defaults: { retry_attempts: 2 } });
+  await updateStudioAdvancedSettings(client, { execution_policy: { max_retry_attempts: 2 } });
   await loadStudioAgents(client);
   await loadStudioAgentModels(client, "claude-code-cli");
   await submitStudioAgentLifecycleOperation(client, {
@@ -1917,7 +1949,6 @@ function renderSettingsView(initialTab: SettingsTabId, header?: React.ReactNode 
     },
     advanced: {
       state: { status: "ready", settings: advancedSettingsFixture() },
-      agents: studioAgentsFixture(),
       onSaveAdvancedSettings: async () => advancedSettingsFixture(),
     },
     about: {
@@ -2446,7 +2477,6 @@ function advancedSettingsFixture(): StudioAdvancedSettingsPayload {
     diagnostics: [],
     user: {
       run_defaults: {
-        retry_attempts: 1,
         adapter_timeout_secs: 600,
       },
       execution_policy: {
@@ -2460,7 +2490,6 @@ function advancedSettingsFixture(): StudioAdvancedSettingsPayload {
     },
     resolved: {
       run_defaults: {
-        retry_attempts: 1,
         adapter_timeout_secs: 600,
       },
       execution_policy: {
@@ -2659,22 +2688,22 @@ async function listen(server: Server): Promise<{ server: Server; url: string }> 
 test("studio ui scenarios (part 2)", groupedScenarios([
   ["settings header follows the selected tab", () => {
   const heading = (tab: SettingsTabId) => React.createElement("div", { className: "workspace-settings-heading" }, `header-${tab}`);
-  for (const tab of ["general", "resources", "advanced", "about", "skills", "manual"] as const) {
+  for (const tab of ["general", "resources", "about", "skills", "manual"] as const) {
     const html = renderSettingsView(tab, heading);
     assert.match(html, new RegExp(`header-${tab}`), `${tab} tab updates the header`);
   }
   const source = readFileSync("apps/studio-web/src/features/workspaces/WorkspaceSettingsView.tsx", "utf8");
   assert.match(source, /header=\{\(tab\) => \{ const heading = SETTINGS_HEADERS\[tab\]/);
-  for (const tab of ["general", "resources", "advanced", "about", "skills", "manual"]) assert.match(source, new RegExp(`${tab}: \\{ title:`));
+  for (const tab of ["general", "resources", "about", "skills", "manual"]) assert.match(source, new RegExp(`${tab}: \\{ title:`));
 }],
   ["recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.11", "2.1.10", "2.1.9"]);
+  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.12", "2.1.11", "2.1.10"]);
   assert.ok(RECENT_UPDATES[1]?.items.length);
   assert.equal(recentReleaseUrl("2.0.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.0.0");
   assert.equal(recentReleaseUrl("2.1.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.1.0");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.11" }));
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.12" }));
   assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);
@@ -2690,18 +2719,16 @@ test("studio ui scenarios (part 2)", groupedScenarios([
   assert.match(css, /\.help-hint\s*\{[^}]*cursor:\s*pointer/);
   assert.doesNotMatch(css, /\.help-hint\s*\{[^}]*cursor:\s*help/);
   assert.match(readFileSync("apps/studio-web/src/features/settings/SettingsAboutPanel.tsx", "utf8"), /cursor: "pointer"/);
-  assert.match(readFileSync("apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx", "utf8"), /cursor: "pointer"/);
+  const advancedSource = readFileSync("apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx", "utf8");
+  assert.match(advancedSource, /import \{ HelpHint \} from "\.\.\/workspaces\/HelpHint\.js"/);
+  assert.match(advancedSource, /<HelpHint title=\{label\} label=\{help\} width=\{280\} section=\{section\}\/>/);
   const helpSource = readFileSync("apps/studio-web/src/features/workspaces/HelpHint.tsx", "utf8");
   assert.match(helpSource, /classNames=\{\{ tooltip: "help-tooltip" \}\}/);
   assert.match(helpSource, /help-tooltip-title[\s\S]*help-tooltip-body/);
   assert.match(css, /\.help-tooltip\s*\{[^}]*--tooltip-bg:\s*#fff/);
   assert.match(css, /\.help-tooltip\s*\{[^}]*border:\s*1px solid var\(--studio-n-3\)/);
-  for (const file of [
-    "apps/studio-web/src/features/settings/SettingsAboutPanel.tsx",
-    "apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx",
-  ]) {
-    assert.match(readFileSync(file, "utf8"), /HelpTooltip/, `${file} 的问号提示使用共享白底卡片`);
-  }
+  assert.match(helpSource, /HelpHint[\s\S]*HelpTooltip/, "AdvancedSettingsPanel 的问号提示复用共享 HelpHint 白底卡片");
+  assert.match(readFileSync("apps/studio-web/src/features/settings/SettingsAboutPanel.tsx", "utf8"), /HelpTooltip/);
 }],
   ["app-managed CLI version summary only reports a newer semantic version", () => {
   assert.equal(compareVersionStrings("0.1.9", "0.1.9"), 0);

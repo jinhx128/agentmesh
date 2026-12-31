@@ -62,6 +62,25 @@ export const AGENT_TOOLS: AgentToolOption[] = [
 ];
 
 const REASONING_EFFORT_OPTIONS = ["none", "minimal", "low", "medium", "high", "xhigh"];
+const AGENT_TIMEOUT_DEFAULT_VALUE = "";
+const AGENT_TIMEOUT_OPTIONS = [
+  { value: AGENT_TIMEOUT_DEFAULT_VALUE, label: "跟随 Run 默认" },
+  ...["60", "120", "300", "600", "900", "1800", "2700", "3600"].map((value) => ({
+    value,
+    label: `${value} 秒`,
+  })),
+];
+const AGENT_TIMEOUT_HELP = "单次调用此 Agent 的超时秒数；不设置时跟随 Run 设置的 Agent 超时（默认 900 秒）。CLI 显式超时或工作流 fallback 自带的超时会优先生效。";
+
+function agentTimeoutSelectData(current: number | undefined): Array<{ value: string; label: string }> {
+  if (current === undefined) {
+    return AGENT_TIMEOUT_OPTIONS;
+  }
+  const value = String(current);
+  return AGENT_TIMEOUT_OPTIONS.some((option) => option.value === value)
+    ? AGENT_TIMEOUT_OPTIONS
+    : [...AGENT_TIMEOUT_OPTIONS, { value, label: `${current} 秒` }];
+}
 
 type ModelSelectStatus = "idle" | "loading" | "ready" | "empty";
 type AgentModelOptionCacheEntry = {
@@ -104,6 +123,7 @@ export function AgentLifecyclePanel({
   const [model, setModel] = useState("");
   const [createModelCache, setCreateModelCache] = useState<AgentModelOptionCache>(() => emptyAgentModelOptionCache("idle"));
   const [reasoningEffort, setReasoningEffort] = useState("none");
+  const [timeoutSeconds, setTimeoutSeconds] = useState(AGENT_TIMEOUT_DEFAULT_VALUE);
   const [contextLevel, setContextLevel] = useState<"full" | "skills" | "lean">("skills");
   const [agentName, setAgentName] = useState(suggestAgentLabel("codex-cli", "", "none"));
   const [agentNameTouched, setAgentNameTouched] = useState(false);
@@ -203,6 +223,7 @@ export function AgentLifecyclePanel({
     setModel("");
     setCreateModelCache(emptyAgentModelOptionCache("idle"));
     setReasoningEffort("none");
+    setTimeoutSeconds(AGENT_TIMEOUT_DEFAULT_VALUE);
     setContextLevel("skills");
     setAgentName(suggestAgentLabel(nextToolId, "", "none"));
     setAgentNameTouched(false);
@@ -217,6 +238,7 @@ export function AgentLifecyclePanel({
       model: model.trim(),
       label: submittedAgentName,
       reasoning_effort: selectedTool.supportsReasoning ? effectiveReasoning : "none",
+      ...(timeoutSeconds === AGENT_TIMEOUT_DEFAULT_VALUE ? {} : { timeout_seconds: Number(timeoutSeconds) }),
       context_level: contextLevel,
     };
     setBusyAction("create");
@@ -362,6 +384,17 @@ export function AgentLifecyclePanel({
                 onChange={changeReasoningEffort}
               /> : null}
               <ContextLevelSelect section="agent-create-context-level" adapter={toolId} surface="direct" value={contextLevel} onChange={setContextLevel}/>
+            </div>
+            <div className="agent-form-field-row">
+              <Select
+                data-studio-section="agent-create-timeout-select"
+                aria-label="Agent 超时秒数"
+                label={<span className="agent-context-level-label">Agent 超时秒数<HelpHint title="Agent 超时秒数" width={360} label={AGENT_TIMEOUT_HELP}/></span>}
+                value={timeoutSeconds}
+                data={agentTimeoutSelectData(undefined)}
+                allowDeselect={false}
+                onChange={(value) => setTimeoutSeconds(value ?? AGENT_TIMEOUT_DEFAULT_VALUE)}
+              />
             </div>
           </AgentFormSection>
         </AgentFormLayout>
@@ -520,6 +553,7 @@ export interface AgentEditableSummary {
   adapter: string;
   model?: string;
   reasoning_effort?: string;
+  timeout_seconds?: number;
   context_level?: "full" | "skills" | "lean";
   source_layer?: string;
 }
@@ -644,6 +678,7 @@ export function AgentEditForm({
   const [model, setModel] = useState(() => agent?.model ?? "");
   const [modelCache, setModelCache] = useState<AgentModelOptionCache>(() => emptyAgentModelOptionCache("idle"));
   const [reasoningEffort, setReasoningEffort] = useState(() => agent?.reasoning_effort ?? "none");
+  const [timeoutSeconds, setTimeoutSeconds] = useState(() => agent?.timeout_seconds === undefined ? AGENT_TIMEOUT_DEFAULT_VALUE : String(agent.timeout_seconds));
   const [contextLevel, setContextLevel] = useState<"full" | "skills" | "lean">(() => contextLevelForAdapter(agent?.context_level ?? "skills", agent?.adapter ?? "", "direct"));
   const [submitError, setSubmitError] = useState<string | undefined>(undefined);
   const modelEntry = modelOptionCacheEntry(modelCache, adapter);
@@ -663,6 +698,7 @@ export function AgentEditForm({
     setModel(agent.model ?? "");
     setModelCache(emptyAgentModelOptionCache("idle"));
     setReasoningEffort(agent.reasoning_effort ?? "none");
+    setTimeoutSeconds(agent.timeout_seconds === undefined ? AGENT_TIMEOUT_DEFAULT_VALUE : String(agent.timeout_seconds));
     setContextLevel(contextLevelForAdapter(agent.context_level ?? "skills", agent.adapter, "direct"));
     setSubmitError(undefined);
   }, [
@@ -671,6 +707,7 @@ export function AgentEditForm({
     agent?.adapter,
     agent?.model,
     agent?.reasoning_effort,
+    agent?.timeout_seconds,
     agent?.context_level,
     opened,
   ]);
@@ -773,6 +810,9 @@ export function AgentEditForm({
         reasoning_effort: selectedTool.supportsReasoning
           ? effectiveReasoning
           : "none",
+        ...(timeoutSeconds === AGENT_TIMEOUT_DEFAULT_VALUE
+          ? agent.timeout_seconds === undefined ? {} : { timeout_seconds: null }
+          : { timeout_seconds: Number(timeoutSeconds) }),
         context_level: contextLevel,
       });
       showStudioSuccess("Agent 保存成功", label.trim() || agent.id);
@@ -856,6 +896,17 @@ export function AgentEditForm({
             />
           ) : null}
           <ContextLevelSelect section="agent-edit-context-level" adapter={adapter} surface="direct" value={contextLevel} onChange={setContextLevel}/>
+        </div>
+        <div className="agent-form-field-row">
+          <Select
+            data-studio-section="agent-edit-timeout-select"
+            aria-label="Agent 超时秒数"
+            label={<span className="agent-context-level-label">Agent 超时秒数<HelpHint title="Agent 超时秒数" width={360} label={AGENT_TIMEOUT_HELP}/></span>}
+            value={timeoutSeconds}
+            data={agentTimeoutSelectData(agent?.timeout_seconds)}
+            allowDeselect={false}
+            onChange={(value) => setTimeoutSeconds(value ?? AGENT_TIMEOUT_DEFAULT_VALUE)}
+          />
         </div>
       </AgentFormSection>
     </AgentFormLayout>

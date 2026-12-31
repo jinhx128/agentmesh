@@ -1,7 +1,12 @@
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { BUILTIN_WORKFLOW_IDS, isReleaseGateWorkflow, type StageSummary } from "@agentmesh/core";
+import {
+  BUILTIN_WORKFLOW_IDS,
+  MAX_INVOCATION_TIMEOUT_SECONDS,
+  isReleaseGateWorkflow,
+  type StageSummary,
+} from "@agentmesh/core";
 import {
   appendEvent,
   loadArtifacts,
@@ -51,7 +56,6 @@ import {
 } from "./reviewer-session-dispatch.js";
 import { isReleaseVerdictNode, updateReleaseVerdict } from "../release/verdict.js";
 import {
-  adapterTimeoutSecsForDispatch,
   assertAutoDispatchAllowed,
   assertRetryAllowed,
   fanoutConcurrencyLimit,
@@ -198,6 +202,7 @@ export async function dispatchFlowStage(
   options: DispatchOptions = {},
   cwd = process.cwd(),
 ): Promise<DispatchResult> {
+  validateDispatchTimeoutSecs(options.timeoutSecs);
   const runDir = resolveRunDirectory(run, cwd);
   return withDispatchScope(runDir, `flow.dispatch:${stage}`, options, async () => {
     if (stage === "all") {
@@ -216,6 +221,7 @@ export async function retryFlowStage(
   options: DispatchOptions = {},
   cwd = process.cwd(),
 ): Promise<DispatchResult> {
+  validateDispatchTimeoutSecs(options.timeoutSecs);
   const runDir = resolveRunDirectory(run, cwd);
   return withDispatchScope(runDir, `flow.retry:${stage ?? "failed"}`, options, async () => {
     const status = loadStatus(runDir);
@@ -240,6 +246,7 @@ export async function resumeFlow(
   options: DispatchOptions = {},
   cwd = process.cwd(),
 ): Promise<DispatchResult> {
+  validateDispatchTimeoutSecs(options.timeoutSecs);
   const runDir = resolveRunDirectory(run, cwd);
   return withDispatchScope(runDir, `flow.resume:${stage ?? "next"}`, options, async () => {
     const status = loadStatus(runDir);
@@ -251,6 +258,21 @@ export async function resumeFlow(
     appendStageEvent(runDir, "flow.resume_requested", status, start);
     return dispatchRemainingStages(runDir, options, cwd, start);
   });
+}
+
+function validateDispatchTimeoutSecs(timeoutSecs: number | undefined): void {
+  if (timeoutSecs === undefined) {
+    return;
+  }
+  if (
+    !Number.isInteger(timeoutSecs) ||
+    timeoutSecs < 1 ||
+    timeoutSecs > MAX_INVOCATION_TIMEOUT_SECONDS
+  ) {
+    throw new Error(
+      `--timeout-secs must be between 1 and ${MAX_INVOCATION_TIMEOUT_SECONDS}`,
+    );
+  }
 }
 
 function withDispatchScope<T>(
@@ -332,6 +354,9 @@ async function dispatchOneStage(
   }
   const agents = stageAgents(status, node.id);
   assertAutoDispatchAllowed(status);
+  if ((status.stage_timing[stage]?.attempt_count ?? 0) > 0) {
+    assertRetryAllowed(status, stage);
+  }
   if (agents.length === 0) {
     throw new Error(`stage has no assigned agent: ${node.id}`);
   }
@@ -345,7 +370,7 @@ async function dispatchOneStage(
     throw new Error(`stage '${node.id}' does not support multi-agent dispatch`);
   }
   assertAgentsAvailable(agents, options.configPath, cwd);
-  const requestedTimeoutSecs = adapterTimeoutSecsForDispatch(status, options.timeoutSecs);
+  const requestedTimeoutSecs = options.timeoutSecs;
   startStage(runDir, node.id, agents);
   if (isFanout) {
     const results = await dispatchFanoutAgents(runDir, status, node.id, agents, options, cwd);
@@ -1228,7 +1253,7 @@ async function dispatchFanoutAgents(
   options: DispatchOptions,
   cwd: string,
 ): Promise<FanoutAgentResult[]> {
-  const adapterTimeoutSecs = adapterTimeoutSecsForDispatch(status, options.timeoutSecs);
+  const adapterTimeoutSecs = options.timeoutSecs;
   const configuredAgents = loadAgents(options.configPath, cwd);
   const frozenModes = status.stage_lane_modes?.[stage];
   const fallbackAgents = status.stage_fallbacks[stage]?.agents.map(candidate => candidate.agent) ?? [];
@@ -2338,7 +2363,7 @@ async function synthesizeFanoutStage(
   assertInvocationActive();
   const node = stageNodeForId(status, stage);
   const controllerAgent = agents[0];
-  const timeoutSecs = controllerCallTimeoutSecs(status, stage, controllerAgent, adapterTimeoutSecsForDispatch(status, options.timeoutSecs));
+  const timeoutSecs = controllerCallTimeoutSecs(status, stage, controllerAgent, options.timeoutSecs);
   const promptPath = writeSynthesisPrompt(runDir, status, node.id, controllerAgent, agents, cwd);
   const outputPath = canonicalStageOutputPath(runDir, status, node.id);
   protectCompletedArtifact(status, stage, outputPath);
@@ -2501,7 +2526,7 @@ async function synthesizeFanoutStageSummary(
   const readOnly = loadStatus(runDir).stage_lane_modes?.[stage]?.[controllerAgent] === "read";
   const laneId = `${node.id}:stage-summary`;
   const startedAt = new Date().toISOString();
-  const timeoutSecs = controllerCallTimeoutSecs(status, stage, controllerAgent, adapterTimeoutSecsForDispatch(status, options.timeoutSecs));
+  const timeoutSecs = controllerCallTimeoutSecs(status, stage, controllerAgent, options.timeoutSecs);
   const timeoutSeconds = timeoutSecs ?? null;
   let call: AgentCallResult;
   try {

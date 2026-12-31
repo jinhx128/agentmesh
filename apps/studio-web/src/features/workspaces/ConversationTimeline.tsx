@@ -6,7 +6,7 @@ import { renderWebLinks } from "../../app/web-links.js";
 import { renderMarkdownBlocks } from "../../app/markdown.js";
 import { Alert, Button, Popover } from "@mantine/core";
 import type { ConversationView, ConversationCommand, MessageEvidence, MessageExecution, ConversationTimelineEntry } from "@agentmesh/sdk";
-import { deliveryExplanation } from "./model.js";
+import { conversationHasUnresolvedUnknown, deliveryExplanation } from "./model.js";
 import { canChangeQueuedMessage, MessageFooter } from "./MessageFooter.js";
 import { RoundActivity, type RoundLog } from "./RoundActivity.js";
 import { roundActivity, type RoundActivityTurn } from "./round-activity.js";
@@ -19,7 +19,7 @@ import { useReplyDisplay } from "./ReplyDisplayPreference.js";
 import { coordinatorReport, historicalRoles, memberRole, replyRows, roundPhase, summaryOnlyFailure, type ReplyRound } from "./reply-rounds.js";
 import type { RoundRequeue } from "./round-activity.js";
 import { timeOf } from "./elapsed.js";
-import { isOrdinaryRun, MessageExecutionStatus, SessionDecisionPrompts } from "./MessageExecutionStatus.js";
+import { dispatchGrantedForRoot, isOrdinaryRun, MessageExecutionStatus, SessionDecisionPrompts, unstartedFailedMembers } from "./MessageExecutionStatus.js";
 import { coordinatedLabel } from "./composer.js";
 import { RequestCloseAction } from "./RequestCloseAction.js";
 type Message = NonNullable<ConversationView["transport"]>["messages"][number];
@@ -40,6 +40,7 @@ export function messageActionsReady(conversation: ConversationView): boolean {
 function firstResumableMessageId(conversation: ConversationView, messages: Message[]): string | null {
   if (conversation.state !== "paused") return null;
   if (conversation.messageRevisionStatus?.continueMessageId !== undefined) return conversation.messageRevisionStatus.continueMessageId;
+  // Compatibility fallback for an older runtime without the server resume projection.
   if (!messageActionsReady(conversation)) return null;
   const pausedRoots = new Set(conversation.executions?.filter(execution => execution.state === "paused").map(execution => execution.rootMessageId));
   return messages.find(message => !message.senderParticipantId && !message.internal && !message.supersededBy
@@ -95,7 +96,12 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const evidence = receipts?.get(id);
     if (!evidence || typeof evidence === "string") return null;
     const message = lookup.get(id), latest = evidence.attempts.at(-1);
-    if (readOnly || !evidence.canRetry || message?.status !== "failed") return null;
+    const liveAllowed = !conversation.pendingControl && !conversationHasUnresolvedUnknown(conversation)
+      && ((conversation.state === "active" && conversation.transport?.queue.frozen !== true)
+        || (conversation.state === "paused" && conversation.transport?.queue.frozen === true && conversation.transport.queue.reason === "user"))
+      && !(conversation.sessionDecisions ?? []).some(decision => decision.messageId === id
+        || (message?.effectiveParticipantIds ?? message?.addressedParticipantIds ?? []).includes(decision.participantId));
+    if (readOnly || !evidence.canRetry || message?.status !== "failed" || !liveAllowed) return null;
     return evidence.nextAction === "check_binding" && latest
       ? <BindingRetryActions key={id} messageId={id} member={conversation.participants.find(p => p.id === message.deliveries?.find(d => d.turnId === latest.id)?.participantId)} attemptEpoch={latest.epoch} onCommand={onCommand}/>
       : <Button type="button" size="compact-xs" variant="light" color="red" radius="xl" className="execution-action-button execution-message-retry" title="重试这条消息" onClick={() => void onCommand({ kind: "retry", messageId: id }).catch(failure => setCommandError(failure instanceof Error ? failure.message : "重试未完成，请核对后再试。"))}>重试</Button>;
@@ -154,16 +160,40 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
   const activity = (rootId: string, status?: ReactNode, toggle = true, running = false) =>
     <RoundActivity key={conversation.id + ":" + rootId} {...roundLog(rootId, running)} toggle={toggle}>{status}</RoundActivity>;
   const superseded = new Set(conversation.messageRevisionStatus?.supersededMessageIds);
-  const unknownRoots = new Set(conversation.primaryChange?.reasons.filter(r => r.code === "RESULT_UNKNOWN").map(r => r.messageId));
-  const unknownExecutions = new Set<string>();
+  const unknownRoots = new Set(conversation.executionRecovery?.unconfirmedRootMessageIds ?? []);
+  const unknownExecutions = new Set(conversation.executionRecovery?.unconfirmedExecutionIds ?? []);
+  const allTurns = (conversation as { turns?: Array<{ id?: string; messageId?: string; executionId?: string; state?: string; failureCode?: string }> }).turns ?? [];
+  const closedExecutions = new Set((conversation.executions ?? []).filter(execution => execution.manualClose).map(execution => execution.id));
+  const closedWorks = new Set((conversation.work ?? []).filter(work => work.manualClose).map(work => work.goal.id));
+  const closedTurn = (turnId?: string) => {
+    const turn = allTurns.find(item => item.id === turnId);
+    return !!turn?.executionId && closedExecutions.has(turn.executionId);
+  };
+  const turnUnknown = (turn: { state?: string; failureCode?: string }) => turn.state === "unknown" || turn.failureCode === "RESULT_UNCONFIRMED";
   for (const m of lookup.values()) {
     if (m.supersededBy) {
       superseded.add(m.id);
       for (const d of m.deliveries ?? []) if (d.outputMessageId) superseded.add(d.outputMessageId);
     }
-    if (m.status === "unknown") unknownRoots.add(m.id);
-    if (m.executionId && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown"))) unknownExecutions.add(m.executionId);
+    if ((m.executionId && closedExecutions.has(m.executionId)) || (m.workItemId && closedWorks.has(m.workItemId))) continue;
+    const unknownTurns = allTurns.filter(turn => turn.messageId === m.id && turnUnknown(turn));
+    const unknownDeliveries = (m.deliveries ?? []).filter(delivery => delivery.state === "unknown");
+    const unknownAttempts = (m.attempts ?? []).filter(attempt => attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED");
+    const unclosedUnknown = unknownTurns.some(turn => !(turn.executionId && closedExecutions.has(turn.executionId)))
+      || unknownDeliveries.some(delivery => !closedTurn(delivery.turnId))
+      || unknownAttempts.some(attempt => !closedTurn(attempt.id))
+      || m.status === "unknown" && !unknownTurns.length && !unknownDeliveries.length && !unknownAttempts.length && !allTurns.some(turn => turn.messageId === m.id)
+      || !!m.classificationAttempts?.some(attempt => attempt.state === "unknown");
+    if (unclosedUnknown) {
+      if (!m.senderParticipantId && !m.executionId) unknownRoots.add(m.id);
+      if (m.executionId) unknownExecutions.add(m.executionId);
+      for (const turn of unknownTurns) if (turn.executionId && !closedExecutions.has(turn.executionId)) unknownExecutions.add(turn.executionId);
+    }
   }
+  const unresolvedUnknown = conversationHasUnresolvedUnknown(conversation);
+  const workDecisions = (conversation.sessionDecisions ?? []).filter(decision => !decision.executionId && (decision.workItemId || lookup.get(decision.messageId)?.workItemId));
+  const renderedExecutionIds = new Set(rows.flatMap(row => row.type === "round" ? row.round.executions.map(execution => execution.id) : []));
+  const offPageExecutionDecisions = (conversation.sessionDecisions ?? []).filter(decision => !!decision.executionId && !renderedExecutionIds.has(decision.executionId));
   // An explicit coordinator retry supersedes the failed attempt: keep the original request and latest retry only.
   const retriedExecutionIds = new Set<string>();
   for (const message of lookup.values()) if (message.retryOfExecutionId) retriedExecutionIds.add(message.retryOfExecutionId);
@@ -175,8 +205,6 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const failureCode = message.attempts?.at(-1)?.code, name = message.senderParticipantId ? member(message.senderParticipantId) : "你";
     const recipients = (message.effectiveParticipantIds ?? message.addressedParticipantIds).map(member).join("、");
     const work = conversation.work?.find(w => w.authority.originMessageId === message.id);
-    const workDecisions = !message.executionId && message.workItemId
-      ? (conversation.sessionDecisions ?? []).filter(decision => !decision.executionId && decision.messageId === message.id) : [];
     const hasExecution = !!rounds.get(message.id)?.executions.length;
     const deliveryProblem = !message.senderParticipantId && ["failed", "unknown"].includes(message.status) && !hasExecution;
     const recipientLabel = message.routing?.mode === "coordinated" ? coordinatedLabel(conversation, message.addressedParticipantIds, message.routing.coordinatorParticipantId, message.routing.coordinatorAutoParticipation === true) : recipients ? `${recipients} 接收` : "";
@@ -196,6 +224,23 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     if (old) return null;
     const waitingForStop = conversation.messageRevisionStatus?.waitingMessageIds.includes(message.id);
     const body = message.internal ? `历史工作步骤已派发给 ${recipients}，实际结果见成员回复与执行证据。` : coordinatorReport(round, message, member, lookup);
+    const workResumeTarget = work ? conversation.messageRevisionStatus?.resumeTargets?.find(target => target.rootMessageId === message.id && target.workItemIds.length > 0) : undefined;
+    const workClosure = work ? conversation.requestClosures?.find(item => item.workItemId === work.goal.id) : undefined;
+    const workUnresolved = !!work && (conversation.executionRecovery?.unconfirmedWorkItemIds?.includes(work.goal.id) === true
+      || conversation.executionRecovery?.unconfirmedRootMessageIds?.includes(message.id) === true
+      || allMessages.some(item => (item.id === message.id || item.workItemId === work.goal.id)
+        && (item.status === "unknown" || item.attempts?.some(attempt => attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED")
+          || item.deliveries?.some(delivery => delivery.state === "unknown"))));
+    const explicitWorkResume = !old && !!workResumeTarget && !workResumeTarget.isDefault;
+    const independentWorkPaused = !old && !!work && work.goal.state === "paused" && !work.manualClose
+      && !!(work as { workSuspendedState?: string }).workSuspendedState
+      && conversation.state === "active" && !conversation.pendingControl && conversation.transport?.queue.frozen !== true && !unresolvedUnknown;
+    const continueCommand: ConversationCommand | undefined = explicitWorkResume ? { kind: "resume", target: { kind: "roots", rootMessageIds: [message.id] } }
+      : independentWorkPaused && work ? { kind: "work.control", workItemId: work.goal.id, action: "resume", expectedWorkRevision: work.goal.revision, expectedAuthorityRevision: work.authority.authorityRevision }
+      : message.id === resumableId ? { kind: "resume" } : undefined;
+    const pausedExecutionOwnsMessage = !!conversation.executions?.some(execution => execution.state === "paused"
+      && (execution.rootMessageId === message.id || conversation.messageRevisionStatus?.resumeTargets?.some(target =>
+        target.rootMessageId === message.id && target.executionIds.includes(execution.id))));
     const executePlan = !old && planExecutionCommand(conversation, message, rounds.get(message.id));
     const article = <article key={message.id} className={`timeline-message${compact ? " is-grouped" : ""} ${message.senderParticipantId ? "is-agent" : "is-user"}`} data-message-id={message.id}>
       {!compact && <><span className={`timeline-avatar ${message.senderParticipantId && message.senderParticipantId === roles.primary ? "is-primary" : ""}`} aria-hidden="true">{message.senderParticipantId ? name.slice(0, 1) : "你"}</span>
@@ -208,7 +253,6 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
           <div className="timeline-message-text">{renderWebLinks(body, false, message.id, onFileLink)}{message.revisionOf && <span className="message-revision-corner" role="img" aria-label="已修改" title="已修改">改</span>}{slots?.insideContent}</div>}
         {!!message.attachmentIds?.length && <div className="timeline-message-files">{message.attachmentIds.map(id => { const attachment = conversation.attachments?.find(a => a.id === id); return <AttachmentReference key={id} id={id} name={attachment?.name} size={attachment?.size} mimeType={attachment?.mimeType} cacheKey={conversation.id} load={thumbnail} onOpen={onAttachment} fullSrc={`/api/v1/conversations/${encodeURIComponent(conversation.id)}/attachments/${encodeURIComponent(id)}/content?workspaceId=${encodeURIComponent(conversation.workspaceId)}`}/>; })}</div>}
         {work && <details className="timeline-legacy-work"><summary>历史工作 · {work.goal.title} · {statusName(work.goal.state)}</summary><ul>{work.tasks.map(t => <li key={t.id}>{statusName(t.state)} · {t.title}{t.ownerId ? ` · ${member(t.ownerId)}` : ""}</li>)}</ul></details>}
-        {workDecisions.length > 0 && <SessionDecisionPrompts decisions={workDecisions} conversation={conversation} onCommand={onCommand} messages={lookup} superseded={superseded.has(message.id)}/>}
         {executePlan && <PlanExecutionAction revision={conversation.revision} command={executePlan} disabled={reconnecting || conversation.state !== "active" || !!conversation.pendingControl || conversation.transport?.queue.frozen} onCommand={onCommand}/>}
         {!old && <IntentMessageActions message={message} onCommand={onCommand}/>}
         {deliveryProblem && message.intentStatus !== "failed" && <Alert color="orange" mt="xs">{deliveryExplanation(message.status, failureCode, message.attempts?.at(-1)?.cliError)}</Alert>}
@@ -217,18 +261,20 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
           {deliveryProblem && <details onToggle={event => { if (event.currentTarget.open) { onSelectReceipt?.(old ? undefined : message.id); onEvidence(message.id); } }}><summary>查看详情</summary>{renderEvidence(message.id, old)}</details>}
         </div>}
         <MessageFooter message={message} body={body} duration={duration} revision={conversation.revision} superseded={old} disabled={!!conversation.pendingControl || conversation.state === "deleted"}
-          onContinue={!old && message.id === resumableId && !conversation.executions?.some(execution => execution.state === "paused" && execution.rootMessageId === message.id) ? () => void onCommand({ kind: "resume" }) : undefined}
+          continueLabel={explicitWorkResume ? "继续此请求" : "继续"}
+          continueTitle={explicitWorkResume ? "显式继续此请求，不会恢复其他历史暂停" : independentWorkPaused ? "继续此工作" : undefined}
+          onContinue={continueCommand && !pausedExecutionOwnsMessage && !unresolvedUnknown ? () => onCommand(continueCommand) : undefined}
           onRevise={canRevise ? () => onEdit(message) : canQueueEdit ? () => onQueueEdit!(message) : undefined} onCommand={onCommand}/>
         {slots?.afterContent}
       </div>
-      {work && <RequestCloseAction closure={conversation.requestClosures?.find(item => item.workItemId === work.goal.id)} conversation={conversation} onCommand={onCommand}/>}
+      {work && workClosure && <RequestCloseAction closure={workClosure} unresolved={workUnresolved} conversation={conversation} onCommand={onCommand}/>}
     </article>;
     return article;
   };
   const queue = conversation.transport?.queue;
   const processing = conversation.state === "active" && !conversation.pendingControl;
   const grantDispatchAllowed = conversation.state === "paused" && !conversation.pendingControl && queue?.frozen === true && queue.reason === "user";
-  const activeGrantRoots = new Set(grantDispatchAllowed ? conversation.dispatchGrants?.filter(grant => grant.state === "active").map(grant => grant.rootMessageId) ?? [] : []);
+  const activeGrantRoots = new Set(grantDispatchAllowed ? conversation.dispatchGrants?.filter(grant => grant.state === "active" && dispatchGrantedForRoot(conversation, grant.rootMessageId)).map(grant => grant.rootMessageId) ?? [] : []);
   const waitingForConnection = reconnecting || queue?.frozen && queue.reason === "service_restart";
   const progress = new Map<string, { label: string; showLabel?: boolean; since?: string | null }>();
   const content = rows.map(row => {
@@ -247,7 +293,7 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
       return renderMessage(message);
     }
     const { round } = row;
-    const retried = round.executions.some(execution => retriedExecutionIds.has(execution.id));
+    const retried = round.executions.some(execution => retriedExecutionIds.has(execution.id) && execution.state !== "completed");
     if (retried && !round.replies.length) return null;
     const roundSuperseded = superseded.has(round.id) || retried;
     if (roundSuperseded) return null;
@@ -260,9 +306,10 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     const finished = round.executions.filter(e => !active.includes(e) && e.id !== summaryFailure?.id);
     // One finished request: its status line carries the 详细记录 toggle, so the round has one details entry.
     const merged = !summaryFailure && !progress.has(round.id) && finished.length === 1 && ["completed", "failed", "cancelled"].includes(finished[0].state);
-    const renderStatus = (execution: MessageExecution, section: "all" | "status" | "retry" = "all") => <MessageExecutionStatus key={`${section}:${execution.id}`} section={section} log={merged ? roundLog(round.id) : undefined} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={roundSuperseded} renderEvidence={(id, readOnly, reasonShown) => renderEvidence(id, readOnly, false, reasonShown)} renderRetry={retryControls}/>;
+    const renderStatus = (execution: MessageExecution, section: "all" | "status" | "retry" = "all") => <MessageExecutionStatus key={`${section}:${execution.id}`} section={section} closeInRetry={summaryFailure?.id === execution.id} log={merged ? roundLog(round.id) : undefined} execution={execution} conversation={conversation} messages={lookup} onCommand={onCommand} onDetails={onEvidence} onSelectReceipt={onSelectReceipt} superseded={roundSuperseded} renderEvidence={(id, readOnly, reasonShown) => renderEvidence(id, readOnly, false, reasonShown)} renderRetry={retryControls}/>;
     const statuses = finished.filter(execution => execution.state !== "waiting" && execution.state !== "paused").map(execution => renderStatus(execution, "status"));
-    const retries = finished.filter(execution => execution.state === "failed" || execution.state === "cancelled" || !!execution.manualClose).map(execution => renderStatus(execution, "retry"));
+    const retries = finished.filter(execution => execution.state === "failed" || execution.state === "cancelled" || !!execution.manualClose
+      || unstartedFailedMembers(execution, [...lookup.values()], conversation.executionRecovery ? conversation.executionRecovery.partialFailures?.[execution.id] ?? [] : undefined).length > 0).map(execution => renderStatus(execution, "retry"));
     const summaryRetry = summaryFailure ? renderStatus(summaryFailure, "retry") : undefined;
     const followUp = finished.filter(execution => execution.state === "waiting" || execution.state === "paused").map(execution => renderStatus(execution));
     // Any member still producing output keeps the round alive; only total silence is called out.
@@ -276,6 +323,8 @@ export function ConversationTimeline({ conversation, reconnecting, messages, ent
     {commandError && <Alert color="orange">{commandError}</Alert>}
     {!!legacy.length && <details className="timeline-early-events"><summary>早期操作记录（未记录时间）</summary>{legacy.map(entry => <SystemNotice key={entry.event.sequence} entry={entry}/>)}</details>}
     {content}
+    {workDecisions.length > 0 && <div className="timeline-work-decisions"><SessionDecisionPrompts decisions={workDecisions} conversation={conversation} onCommand={onCommand} messages={lookup}/></div>}
+    {offPageExecutionDecisions.length > 0 && <div className="timeline-work-decisions"><SessionDecisionPrompts decisions={offPageExecutionDecisions} conversation={conversation} onCommand={onCommand} messages={lookup}/></div>}
     {!visible.length && <div className="timeline-empty"><p>还没有消息。</p></div>}
     {/* What members are waiting on is part of the conversation: the latest thing in it, where the reply will continue. */}
     <ApprovalPanel conversation={conversation} disabled={reconnecting || conversation.state === "deleted"} onCommand={command => onCommand(command)}/>

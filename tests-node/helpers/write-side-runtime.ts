@@ -56,14 +56,19 @@ export function writeConfig(workspace: string, agents: string): string {
 function splitUserResourceTables(content: string): { user: string; project: string } {
   const user: string[] = [];
   const project: string[] = [];
-  let target = project;
+  let target = user;
   for (const line of content.split(/\r?\n/)) {
     const header = /^\s*\[([^\]]+)\]/.exec(line);
     if (header) {
       const table = header[1].trim();
-      target = table.startsWith("agents.") || table.startsWith("mcp_servers.")
-        ? user
-        : project;
+      target = table === "capability_profiles"
+        || table.startsWith("capability_profiles.")
+        || table === "review_policy"
+        || table.startsWith("review_policy.")
+        || table === "release_policy"
+        || table.startsWith("release_policy.")
+        ? project
+        : user;
     }
     target.push(line);
   }

@@ -18,7 +18,7 @@ import { RecoveryCenter } from "../recovery/RecoveryCenter.js";
 
 const SNAPSHOT_LIMIT = 100, PREFETCH_LIMIT = 50, PREFETCH_CONCURRENCY = 2;
 import { conversationErrorMessage } from "./errors.js";
-import { errorAfterRuntimeRecovery, isRuntimeConnectionError, prefetchConversation, refreshConversationConnection, readChatHistory, mergeTimelinePages, submitConversationControl, type ConversationMessagePage as MessagePage } from "./connection.js";
+import { errorAfterRuntimeRecovery, isRuntimeConnectionError, prefetchConversation, refreshConversationConnection, readChatHistory, mergeTimelinePages, submitConversationControl, timelineContinueVisible, type ConversationMessagePage as MessagePage, conversationControlSettled } from "./connection.js";
 import { workspaceRelativeFilePath } from "./workspace-file-links.js";
 import { showStudioError } from "../../app/mutation-feedback.js";
 import { ConversationReadMarker } from "./ConversationReadMarker.js";
@@ -41,6 +41,7 @@ import type { SettingsTabId } from "../settings/SettingsView.js";
 import { useSidebarWidth } from "./sidebar-width.js";
 import { getToolCatalog } from "./tool-catalog.js";
 import { useToolCatalog } from "./useToolCatalog.js";
+import { useGeneralSettings } from "./useGeneralSettings.js";
 import { ActivePermissionNotice, type SessionPermissionMode } from "./SessionPermissions.js";
 import { ConversationComposer, type ComposerOptions } from "./ConversationComposer.js";
 import { MessageRevisionComposer, revisionImpact, type MessageRevisionDraft } from "./MessageRevisionComposer.js";
@@ -122,6 +123,7 @@ export function WorkspaceStartupScreen({ reconnecting = false, macTitlebar = fal
 
 export function WorkspaceClient() {
     const client = useMemo(() => createStudioApiClient(), []);
+    const { defaultReplyFolded } = useGeneralSettings();
     const [workspaces, setWorkspaces] = useState<WorkspaceMeta[]>([]), [workspaceId, setWorkspaceId] = useState("");
     const [connectedOnce, setConnectedOnce] = useState(false);
     const [conversations, setConversations] = useState<SidebarConversation[]>([]), [selected, setSelected] = useState("");
@@ -642,7 +644,7 @@ export function WorkspaceClient() {
               expectedRevision: command.kind === "approval.answer" || command.kind === "question.answer" ? undefined : revision, command };
             const receipt = command.kind === "pause" || command.kind === "resume"
                 ? await submitConversationControl(client, commandsRoute, conversationRoute, { ...envelope, expectedRevision: revision ?? current.revision, command },
-                    view => command.kind === "pause" ? view.state === "paused" || view.pendingControl?.kind === "pause" : view.state === "active" && !view.pendingControl)
+                    view => conversationControlSettled(view, command, current))
                 : await client.postJson<Receipt>(commandsRoute, envelope);
             if ((command.kind === "permission.set" || command.kind === "attachment.remove") && receipt && selectedRef.current === key) {
                 setCurrent(value => value?.id === selected && value.workspaceId === workspaceId && value.revision <= receipt.revision
@@ -719,12 +721,17 @@ export function WorkspaceClient() {
     const compactTitlebar = macTitlebar && !recordsOpen && !settings;
     const topbarTitle = current && !creating ? current.title : "新会话";
     const tocItems = useMemo(() => current && page ? conversationTocItems(current, page.entries, page.messages) : [], [current, page]);
-    const continueAnchor = current?.messageRevisionStatus?.continueMessageId;
-    const legacyContinueAnchor = page?.messages.find(message => !message.senderParticipantId && !message.internal && !message.supersededBy
-      && (message.status === "queued" || current?.executions?.some(execution => execution.state === "paused" && execution.rootMessageId === message.id)))?.id;
-    const visibleContinue = !!page && !!current && current.state === "paused" && (continueAnchor ? page.messages.some(message => message.id === continueAnchor) : !!legacyContinueAnchor);
+    const revisionStatus = current?.messageRevisionStatus;
+    const continueAnchor = revisionStatus?.continueMessageId;
+    const hasStatusProjection = revisionStatus?.continueMessageId !== undefined || revisionStatus?.resumeTargets !== undefined;
+    const continueTarget = revisionStatus?.resumeTargets?.find(target => target.rootMessageId === continueAnchor);
+    const legacyContinueAnchor = !hasStatusProjection ? page?.messages.find(message => !message.senderParticipantId && !message.internal && !message.supersededBy
+      && (message.status === "queued" || current?.executions?.some(execution => execution.state === "paused" && execution.rootMessageId === message.id)))?.id : undefined;
+    const visibleContinue = !!page && !!current && current.state === "paused" && (continueAnchor ? timelineContinueVisible(page, current, continueAnchor, defaultReplyFolded) : !!legacyContinueAnchor);
     const showContinueFallback = !!page && !!current && current.state === "paused" && !visibleContinue
-      && (!!continueAnchor || current.messageRevisionStatus?.continueMessageId === undefined);
+      && (!!continueAnchor || !hasStatusProjection && !!legacyContinueAnchor);
+    const showQueueRestore = !!page && !!current && current.state === "paused" && !continueAnchor && !showContinueFallback
+      && (revisionStatus?.resumeQueue?.count ?? 0) > 0;
     const homeView = creating ? createView
                 : current ? <ReplyFocusProvider key={draftKey}><ReplyDisplayPreference key={draftKey}><Stack className="workspace-conversation">
         <ConversationHeader onCommand={perform} key={`header:${draftKey}`} infoOpen={compactTitlebar ? infoOpen : undefined} onInfoOpenChange={compactTitlebar ? setInfoOpen : undefined} hideInfoTrigger={compactTitlebar} conversation={current} workspace={workspaces.find(w => w.id === current.workspaceId)} tools={tools} reconnecting={reconnecting} client={client} onAttachment={openAttachment} busy={busy} onInvite={() => setInvite(true)}>
@@ -732,7 +739,10 @@ export function WorkspaceClient() {
         </ConversationHeader>
         <ConversationQueueNotice conversation={current} reconnecting={reconnecting} continueBusy={busy}
           showContinue={showContinueFallback}
-          onContinue={() => perform({ kind: "resume" })}/>
+          continueTarget={continueTarget ? { sequence: continueTarget.sequence, preview: continueTarget.preview } : undefined}
+          showQueue={showQueueRestore} queueCount={revisionStatus?.resumeQueue?.count ?? 0}
+          onContinue={() => perform({ kind: "resume" })}
+          onResumeQueue={() => perform({ kind: "resume", target: { kind: "queue" } })}/>
         <ActivePermissionNotice conversation={current} disabled={reconnecting || busy} onCommand={perform}/>
         {historyError && <ConversationErrorNotice message={historyError}/>}
         {!page ? <ConversationLoadingBody reconnecting={reconnecting} error={error}/> : <ConversationScrollArea key={`messages:${draftKey}`} tocItems={tocItems} messageIds={[...(page?.entries ?? []).map(entry => entry.type === "message" ? entry.message.id : `system:${entry.event.sequence}`), ...(reconnecting ? ["connection-note"] : []), ...(current.approvals ?? []).filter(a => a.state === "pending").map(a => `approval:${a.id}`), ...(current.questions ?? []).filter(q => q.state === "pending").map(q => `question:${q.id}`)]} followVersion={messageScrollVersion} onEarlier={page?.hasMore ? loadEarlier : undefined}><ConversationTimeline reconnecting={reconnecting} conversation={current} onFileLink={openWorkspaceFileLink} thumbnail={attachmentId => client.getJson<{ mimeType: string; data: string }>(`/api/v1/conversations/${encodeURIComponent(current.id)}/files?workspaceId=${encodeURIComponent(current.workspaceId)}&operation=thumbnail&attachmentId=${encodeURIComponent(attachmentId)}`)} messages={page?.messages ?? []} onEdit={message => { if (busy || composerUploading) { setError("请先等待当前发送或附件上传完成，再修改消息。"); return; } setRevisionDrafts(value => ({ ...value, [draftKey]: value[draftKey] ?? { message, text: message.text, options: revisionDraftOptions(message),

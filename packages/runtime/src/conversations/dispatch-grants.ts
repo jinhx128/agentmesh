@@ -12,29 +12,44 @@ export function executionRootId(value: Conversation, message: Message): string {
   return message.id;
 }
 
+export function hasActiveDispatchGrantForRoot(value: Conversation, rootMessageId: string | null | undefined): boolean {
+  return !!rootMessageId && !!value.dispatchGrants?.some(item => item.rootMessageId === rootMessageId && item.state === "active");
+}
+
 export function hasDispatchGrant(value: Conversation, message: Message): boolean {
-  const root = executionRootId(value, message);
-  return !!value.dispatchGrants?.some(item => item.rootMessageId === root && item.state === "active");
+  return hasActiveDispatchGrantForRoot(value, executionRootId(value, message));
+}
+
+export function pausedUserDispatchFreeze(value: Conversation): boolean {
+  const queue = value.transport?.queue;
+  return !value.pendingControl && value.state === "paused" && queue?.frozen === true && queue.reason === "user";
+}
+
+export function canGrantPausedDispatch(value: Conversation): boolean {
+  return pausedUserDispatchFreeze(value) && !hasUnresolvedDispatchUnknown(value);
+}
+
+/** A granted request may still resume its own waiting/budget execution while the conversation stays paused. */
+export function canUsePausedDispatchGrant(value: Conversation, rootMessageId: string | null | undefined): boolean {
+  return canGrantPausedDispatch(value) && hasActiveDispatchGrantForRoot(value, rootMessageId);
 }
 
 /** A message can run in an active conversation or through a grant created by explicit send/revision. */
 export function hasUnresolvedDispatchUnknown(value: Conversation): boolean {
-  const unknownEvidence = value.turns?.some(turn => turn.state === "unknown")
-    || value.transport?.messages.some(item => item.status === "unknown" || item.classificationAttempts?.some(attempt => attempt.state === "unknown")
-      || item.attempts?.some(attempt => attempt.state === "unknown") || item.deliveries?.some(delivery => delivery.state === "unknown"));
-  if (!unknownEvidence) return false;
-  return value.turns?.some(turn => turn.state === "unknown" && !manuallyClosedTurn(value, turn)) === true
-    || value.transport?.messages.some(item => !manuallyClosedMessage(value, item) && (item.status === "unknown" || item.classificationAttempts?.some(attempt => attempt.state === "unknown")
-      || item.attempts?.some(attempt => attempt.state === "unknown") || item.deliveries?.some(delivery => delivery.state === "unknown"))) === true;
+  const unconfirmed = (attempt: { state?: string | null; code?: string | null }) => attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED";
+  if (value.turns?.some(turn => !manuallyClosedTurn(value, turn) && (turn.state === "unknown" || turn.failureCode === "RESULT_UNCONFIRMED"))) return true;
+  return value.transport?.messages.some(item => !manuallyClosedMessage(value, item)
+    && (item.status === "unknown" || item.classificationAttempts?.some(attempt => attempt.state === "unknown")
+      || item.attempts?.some(unconfirmed) || item.deliveries?.some(delivery => delivery.state === "unknown"))) === true;
 }
 
 export function canDispatchMessage(value: Conversation, message: Message, unknownBlocked?: boolean): boolean {
   if (value.pendingControl || value.executionPending) return false;
-  const frozen = value.transport?.queue.frozen === true, reason = value.transport?.queue.reason ?? "none";
+  const frozen = value.transport?.queue.frozen === true;
   if (!frozen && value.state === "active") return true;
   // Only an explicit user pause may admit a granted message. Restart/deletion and future freeze
   // reasons must remain closed even if an old grant is still active.
-  if (value.state !== "paused" || !frozen || reason !== "user" || !hasDispatchGrant(value, message)) return false;
+  if (!pausedUserDispatchFreeze(value) || !hasDispatchGrant(value, message)) return false;
   if (unknownBlocked ?? hasUnresolvedDispatchUnknown(value)) return false;
   return true;
 }

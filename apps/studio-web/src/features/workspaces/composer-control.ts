@@ -1,5 +1,5 @@
 import type { ConversationView } from "@agentmesh/sdk";
-import { shouldAutoResumeOnOpen } from "./model.js";
+import { conversationHasUnresolvedUnknown, shouldAutoResumeOnOpen } from "./model.js";
 
 export function composerControl(conversation: ConversationView) {
   if (conversation.state === "deleted") return "deleted";
@@ -7,11 +7,11 @@ export function composerControl(conversation: ConversationView) {
   if (conversation.pendingControl) return "stopping";
   if (conversation.state === "paused" || conversation.transport?.queue.frozen) {
     if (shouldAutoResumeOnOpen(conversation)) return "restoring";
-    const unknown = conversation.transport?.messages.some(message => message.status === "unknown" || message.classificationAttempts?.some(attempt => attempt.state === "unknown"));
     // Continuing lives under the first resumable message. The composer always creates a new
     // message; while paused that send receives one finite grant and does not wake old work.
-    return unknown ? "reconcile" : "send";
+    return conversationHasUnresolvedUnknown(conversation) ? "reconcile" : "send";
   }
+  if (conversationHasUnresolvedUnknown(conversation)) return "reconcile";
   const blockedExecution = (message: NonNullable<ConversationView["transport"]>["messages"][number]) => {
     const execution = conversation.executions?.find(item => item.id === message.executionId || item.rootMessageId === message.id
       || item.closingMessageId === message.id || item.dispositionMessageId === message.id);

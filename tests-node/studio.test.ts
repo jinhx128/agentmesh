@@ -347,8 +347,6 @@ test("studio scenarios", groupedScenarios([
       },
       resolved_execution_policy: {
         adapter_timeout_secs: 10,
-        retry_attempts: 1,
-        max_adapter_timeout_secs: 10,
         max_retry_attempts: 1,
         require_user_gate: true,
         allow_auto_dispatch: false,
@@ -390,8 +388,6 @@ test("studio scenarios", groupedScenarios([
   });
   assert.deepEqual(detail.summary.resolved_execution_policy, {
     adapter_timeout_secs: 10,
-    retry_attempts: 1,
-    max_adapter_timeout_secs: 10,
     max_retry_attempts: 1,
     require_user_gate: true,
     allow_auto_dispatch: false,
@@ -558,8 +554,9 @@ test("studio scenarios", groupedScenarios([
   );
   mkdirSync(path.join(runDir, "reviews"));
   writeFileSync(path.join(runDir, "reviews", "gemini.md"), "[Should Fix] Review note.\n");
+  const explicitConfig = path.join(workspace, "explicit-gemini.toml");
   writeFileSync(
-    path.join(workspace, "agentmesh.toml"),
+    explicitConfig,
     [
       "schema_version = 1",
       "",
@@ -571,7 +568,7 @@ test("studio scenarios", groupedScenarios([
     ].join("\n"),
   );
 
-  const detail = readStudioRun("release-run", { cwd: workspace });
+  const detail = readStudioRun("release-run", { cwd: workspace, configPath: explicitConfig });
 
   assert.equal(detail.review_release.release_verdict?.value, "needs_decision");
   assert.equal(detail.review_release.release_verdict?.diagnostic, "manual approval required");
@@ -2156,14 +2153,16 @@ test("studio scenarios", groupedScenarios([
   test.after(() => { restoreHome(); rmSync(workspace, { recursive: true, force: true }); });
   const userConfigPath = path.join(workspace, ".home", ".config", "agentmesh", "config.toml");
   mkdirSync(path.dirname(userConfigPath), { recursive: true });
-  writeFileSync(userConfigPath, "schema_version = 1\n[run_defaults]\nretry_attempts = 1\n[execution_policy]\nrequire_user_gate = false\n");
+  writeFileSync(userConfigPath, "schema_version = 1\n[run_defaults]\nadapter_timeout_secs = 1\n[execution_policy]\nrequire_user_gate = false\n");
   const { server, url } = await listen(createStudioServer({ cwd: workspace })); test.after(() => server.close());
-  const initial = await fetchJson(`${url}/api/v1/settings/advanced`) as { user: Record<string, unknown> };
-  assert.deepEqual(initial.user.run_defaults, { retry_attempts: 1 });
+  const initial = await fetchJson(`${url}/api/v1/settings/advanced`) as { user: Record<string, unknown>; resolved: { execution_policy: { max_fanout_concurrency?: number } } };
+  assert.deepEqual(initial.user.run_defaults, { adapter_timeout_secs: 1 });
+  assert.equal("max_fanout_concurrency" in (initial.user.execution_policy as Record<string, unknown>), false);
+  assert.equal(initial.resolved.execution_policy.max_fanout_concurrency, 3);
   assert.equal("default_stage_agents" in initial.user, false); assert.equal("fallback" in initial.user, false);
-  const updated = await putJson(`${url}/api/v1/settings/advanced`, { run_defaults: { retry_attempts: 3 }, execution_policy: { require_user_gate: true, allow_auto_dispatch: false } }) as { user: { run_defaults: { retry_attempts: number }; execution_policy: { require_user_gate: boolean; allow_auto_dispatch: boolean } } };
-  assert.equal(updated.user.run_defaults.retry_attempts, 3); assert.equal(updated.user.execution_policy.require_user_gate, true); assert.equal(updated.user.execution_policy.allow_auto_dispatch, false);
-  const content = readFileSync(userConfigPath, "utf-8"); assert.match(content, /retry_attempts = 3/); assert.doesNotMatch(content, /default_stage_agents|\[fallback\]/);
+  const updated = await putJson(`${url}/api/v1/settings/advanced`, { run_defaults: { adapter_timeout_secs: 3 }, execution_policy: { max_fanout_concurrency: 4, require_user_gate: true, allow_auto_dispatch: false } }) as { user: { run_defaults: { adapter_timeout_secs: number }; execution_policy: { max_fanout_concurrency: number; require_user_gate: boolean; allow_auto_dispatch: boolean } } };
+  assert.equal(updated.user.run_defaults.adapter_timeout_secs, 3); assert.equal(updated.user.execution_policy.max_fanout_concurrency, 4); assert.equal(updated.user.execution_policy.require_user_gate, true); assert.equal(updated.user.execution_policy.allow_auto_dispatch, false);
+  const content = readFileSync(userConfigPath, "utf-8"); assert.match(content, /adapter_timeout_secs = 3/); assert.match(content, /max_fanout_concurrency = 4/); assert.doesNotMatch(content, /max_retry_attempts|\bretry_attempts\b|default_stage_agents|\[fallback\]/);
 }],
   ["Studio server exposes runtime-backed workflow creation endpoint", async () => {
   const workspace = makeWorkspace();

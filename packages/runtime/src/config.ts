@@ -12,15 +12,11 @@ import os from "node:os";
 import path from "node:path";
 
 import {
-  MAX_FALLBACK_AGENTS,
-  MAX_FALLBACK_ATTEMPTS_PER_AGENT,
-  MAX_FANOUT_AGENTS,
   MAX_INVOCATION_TIMEOUT_SECONDS,
   MIN_INVOCATION_TIMEOUT_SECONDS,
   ContextLevelSchema,
   isContextLevelSupported,
   StageTypeSchema,
-  type StageType,
 } from "@agentmesh/core";
 import { normalizeRuntimeAdapterId } from "./adapters/registry.js";
 import { isValidMcpServerId } from "./mcp/resource.js";
@@ -31,12 +27,8 @@ const REASONING_EFFORTS = new Set(["none", "minimal", "low", "medium", "high", "
 
 export interface AgentmeshConfig {
   schema_version: number;
-  rooms?: { enabled?: boolean };
   agents: Record<string, Record<string, unknown>>;
   mcp_servers: Record<string, Record<string, unknown>>;
-  workflow_defaults: Record<string, Record<string, unknown>>;
-  default_stage_agents: DefaultStageAgentsConfig;
-  fallback: FallbackConfig;
   context_policy: ContextPolicyConfig;
   review_policy: Record<string, ReviewPolicyConfig>;
   release_policy: Record<string, ReleasePolicyConfig>;
@@ -65,43 +57,22 @@ export interface ReleasePolicyConfig {
   needs_decision_risks: string[];
 }
 
+export const DEFAULT_ADAPTER_TIMEOUT_SECONDS = 900;
+export const DEFAULT_FANOUT_CONCURRENCY = 3;
+export const MAX_FANOUT_CONCURRENCY = 10;
+export const DEFAULT_MAX_RETRY_ATTEMPTS = 1;
+export const DEFAULT_REQUIRE_USER_GATE = false;
+export const DEFAULT_ALLOW_AUTO_DISPATCH = true;
+
 export interface RunDefaultsConfig {
-  dispatch_timeout_secs?: number;
   adapter_timeout_secs?: number;
-  event_page_size?: number;
-  retry_attempts?: number;
 }
 
 export interface ExecutionPolicyConfig {
   max_fanout_concurrency?: number;
-  max_dispatch_timeout_secs?: number;
-  max_adapter_timeout_secs?: number;
   max_retry_attempts?: number;
   require_user_gate?: boolean;
   allow_auto_dispatch?: boolean;
-}
-
-export interface DefaultStageAgentsConfig {
-  agents?: string[];
-  stage_types: Partial<Record<StageType, StageAgentListConfig>>;
-}
-
-export interface StageAgentListConfig {
-  agents: string[];
-}
-
-export interface FallbackConfig {
-  agents?: string[];
-  max_attempts_per_agent?: number;
-  timeout_seconds?: number;
-  stage_types: Partial<Record<StageType, FallbackStageTypeConfig>>;
-}
-
-export interface FallbackStageTypeConfig {
-  agents?: string[];
-  inherit_common?: boolean;
-  max_attempts_per_agent?: number;
-  timeout_seconds?: number;
 }
 
 export interface ModelAliasConfig {
@@ -119,7 +90,6 @@ export interface CapabilityProfilePreferenceConfig {
 }
 
 export type ConfigLayerKind = "user" | "project" | "explicit";
-export type ConfigWriteScope = "user" | "project";
 
 interface ConfigLayerCandidate {
   kind: ConfigLayerKind;
@@ -155,16 +125,6 @@ export interface ConfigProvenance {
   layers: Array<ConfigSourceRef & { sha256: string }>;
 }
 
-export function findConfigPath(explicitPath?: string, cwd = process.cwd()): string {
-  const candidates = configCandidates(explicitPath, cwd);
-  for (const candidate of candidates) {
-    if (isFile(candidate)) {
-      return candidate;
-    }
-  }
-  throw new Error(`no config found; searched: ${candidates.join(", ")}`);
-}
-
 export function configPathForAgentWrite(
   _cwd = process.cwd(),
 ): string {
@@ -175,16 +135,6 @@ export function configPathForMcpWrite(
   _cwd = process.cwd(),
 ): string {
   return userConfigPath();
-}
-
-export function configPathForScope(
-  scope: ConfigWriteScope = "user",
-  cwd = process.cwd(),
-): string {
-  if (scope === "user") {
-    return userConfigPath();
-  }
-  return path.resolve(cwd, ".agentmesh", "config.toml");
 }
 
 export function loadConfig(configPath?: string, cwd = process.cwd()): AgentmeshConfig {
@@ -221,17 +171,8 @@ export function loadConfigWithSources(
       executionPolicySources,
     });
   }
-  normalizeAgentCompatibility(merged.agents);
-  validateMcpServers(merged);
-  validateContextPolicy(merged.context_policy);
-  validateReviewPolicies(merged.review_policy);
-  validateReleasePolicies(merged.release_policy);
-  validateRunDefaults(merged.run_defaults);
-  validateExecutionPolicy(merged.execution_policy);
-  validateAgents(merged.agents);
-  validateWorkflowDefaults(merged);
-  validateDefaultStageAgents(merged);
-  validateFallback(merged);
+  applyDefaultExecutionSettings(merged);
+  validateAgentmeshConfig(merged);
   return {
     config: merged,
     layers: existingLayers.map((layer) => ({
@@ -245,6 +186,20 @@ export function loadConfigWithSources(
     runDefaultsSources,
     executionPolicySources,
   };
+}
+
+export function validateAgentmeshConfig(config: AgentmeshConfig): void {
+  if (config.schema_version !== 1) {
+    throw new Error("config schema_version must be 1");
+  }
+  normalizeAgentCompatibility(config.agents);
+  validateMcpServers(config);
+  validateContextPolicy(config.context_policy);
+  validateReviewPolicies(config.review_policy);
+  validateReleasePolicies(config.release_policy);
+  validateRunDefaults(config.run_defaults);
+  validateExecutionPolicy(config.execution_policy);
+  validateAgents(config.agents);
 }
 
 export function configProvenanceForRun(
@@ -273,11 +228,6 @@ export function parseAgentmeshToml(content: string, label: string): AgentmeshCon
         throw new Error(`invalid agentmesh TOML ${label}: schema_version must be a number`);
       }
       config.schema_version = value;
-      continue;
-    }
-    if (key === "rooms") {
-      if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(k => k !== "enabled") || ("enabled" in value && typeof value.enabled !== "boolean")) throw new Error(`invalid agentmesh TOML ${label}: rooms.enabled must be a boolean`);
-      config.rooms = value as { enabled?: boolean };
       continue;
     }
     if (key === "agents" || key === "mcp_servers") {
@@ -351,7 +301,7 @@ export function appendMcpServerRegistration(
   }
   mkdirSync(path.dirname(configPath), { recursive: true });
   if (!existsSync(configPath)) {
-    writeFileSync(configPath, "schema_version = 1\n", { encoding: "utf-8" });
+    writeFileSync(configPath, defaultUserConfigToml(), { encoding: "utf-8" });
   }
   const content = readFileSync(configPath, { encoding: "utf-8" });
   const config = parseAgentmeshToml(content, configPath);
@@ -410,42 +360,18 @@ export function removeTomlTable(content: string, tablePath: string): string | un
   return updatedLines.length ? `${updatedLines.join(newline)}${newline}` : "";
 }
 
-function configCandidates(explicitPath: string | undefined, cwd: string): string[] {
-  const candidates: string[] = [];
-  if (explicitPath) {
-    candidates.push(resolveConfigPath(explicitPath, cwd));
-  }
-  const envConfig = process.env.AGENTMESH_CONFIG;
-  if (envConfig) {
-    candidates.push(resolveConfigPath(envConfig, cwd));
-  }
-  candidates.push(...projectConfigCandidates(cwd), userConfigPath());
-  return [...new Set(candidates)];
-}
-
 function configLayerCandidates(
   explicitPath: string | undefined,
   cwd: string,
 ): ConfigLayerCandidate[] {
   const candidates: ConfigLayerCandidate[] = [
     { kind: "user", path: userConfigPath() },
-    ...projectConfigCandidates(cwd).map((candidate) => ({
-      kind: "project" as const,
-      path: candidate,
-    })),
   ];
   const overlayPath = explicitPath ?? process.env.AGENTMESH_CONFIG;
   if (overlayPath) {
     candidates.push({ kind: "explicit", path: resolveConfigPath(overlayPath, cwd) });
   }
   return dedupeLayerCandidates(candidates);
-}
-
-function projectConfigCandidates(cwd: string): string[] {
-  return [
-    path.resolve(cwd, ".agentmesh", "config.toml"),
-    path.resolve(cwd, "agentmesh.toml"),
-  ];
 }
 
 function userConfigPath(): string {
@@ -468,15 +394,45 @@ function dedupeLayerCandidates(candidates: ConfigLayerCandidate[]): ConfigLayerC
   return deduped;
 }
 
+export function defaultUserConfigToml(): string {
+  return [
+    "schema_version = 1",
+    "",
+    "[run_defaults]",
+    `adapter_timeout_secs = ${DEFAULT_ADAPTER_TIMEOUT_SECONDS}`,
+    "",
+    "[execution_policy]",
+    `max_fanout_concurrency = ${DEFAULT_FANOUT_CONCURRENCY}`,
+    `max_retry_attempts = ${DEFAULT_MAX_RETRY_ATTEMPTS}`,
+    `require_user_gate = ${DEFAULT_REQUIRE_USER_GATE}`,
+    `allow_auto_dispatch = ${DEFAULT_ALLOW_AUTO_DISPATCH}`,
+    "",
+  ].join("\n");
+}
+
+export function applyDefaultExecutionSettings(config: AgentmeshConfig): void {
+  if (config.run_defaults.adapter_timeout_secs === undefined) {
+    config.run_defaults.adapter_timeout_secs = DEFAULT_ADAPTER_TIMEOUT_SECONDS;
+  }
+  if (config.execution_policy.max_fanout_concurrency === undefined) {
+    config.execution_policy.max_fanout_concurrency = DEFAULT_FANOUT_CONCURRENCY;
+  }
+  if (config.execution_policy.max_retry_attempts === undefined) {
+    config.execution_policy.max_retry_attempts = DEFAULT_MAX_RETRY_ATTEMPTS;
+  }
+  if (config.execution_policy.require_user_gate === undefined) {
+    config.execution_policy.require_user_gate = DEFAULT_REQUIRE_USER_GATE;
+  }
+  if (config.execution_policy.allow_auto_dispatch === undefined) {
+    config.execution_policy.allow_auto_dispatch = DEFAULT_ALLOW_AUTO_DISPATCH;
+  }
+}
+
 function emptyConfig(): AgentmeshConfig {
   return {
     schema_version: 1,
-    rooms: {},
     agents: {},
     mcp_servers: {},
-    workflow_defaults: {},
-    default_stage_agents: emptyDefaultStageAgents(),
-    fallback: emptyFallback(),
     context_policy: emptyContextPolicy(),
     review_policy: {},
     release_policy: {},
@@ -501,12 +457,11 @@ function mergeConfigLayer(
     executionPolicySources: ConfigSourceRef[];
   },
 ): void {
-  if (layerConfig.rooms?.enabled !== undefined) (merged.rooms ??= {}).enabled = layerConfig.rooms.enabled;
   if (layer.kind === "user" && Object.keys(layerConfig.review_policy).length > 0) {
-    throw new Error("review_policy is project-scoped and cannot be set in user config");
+    throw new Error("review_policy is explicit-only and cannot be set in user config");
   }
   if (layer.kind === "user" && Object.keys(layerConfig.release_policy).length > 0) {
-    throw new Error("release_policy is project-scoped and cannot be set in user config");
+    throw new Error("release_policy is explicit-only and cannot be set in user config");
   }
   validateLayerScopedSections(layer, layerConfig);
   mergeSection(merged.agents, layerConfig.agents, "agents", layer, sources.agentSources);
@@ -565,25 +520,8 @@ function validateLayerScopedSections(
   if (layer.kind === "explicit") {
     return;
   }
-  if (layer.kind === "project" && Object.keys(config.model_aliases).length > 0) {
-    throw new Error("model_aliases is user-scoped and cannot be set in project config");
-  }
-  if (layer.kind === "project" && Object.keys(config.agents).length > 0) {
-    throw new Error("agents are user-scoped and cannot be set in project config");
-  }
-  if (layer.kind === "project" && Object.keys(config.mcp_servers).length > 0) {
-    throw new Error("mcp_servers are user-scoped and cannot be set in project config");
-  }
-  if (
-    layer.kind === "project" &&
-    Object.keys(config.capability_profile_preferences).length > 0
-  ) {
-    throw new Error(
-      "capability_profile_preferences is user-scoped and cannot be set in project config",
-    );
-  }
   if (layer.kind === "user" && Object.keys(config.capability_profiles).length > 0) {
-    throw new Error("capability_profiles is project-scoped and cannot be set in user config");
+    throw new Error("capability_profiles is explicit-only and cannot be set in user config");
   }
 }
 
@@ -602,19 +540,6 @@ function mergeSection(
     }
     target[id] = { ...value };
     sourceRefs[id] = { source: layer.kind, path: layer.path };
-  }
-}
-
-function mergeWorkflowDefaults(
-  target: Record<string, Record<string, unknown>>,
-  source: Record<string, Record<string, unknown>>,
-): void {
-  for (const [workflowId, defaults] of Object.entries(source)) {
-    const targetDefaults = target[workflowId] ?? {};
-    for (const [key, value] of Object.entries(defaults)) {
-      targetDefaults[key] = cloneConfigValue(value);
-    }
-    target[workflowId] = targetDefaults;
   }
 }
 
@@ -653,72 +578,12 @@ function cloneConfigValue(value: unknown): unknown {
   return value;
 }
 
-function emptyDefaultStageAgents(): DefaultStageAgentsConfig {
-  return {
-    stage_types: {},
-  };
-}
-
-function emptyFallback(): FallbackConfig {
-  return {
-    stage_types: {},
-  };
-}
-
 function emptyContextPolicy(): ContextPolicyConfig {
   return {
     required_sources: [],
     denied_paths: [],
     redact_patterns: [],
   };
-}
-
-function mergeDefaultStageAgents(
-  target: DefaultStageAgentsConfig,
-  source: DefaultStageAgentsConfig,
-): void {
-  if (source.agents !== undefined) {
-    target.agents = [...source.agents];
-  }
-  for (const [stage, defaults] of Object.entries(source.stage_types)) {
-    if (!defaults) {
-      continue;
-    }
-    target.stage_types[stage as StageType] = {
-      agents: [...defaults.agents],
-    };
-  }
-}
-
-function mergeFallback(target: FallbackConfig, source: FallbackConfig): void {
-  if (source.agents !== undefined) {
-    target.agents = [...source.agents];
-  }
-  if (source.max_attempts_per_agent !== undefined) {
-    target.max_attempts_per_agent = source.max_attempts_per_agent;
-  }
-  if (source.timeout_seconds !== undefined) {
-    target.timeout_seconds = source.timeout_seconds;
-  }
-  for (const [stage, fallback] of Object.entries(source.stage_types)) {
-    if (!fallback) {
-      continue;
-    }
-    const targetFallback = target.stage_types[stage as StageType] ?? {};
-    if (fallback.agents !== undefined) {
-      targetFallback.agents = [...fallback.agents];
-    }
-    if (fallback.inherit_common !== undefined) {
-      targetFallback.inherit_common = fallback.inherit_common;
-    }
-    if (fallback.max_attempts_per_agent !== undefined) {
-      targetFallback.max_attempts_per_agent = fallback.max_attempts_per_agent;
-    }
-    if (fallback.timeout_seconds !== undefined) {
-      targetFallback.timeout_seconds = fallback.timeout_seconds;
-    }
-    target.stage_types[stage as StageType] = targetFallback;
-  }
 }
 
 function mergeContextPolicy(target: ContextPolicyConfig, source: ContextPolicyConfig): void {
@@ -766,17 +631,9 @@ function mergeRunDefaults(
   sourceRefs: ConfigSourceRef[],
 ): void {
   let touched = false;
-  for (const key of [
-    "dispatch_timeout_secs",
-    "adapter_timeout_secs",
-    "event_page_size",
-    "retry_attempts",
-  ] as const) {
-    const value = source[key];
-    if (value !== undefined) {
-      target[key] = value;
-      touched = true;
-    }
+  if (source.adapter_timeout_secs !== undefined) {
+    target.adapter_timeout_secs = source.adapter_timeout_secs;
+    touched = true;
   }
   if (touched) {
     appendLayerSource(sourceRefs, layer);
@@ -792,8 +649,6 @@ function mergeExecutionPolicy(
   let touched = false;
   for (const key of [
     "max_fanout_concurrency",
-    "max_dispatch_timeout_secs",
-    "max_adapter_timeout_secs",
     "max_retry_attempts",
   ] as const) {
     const value = source[key];
@@ -857,156 +712,6 @@ function mergeUniqueStrings(target: string[], source: string[]): void {
     seen.add(item);
     target.push(item);
   }
-}
-
-function defaultStageAgentsTable(value: unknown, label: string): DefaultStageAgentsConfig {
-  if (!isRecord(value)) {
-    throw new Error(`invalid agentmesh TOML ${label}: default_stage_agents must be a table`);
-  }
-  const defaults = emptyDefaultStageAgents();
-  for (const [key, entry] of Object.entries(value)) {
-    if (key === "agents") {
-      defaults.agents = agentIdList(entry, "default_stage_agents.agents");
-      continue;
-    }
-    if (key === "stage_types") {
-      defaults.stage_types = stageAgentListMap(entry, "default_stage_agents.stage_types");
-      continue;
-    }
-    if (key === "nodes") {
-      throw new Error("default_stage_agents.nodes is not supported");
-    }
-    (defaults as unknown as Record<string, unknown>)[key] = entry;
-  }
-  return defaults;
-}
-
-function stageAgentListMap(
-  value: unknown,
-  label: string,
-): Partial<Record<StageType, StageAgentListConfig>> {
-  if (!isRecord(value)) {
-    throw new Error(`invalid agentmesh TOML: ${label} must be a table`);
-  }
-  const stageTypes: Partial<Record<StageType, StageAgentListConfig>> = {};
-  for (const [stage, entry] of Object.entries(value)) {
-    const stageType = parseStageTypeKey(stage, `${label}.${stage}`);
-    stageTypes[stageType] = stageAgentListTable(entry, `${label}.${stage}`);
-  }
-  return stageTypes;
-}
-
-function stageAgentListTable(value: unknown, label: string): StageAgentListConfig {
-  if (Array.isArray(value)) {
-    return {
-      agents: agentIdList(value, label),
-    };
-  }
-  if (!isRecord(value)) {
-    throw new Error(`${label} must be a table or list of agent ids`);
-  }
-  const defaults: StageAgentListConfig = {
-    agents: [],
-  };
-  for (const [key, entry] of Object.entries(value)) {
-    if (key === "agents") {
-      defaults.agents = agentIdList(entry, `${label}.agents`);
-      continue;
-    }
-    (defaults as unknown as Record<string, unknown>)[key] = entry;
-  }
-  return defaults;
-}
-
-function fallbackTable(value: unknown, label: string): FallbackConfig {
-  if (!isRecord(value)) {
-    throw new Error(`invalid agentmesh TOML ${label}: fallback must be a table`);
-  }
-  const fallback = emptyFallback();
-  for (const [key, entry] of Object.entries(value)) {
-    if (key === "agents") {
-      fallback.agents = agentIdList(entry, "fallback.agents");
-      continue;
-    }
-    if (key === "max_attempts_per_agent" || key === "timeout_seconds") {
-      fallback[key] = entry as number;
-      continue;
-    }
-    if (key === "stage_types") {
-      fallback.stage_types = fallbackStageTypeMap(entry, "fallback.stage_types");
-      continue;
-    }
-    if (key === "nodes") {
-      throw new Error("fallback.nodes is not supported");
-    }
-    if (key === "inherit_common") {
-      throw new Error("fallback.inherit_common is not supported");
-    }
-    (fallback as unknown as Record<string, unknown>)[key] = entry;
-  }
-  return fallback;
-}
-
-function fallbackStageTypeMap(
-  value: unknown,
-  label: string,
-): Partial<Record<StageType, FallbackStageTypeConfig>> {
-  if (!isRecord(value)) {
-    throw new Error(`invalid agentmesh TOML: ${label} must be a table`);
-  }
-  const stageTypes: Partial<Record<StageType, FallbackStageTypeConfig>> = {};
-  for (const [stage, entry] of Object.entries(value)) {
-    const stageType = parseStageTypeKey(stage, `${label}.${stage}`);
-    stageTypes[stageType] = fallbackStageTypeTable(entry, `${label}.${stage}`);
-  }
-  return stageTypes;
-}
-
-function fallbackStageTypeTable(value: unknown, label: string): FallbackStageTypeConfig {
-  if (Array.isArray(value)) {
-    return {
-      agents: agentIdList(value, label),
-    };
-  }
-  if (!isRecord(value)) {
-    throw new Error(`${label} must be a table or list of agent ids`);
-  }
-  const fallback: FallbackStageTypeConfig = {};
-  for (const [key, entry] of Object.entries(value)) {
-    if (key === "agents") {
-      fallback.agents = agentIdList(entry, `${label}.agents`);
-      continue;
-    }
-    if (key === "inherit_common") {
-      fallback.inherit_common = entry as boolean;
-      continue;
-    }
-    if (key === "max_attempts_per_agent" || key === "timeout_seconds") {
-      fallback[key] = entry as number;
-      continue;
-    }
-    (fallback as unknown as Record<string, unknown>)[key] = entry;
-  }
-  return fallback;
-}
-
-function agentIdList(value: unknown, label: string): string[] {
-  if (!Array.isArray(value)) {
-    throw new Error(`${label} must be a list of agent ids`);
-  }
-  const agents = value.map((item) => typeof item === "string" ? item.trim() : item);
-  if (!agents.every((item) => typeof item === "string" && item.length > 0)) {
-    throw new Error(`${label} must be a list of non-empty agent ids`);
-  }
-  return agents as string[];
-}
-
-function parseStageTypeKey(value: string, label: string): StageType {
-  const parsed = StageTypeSchema.safeParse(value);
-  if (!parsed.success) {
-    throw new Error(`${label} is not a supported stage`);
-  }
-  return parsed.data;
 }
 
 function contextPolicyTable(value: unknown, label: string): ContextPolicyConfig {
@@ -1145,7 +850,6 @@ function capabilityProfileMap(
   return Object.fromEntries(Object.entries(entries).map(([id, entry]) => {
     validateSupportedPolicyKeys(`capability_profiles.${id}`, entry, [
       "stage",
-      "required_capabilities",
       "min_count",
     ]);
     return [
@@ -1181,7 +885,6 @@ function configSectionMap(
   section:
     | "agents"
     | "mcp_servers"
-    | "workflow_defaults"
     | "review_policy"
     | "release_policy"
     | "model_aliases"
@@ -1267,21 +970,6 @@ function validateAgentToken(value: string, label: string): void {
   }
 }
 
-function optionalStringList(
-  agent: Record<string, unknown>,
-  key: string,
-  label: string,
-): string[] {
-  const value = agent[key];
-  if (value === undefined) {
-    return [];
-  }
-  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
-    throw new Error(`${label} must be a list of strings`);
-  }
-  return value;
-}
-
 function numberValue(value: unknown, label: string): number | undefined {
   if (value === undefined) {
     return undefined;
@@ -1290,143 +978,6 @@ function numberValue(value: unknown, label: string): number | undefined {
     throw new Error(`${label} must be a number`);
   }
   return value;
-}
-
-function validateWorkflowDefaults(config: AgentmeshConfig): void {
-  for (const [workflowId, defaults] of Object.entries(config.workflow_defaults)) {
-    for (const [stage, value] of Object.entries(defaults)) {
-      if (!StageTypeSchema.safeParse(stage).success) {
-        throw new Error(`workflow_defaults.${workflowId}.${stage} is not a supported stage`);
-      }
-      for (const agentId of workflowDefaultAgentIds(workflowId, stage, value)) {
-        if (!config.agents[agentId]) {
-          throw new Error(
-            `workflow_defaults.${workflowId}.${stage} references unknown agent: ${agentId}`,
-          );
-        }
-      }
-    }
-  }
-}
-
-function validateDefaultStageAgents(config: AgentmeshConfig): void {
-  const defaults = config.default_stage_agents;
-  validateSupportedPolicyKeys("default_stage_agents", defaults, ["agents", "stage_types"]);
-  validateConfiguredAgentList({
-    agents: defaults.agents,
-    config,
-    label: "default_stage_agents.agents",
-    maxAgents: MAX_FANOUT_AGENTS,
-    allowCurrent: true,
-  });
-  for (const [stage, stageDefaults] of Object.entries(defaults.stage_types)) {
-    const stageType = parseStageTypeKey(stage, `default_stage_agents.stage_types.${stage}`);
-    const label = `default_stage_agents.stage_types.${stageType}`;
-    validateSupportedPolicyKeys(label, stageDefaults, ["agents"]);
-    if (stageType === "execute" && stageDefaults.agents.length !== 1) {
-      throw new Error(`${label}.agents must contain exactly one agent`);
-    }
-    validateConfiguredAgentList({
-      agents: stageDefaults.agents,
-      config,
-      label: `${label}.agents`,
-      maxAgents: MAX_FANOUT_AGENTS,
-      allowCurrent: true,
-      stage: stageType,
-    });
-  }
-}
-
-function validateFallback(config: AgentmeshConfig): void {
-  const fallback = config.fallback;
-  validateSupportedPolicyKeys("fallback", fallback, [
-    "agents",
-    "max_attempts_per_agent",
-    "timeout_seconds",
-    "stage_types",
-  ]);
-  validateConfiguredAgentList({
-    agents: fallback.agents,
-    config,
-    label: "fallback.agents",
-    maxAgents: MAX_FALLBACK_AGENTS,
-    allowCurrent: false,
-  });
-  validateFallbackAttempts("fallback.max_attempts_per_agent", fallback.max_attempts_per_agent);
-  validateInvocationTimeout("fallback.timeout_seconds", fallback.timeout_seconds);
-  for (const [stage, stageFallback] of Object.entries(fallback.stage_types)) {
-    const stageType = parseStageTypeKey(stage, `fallback.stage_types.${stage}`);
-    const label = `fallback.stage_types.${stageType}`;
-    validateSupportedPolicyKeys(label, stageFallback, [
-      "agents",
-      "inherit_common",
-      "max_attempts_per_agent",
-      "timeout_seconds",
-    ]);
-    validateConfiguredAgentList({
-      agents: stageFallback.agents,
-      config,
-      label: `${label}.agents`,
-      maxAgents: MAX_FALLBACK_AGENTS,
-      allowCurrent: false,
-      stage: stageType,
-    });
-    if (
-      stageFallback.inherit_common !== undefined &&
-      typeof stageFallback.inherit_common !== "boolean"
-    ) {
-      throw new Error(`${label}.inherit_common must be a boolean`);
-    }
-    validateFallbackAttempts(`${label}.max_attempts_per_agent`, stageFallback.max_attempts_per_agent);
-    validateInvocationTimeout(`${label}.timeout_seconds`, stageFallback.timeout_seconds);
-  }
-}
-
-function validateConfiguredAgentList(input: {
-  agents: string[] | undefined;
-  config: AgentmeshConfig;
-  label: string;
-  maxAgents: number;
-  allowCurrent: boolean;
-  stage?: StageType;
-}): void {
-  const { agents, config, label, maxAgents, allowCurrent, stage } = input;
-  if (agents === undefined) {
-    return;
-  }
-  if (
-    !Array.isArray(agents) ||
-    !agents.every((agent) => typeof agent === "string" && agent.length > 0)
-  ) {
-    throw new Error(`${label} must be a list of non-empty agent ids`);
-  }
-  if (agents.length > maxAgents) {
-    throw new Error(`${label} must contain at most ${maxAgents} agents`);
-  }
-  const hasCurrent = agents.includes("current");
-  if (hasCurrent && !allowCurrent) {
-    throw new Error(`${label} must not include current`);
-  }
-  if (hasCurrent && agents.length > 1) {
-    throw new Error(`${label} cannot mix current with worker agents`);
-  }
-  for (const agentId of agents) {
-    if (agentId === "current") {
-      continue;
-    }
-    const agent = config.agents[agentId];
-    if (!agent) {
-      throw new Error(`${label} references unknown agent: ${agentId}`);
-    }
-    if (agent.disabled === true) {
-      throw new Error(`${label} references disabled agent: ${agentId}`);
-    }
-  }
-}
-
-
-function validateFallbackAttempts(label: string, value: number | undefined): void {
-  validateIntegerBounds(label, value, 1, MAX_FALLBACK_ATTEMPTS_PER_AGENT);
 }
 
 function validateInvocationTimeout(label: string, value: number | undefined): void {
@@ -1545,45 +1096,50 @@ function validateReleasePolicies(policies: Record<string, ReleasePolicyConfig>):
 }
 
 function validateRunDefaults(defaults: RunDefaultsConfig): void {
-  validateSupportedPolicyKeys("run_defaults", defaults, [
-    "dispatch_timeout_secs",
-    "adapter_timeout_secs",
-    "event_page_size",
-    "retry_attempts",
-  ]);
-  for (const key of ["dispatch_timeout_secs", "adapter_timeout_secs", "event_page_size"] as const) {
-    const value = defaults[key];
-    if (value !== undefined && (!Number.isInteger(value) || value <= 0)) {
-      throw new Error(`run_defaults.${key} must be a positive integer`);
+  const rawDefaults = defaults as Record<string, unknown>;
+  for (const key of ["dispatch_timeout_secs", "event_page_size"]) {
+    if (Object.hasOwn(rawDefaults, key)) {
+      throw new Error(`run_defaults.${key} was removed; use run_defaults.adapter_timeout_secs for the adapter timeout default`);
     }
   }
-  const retryAttempts = defaults.retry_attempts;
+  validateSupportedPolicyKeys("run_defaults", defaults, ["adapter_timeout_secs"]);
+  const adapterTimeout = defaults.adapter_timeout_secs;
   if (
-    retryAttempts !== undefined &&
-    (!Number.isInteger(retryAttempts) || retryAttempts < 0)
+    adapterTimeout !== undefined &&
+    (!Number.isInteger(adapterTimeout) ||
+      adapterTimeout < 1 ||
+      adapterTimeout > MAX_INVOCATION_TIMEOUT_SECONDS)
   ) {
-    throw new Error("run_defaults.retry_attempts must be a non-negative integer");
+    throw new Error(
+      `run_defaults.adapter_timeout_secs must be between 1 and ${MAX_INVOCATION_TIMEOUT_SECONDS}`,
+    );
   }
 }
 
 function validateExecutionPolicy(policy: ExecutionPolicyConfig): void {
+  const rawPolicy = policy as Record<string, unknown>;
+  if (Object.hasOwn(rawPolicy, "max_adapter_timeout_secs")) {
+    throw new Error(
+      "execution_policy.max_adapter_timeout_secs was removed; set run_defaults.adapter_timeout_secs instead",
+    );
+  }
+  if (Object.hasOwn(rawPolicy, "max_dispatch_timeout_secs")) {
+    throw new Error("execution_policy.max_dispatch_timeout_secs was removed");
+  }
   validateSupportedPolicyKeys("execution_policy", policy, [
     "max_fanout_concurrency",
-    "max_dispatch_timeout_secs",
-    "max_adapter_timeout_secs",
     "max_retry_attempts",
     "require_user_gate",
     "allow_auto_dispatch",
   ]);
-  for (const key of [
-    "max_fanout_concurrency",
-    "max_dispatch_timeout_secs",
-    "max_adapter_timeout_secs",
-  ] as const) {
-    const value = policy[key];
-    if (value !== undefined && (!Number.isInteger(value) || value <= 0)) {
-      throw new Error(`execution_policy.${key} must be a positive integer`);
-    }
+  const maxFanoutConcurrency = policy.max_fanout_concurrency;
+  if (
+    maxFanoutConcurrency !== undefined &&
+    (!Number.isInteger(maxFanoutConcurrency) ||
+      maxFanoutConcurrency < 1 ||
+      maxFanoutConcurrency > MAX_FANOUT_CONCURRENCY)
+  ) {
+    throw new Error(`execution_policy.max_fanout_concurrency must be between 1 and ${MAX_FANOUT_CONCURRENCY}`);
   }
   const maxRetryAttempts = policy.max_retry_attempts;
   if (
@@ -1646,25 +1202,6 @@ function validateSupportedPolicyKeys(
       throw new Error(`${label}.${key} is not supported`);
     }
   }
-}
-
-function workflowDefaultAgentIds(
-  workflowId: string,
-  stage: string,
-  value: unknown,
-): string[] {
-  if (typeof value === "string" && value.trim()) {
-    return [value.trim()];
-  }
-  if (
-    Array.isArray(value) &&
-    value.every((item) => typeof item === "string" && item.trim().length > 0)
-  ) {
-    return value.map((item) => item.trim());
-  }
-  throw new Error(
-    `workflow_defaults.${workflowId}.${stage} must be an agent id string or list of agent id strings`,
-  );
 }
 
 function resolveConfigPath(value: string, cwd: string): string {

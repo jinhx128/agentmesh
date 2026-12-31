@@ -1,5 +1,5 @@
 import { Alert, Box, Group, Switch, Text } from "@mantine/core";
-import { useState, type ReactElement } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import type { StudioGeneralSettings, StudioGeneralSettingsUpdate } from "../../api/general-settings.js";
 import { HelpHint } from "../workspaces/HelpHint.js";
 import { MemberSelect } from "../workspaces/MemberSelect.js";
@@ -13,6 +13,8 @@ export type GeneralSettingsState =
 export interface GeneralSettingsPanelProps {
   state: GeneralSettingsState;
   onSave: (patch: StudioGeneralSettingsUpdate) => Promise<StudioGeneralSettings>;
+  /** Extra groups rendered below the conversation defaults (e.g. run settings). */
+  children?: ReactNode;
 }
 
 const HELP = {
@@ -32,7 +34,7 @@ const permissionOptions = levelChoices.map((level) => ({
 const optionWithNote = ({ option }: { option: { value: string; label: string; note?: string } }) =>
   <div className="permission-select-option"><span>{option.label}</span>{option.note && <small>{option.note}</small>}</div>;
 
-export function GeneralSettingsPanel({ state, onSave }: GeneralSettingsPanelProps): ReactElement {
+export function GeneralSettingsPanel({ state, onSave, children }: GeneralSettingsPanelProps): ReactElement {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string>();
   const settings = state.status === "ready" ? state.settings : undefined;
@@ -52,27 +54,22 @@ export function GeneralSettingsPanel({ state, onSave }: GeneralSettingsPanelProp
       {saveError ? <Alert color="red" variant="light" role="alert">{saveError}</Alert> : null}
       {settings ? (
         <>
-          <section className="general-settings-group" data-studio-section="general-reply-display">
-            <Text component="h2" className="general-settings-group-title">界面显示</Text>
+          <section className="general-settings-group" data-studio-section="general-session-defaults">
+            <Text component="h2" className="general-settings-group-title">会话</Text>
             <div className="general-settings-card">
               <div className="general-setting-row" data-studio-section="general-default-reply-folded">
                 <Group className="general-setting-label" gap={6} align="center" wrap="nowrap">
-                  <Text size="sm" fw={500}>默认折叠成员回复</Text>
-                  <HelpHint title="默认折叠成员回复" label={HELP.folded} width={280}/>
+                  <Text size="sm" fw={500}>折叠成员回复</Text>
+                  <HelpHint title="折叠成员回复" label={HELP.folded} width={280}/>
                 </Group>
                 <Switch
                   size="sm"
-                  aria-label="默认折叠成员回复"
+                  aria-label="折叠成员回复"
                   checked={settings.defaultReplyFolded}
                   disabled={saving}
                   onChange={(event) => void save({ defaultReplyFolded: event.currentTarget.checked })}
                 />
               </div>
-            </div>
-          </section>
-          <section className="general-settings-group" data-studio-section="general-session-defaults">
-            <Text component="h2" className="general-settings-group-title">会话默认</Text>
-            <div className="general-settings-card">
               <div className="general-setting-row" data-studio-section="general-default-permission">
                 <Group className="general-setting-label" gap={6} align="center" wrap="nowrap">
                   <Text size="sm" fw={500}>默认权限模式</Text>
@@ -119,6 +116,7 @@ export function GeneralSettingsPanel({ state, onSave }: GeneralSettingsPanelProp
           </section>
         </>
       ) : null}
+      {children}
     </Box>
   );
 }

@@ -1,6 +1,6 @@
 # AgentMesh
 
-AgentMesh 是一个本地优先的多 Agent 协作工具，当前版本 **2.1.11**。它把已经安装在电脑上的
+AgentMesh 是一个本地优先的多 Agent 协作工具，当前版本 **2.1.12**。它把已经安装在电脑上的
 Codex CLI、Claude Code CLI、Antigravity CLI、OpenCode CLI 和自定义 shell command 注册成可复用的
 agents，提供两种主要工作方式：
 
@@ -56,7 +56,7 @@ agents，提供两种主要工作方式：
 - 同一 `requestId` 和正文重复提交返回原回执，复用 ID 改正文会被拒绝。接收回执不等于成员已经执行；已知未启动失败可显式重试，未知退出或副作用保留证据，不能自动重放。
 - 主 Agent 只在收到请求时补齐获准且未读的公开消息、结果及请求状态，单独 `@` 其他成员不会额外唤醒主。补齐受权限、因果、每回合 128KiB/100 条限制；必要时在同一预算内按需读取旧内容。切主不搬运工具私有记忆、不额外调用模型。
 - 结果未知但进程已被可信证据确认退出时，可在原请求旁选择“结束此请求（结果未核实）”：结束整根、保留结果和未知证据、不再汇总、不自动重发或恢复工具绑定。缺停止证据时禁用。
-- 每个成员有独立消息队列，同成员按实际派发顺序逐条回复、不合并消息；工具续跑归属原请求。暂停成功前不能继续、修改或绕过暂停发送；暂停后在第一条可恢复消息下点「继续」恢复整个会话，输入框「发送」只运行新消息，旧暂停项保持冻结。时间线顺序、实际派发顺序和输入依赖分别记录，未投递内容不进入后续提示词；文件写许可和同成员 session 串行仍有效。
+- 每个成员有独立消息队列，同成员按实际派发顺序逐条回复、不合并消息；工具续跑归属原请求。暂停成功前不能继续、修改或绕过暂停发送；暂停后「继续」只恢复当前用户请求根下确有检查点或等待内容的暂停执行，后续用户请求首次领取后旧暂停保留证据但退出默认恢复范围；历史暂停请求可在原消息下显式继续（不恢复其他历史请求）或保留证据结束。输入框「发送」只运行新消息，不隐式恢复历史暂停；没有默认继续目标但仍有排队消息时单独提供「恢复队列」。时间线顺序、实际派发顺序和输入依赖分别记录，未投递内容不进入后续提示词；文件写许可和同成员 session 串行仍有效。
 - 普通消息不调用独立分类模型，不自动建立 WorkItem/Goal/Task/Deliverable。轻量执行回执保存调用预算、工具结果、委派和复核关系；默认每条请求 8 次调用、累计 5 分钟。暂停只记录检查点和真实部分结果，用户明确继续后才创建唯一续接；耗尽时需明确增加额度，unknown 不允许重放。旧版未投递消息可明确发送给原成员，历史工作记录和原结构化接口保留。
 - 不导入或迁移旧 Room、Call、Run、provider native locator 或旧路由。`rooms` 命令返回退出码 2 / `REMOVED_COMMAND`；不要恢复旧 Room 调度来掩盖新版错误。旧数据不会被自动删除。
 - non-Git 工作空间支持文件浏览和直接工作，但不提供 diff、内容快照、版本历史或一键回滚。
@@ -82,7 +82,7 @@ node dist-node/packages/cli/src/cli.js version --json
 ### Desktop Studio（macOS）
 
 从 GitHub Releases 下载对应版本的 `AgentMesh_<version>_aarch64.dmg`（当前为
-`AgentMesh_2.1.11_aarch64.dmg`），打开 DMG 后将 `AgentMesh.app` 拖入 Applications。
+`AgentMesh_2.1.12_aarch64.dmg`），打开 DMG 后将 `AgentMesh.app` 拖入 Applications。
 
 - 面向 macOS 12+、Apple Silicon（aarch64）。
 - 应用使用 `AgentMesh Team Signing` 自签证书签名，**未 notarize**，首次打开如被 Gatekeeper
@@ -110,7 +110,7 @@ agentmesh doctor --json
 或使用 Release tarball：
 
 ```bash
-npm install -g https://github.com/jinhx128/agentmesh/releases/download/v2.1.11/agentmesh-2.1.11.tgz
+npm install -g https://github.com/jinhx128/agentmesh/releases/download/v2.1.12/agentmesh-2.1.12.tgz
 ```
 
 CLI 更新也可以通过 Release tarball 覆盖全局安装：
@@ -183,7 +183,7 @@ Studio 是本地 Web UI，读取同一套 runtime API 和本机数据：
 - 运行记录：Call、Run 按时间混排，支持日期分组、组内预览、搜索、Call/Run 切换、自动刷新和删除。
 - 运行/调用详情：任务/过程/结果概览、阶段时间线与成员卡片、events、artifacts、用量与日志。
 - 恢复中心：许可记录、待核对项与后台服务管理。
-- 设置：通用、Agents、资源、高级、Skill 集成、关于与使用手册。
+- 设置：通用、Agents、资源、Skill 集成、关于与使用手册。
 
 运行方式：
 
@@ -394,23 +394,23 @@ agentmesh conversations events <conversation-id> --workspace-id <workspace-id> -
 
 ## 配置模型
 
-AgentMesh 读取多个配置层：
+AgentMesh 读取配置的优先级：
 
-1. 内置 defaults。
-2. 用户配置：`~/.config/agentmesh/config.toml`
-3. 项目配置：`./.agentmesh/config.toml`
-4. 显式 overlay：`--config <path>` 或 `$AGENTMESH_CONFIG`
+1. 用户配置：`~/.config/agentmesh/config.toml`
+2. 显式 overlay：`--config <path>` 或 `$AGENTMESH_CONFIG`
+
+不再自动读取仓库内的 `.agentmesh/config.toml` 或 `agentmesh.toml`。`review_policy`、`release_policy`
+和 `capability_profiles` 只能通过显式 overlay 设置。
 
 常见写入位置：
 
 - `agents add/update/remove` 写用户级 `~/.config/agentmesh/config.toml`。
 - `mcp add/remove` 写用户级 `~/.config/agentmesh/config.toml`。
 - `workflows add/update/remove` 管理用户级 workflow registry。
-- `agentmesh init` 初始化当前项目的 `.agentmesh/config.toml` 和 `.agentmesh/` 目录。
+- `agentmesh init` 初始化当前项目的 `.agentmesh/` 目录并把 `.agentmesh/` 加入 `.gitignore`。
 
-项目配置适合放 run defaults、context policy、review policy 和 release policy；人员、阶段与替补
-保存在对应 Workflow。旧 workflow defaults、default stage agents 和全局 fallback 不迁移，升级时
-直接清理旧本机数据。
+人员、阶段与替补保存在对应 Workflow。旧 workflow defaults、default stage agents 和全局 fallback
+不迁移，升级时直接清理旧本机数据。
 
 ## Reviewer Session 复用
 

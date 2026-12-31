@@ -1496,20 +1496,24 @@ function RunStageList({ nodes, stageStatus, stageTiming, stageAssignments, stage
             card: <StageAttemptCard facts={facts} purpose={view.purpose || view.label} agentLabels={agentLabels}/>,
           });
         });
-        if (rawMembers.length === 0 && view.participants.length > 0) {
-          view.participants.forEach(item => rawMembers.push({
+        const memberCovered = (agentId: string) => rawMembers.some(entry =>
+          !!entry.agent && (entry.agent === agentId || entry.agent.startsWith(`${agentId}:`)));
+        view.participants.forEach(item => {
+          if (memberCovered(item.id)) return;
+          const pending = view.state === "running" || view.state === "pending" || view.state === "planned";
+          rawMembers.push({
             key: `member:${item.id}`,
             agent: item.id,
-            status: view.state,
+            status: pending ? "pending" : view.state,
             card: <StageMemberCard
               agent={item.id}
               agentLabels={agentLabels}
               task={stageRows[0]?.text ?? ""}
-              process={stageRows[1]?.text ?? ""}
-              outcome={stageRows[2]?.text ?? ""}
+              process={pending ? "尚未开始" : stageRows[1]?.text ?? ""}
+              outcome={pending ? "尚未开始" : stageRows[2]?.text ?? ""}
             />,
-          }));
-        }
+          });
+        });
         const defaultMemberKey = rawMembers[0]?.key;
         rawMembers.sort((left, right) => {
           const l = left.startedAt ? Date.parse(left.startedAt) : NaN, r = right.startedAt ? Date.parse(right.startedAt) : NaN;

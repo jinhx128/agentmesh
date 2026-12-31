@@ -4,7 +4,7 @@ import type { ConversationTurn } from "./executor.js";
 import type { conversationContext } from "./context.js";
 import { effectivePermissionMode, stepCommandNetwork } from "./permission-settings.js";
 import { nativeWebAllowed } from "./native/launch.js";
-import { originalRequestMessage } from "./retry-chain.js";
+import { completedUnstartedFailures, originalRequestMessage } from "./retry-chain.js";
 
 /** Whether a member may look things up on the web at its own level, for the coordinator's roster. */
 function participantNetwork(value: Conversation, participantId: string): boolean {
@@ -82,9 +82,11 @@ export function buildConversationPrompt(value: Conversation, turn: ConversationT
   const coordinatedRoot = root?.routing?.mode === "coordinated" ? root : undefined;
   const previous = root?.retryOfExecutionId && turn.messageId === root.id ? value.executions?.find(e => e.id === root.retryOfExecutionId) : undefined;
   const coordinatorFailureRetry = !!previous && !previous.delegations.length && previous.resultMessageId === null;
+  const completedRetryFailures = !!previous && !coordinatorFailureRetry && completedUnstartedFailures(value, previous).length > 0;
   const originalRequest = previous ? originalRequestMessage(value, previous.id) : undefined;
   const originalReference = originalRequest ? ` The original request is message ${originalRequest.id} (sequence ${originalRequest.sequence}).` : "";
-  const closing = execution?.closingMessageId === turn.messageId || (!!previous && !coordinatorFailureRetry);
+  const closing = execution?.closingMessageId === turn.messageId || (!!previous && !coordinatorFailureRetry && !completedRetryFailures
+    && previous.delegations.length > 0 && previous.delegations.every(step => step.state === "done"));
   const child = !!turn.delegationId;
   const budgetText = execution && !closing ? (() => {
     const kind = turn.budgetBucket ?? (coordinatedRoot && !child ? "coordinator" : "member");

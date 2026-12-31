@@ -297,9 +297,9 @@ export function roundMembers(
     const live = ["queued", "running"].includes(root.status)
       || round.executions.some(execution => execution.state === "active" || execution.state === "waiting");
     if (!live) for (const id of [...ids]) {
-      const pausedCoordinator = id === coordinator && round.executions.some(execution =>
-        execution.ownerParticipantId === id && execution.state === "paused");
-      if (!replied.has(id) && !failed.has(id) && !pausedCoordinator) ids.delete(id);
+      const pausedOrClosedCoordinator = id === coordinator && round.executions.some(execution =>
+        execution.ownerParticipantId === id && (execution.state === "paused" || !!execution.manualClose));
+      if (!replied.has(id) && !failed.has(id) && !pausedOrClosedCoordinator) ids.delete(id);
     }
   }
   if (summaryOnlyFailure(round) && coordinator) ids.delete(coordinator);

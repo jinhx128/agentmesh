@@ -57,14 +57,106 @@ test("a draft stays visible with a copy action after the original starts", () =>
   assert.match(html, /correction draft/);
 });
 
-test("continue appears only under the first recoverable message and resumes the whole paused conversation", () => {
-  const cancelledRoot = { ...message, id: "root", status: "cancelled" }, queued = { ...message, id: "queued", sequence: 4, text: "queued", status: "queued" };
-  const c: any = { ...conversation, state: "paused", messageRevisionStatus: { ...revisionStatus("queued"), continueMessageId: "root" }, executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "paused", delegations: [], budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null }],
+test("default continue appears only under the current resumable root and leaves queued messages to queue restore", () => {
+  const cancelledRoot = { ...message, id: "root", sequence: 1, status: "cancelled" }, queued = { ...message, id: "queued", sequence: 4, text: "queued", status: "queued" };
+  const c: any = { ...conversation, state: "paused", messageRevisionStatus: { ...revisionStatus("queued"), continueMessageId: "root",
+      resumeTargets: [{ rootMessageId: "root", sequence: 1, preview: "root", executionIds: ["x"], workItemIds: [], isDefault: true }], resumeQueue: { count: 1, messageIds: ["queued"] } },
+    executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "paused", delegations: [], budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null }],
     transport: { queue: { frozen: true, reason: "user" }, messages: [cancelledRoot, queued] } };
   const html = render(c, [cancelledRoot, queued]);
   assert.equal((html.match(/>继续<\/span>/g) ?? []).length, 1);
   assert.ok(html.indexOf('data-message-id="root"') < html.indexOf(">继续</span>"));
   assert.equal((html.match(/aria-label="修改消息"/g) ?? []).length, 1);
+});
+
+test("a historical paused root is explicitly resumable without becoming the default continue", () => {
+  const oldRoot = { ...message, id: "old", sequence: 1, text: "old request", status: "cancelled" };
+  const latestRoot = { ...message, id: "latest", sequence: 2, text: "latest request", status: "failed" };
+  const c: any = { ...conversation, state: "paused", messageRevisionStatus: { ...revisionStatus("old"),
+      continueMessageId: null, resumeTargets: [{ rootMessageId: "old", sequence: 1, preview: "old request", executionIds: ["old-x"], workItemIds: [], isDefault: false }], resumeQueue: { count: 0, messageIds: [] } },
+    executions: [{ id: "old-x", rootMessageId: "old", ownerParticipantId: "a", state: "paused", delegations: [], budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null }],
+    transport: { queue: { frozen: true, reason: "user" }, messages: [oldRoot, latestRoot] } };
+  const html = render(c, [oldRoot, latestRoot]);
+  assert.doesNotMatch(html, />继续<\/span>/);
+  assert.match(html, /已暂停，未自动继续/);
+  assert.match(html, /继续此请求/);
+});
+
+test("a historical paused work root keeps an explicit continue entry", () => {
+  const oldRoot = { ...message, id: "old", sequence: 1, text: "old work", status: "cancelled", workItemId: "w" };
+  const latestRoot = { ...message, id: "latest", sequence: 2, text: "latest request", status: "failed" };
+  const c: any = { ...conversation, state: "paused", messageRevisionStatus: { ...revisionStatus("old"),
+      continueMessageId: null, resumeTargets: [{ rootMessageId: "old", sequence: 1, preview: "old work", executionIds: [], workItemIds: ["w"], isDefault: false }], resumeQueue: { count: 0, messageIds: [] } },
+    work: [{ goal: { id: "w", title: "历史工作", state: "paused", revision: 1 }, authority: { originMessageId: "old", coordinatorParticipantId: "a", authorityRevision: 0 }, tasks: [] }],
+    transport: { queue: { frozen: true, reason: "user" }, messages: [oldRoot, latestRoot] } };
+  const html = render(c, [oldRoot, latestRoot]);
+  const oldArticle = html.slice(html.indexOf('data-message-id="old"'), html.indexOf('data-message-id="latest"'));
+  assert.match(oldArticle, />继续此请求<\/span>/);
+  assert.match(oldArticle, /title="显式继续此请求，不会恢复其他历史暂停"/);
+});
+
+test("a historical work only offers manual close when its result is unresolved", () => {
+  const oldRoot = { ...message, id: "old", sequence: 1, text: "old work", status: "failed", workItemId: "w" };
+  const c: any = { ...conversation, state: "paused", messageRevisionStatus: { ...revisionStatus("old"), continueMessageId: null, resumeTargets: [], resumeQueue: { count: 0, messageIds: [] } },
+    work: [{ goal: { id: "w", title: "历史工作", state: "paused", revision: 1 }, authority: { originMessageId: "old", coordinatorParticipantId: "a", authorityRevision: 0 }, tasks: [] }],
+    transport: { queue: { frozen: true, reason: "user" }, messages: [oldRoot] },
+    requestClosures: [{ workItemId: "w", expectedRequestRevision: 1, messageId: "old", allowed: true, participantIds: ["a"] }] };
+  assert.doesNotMatch(render(c, [oldRoot]), /结束此请求（结果未核实）/);
+  const runningRoot = { ...oldRoot, status: "running", deliveries: [{ participantId: "a", turnId: "t", state: "running", outputMessageId: null }] };
+  const running = render({ ...c, primaryChange: { allowed: false, reasons: [{ code: "RESULT_UNKNOWN", messageId: "old" }] },
+    transport: { queue: { frozen: false, reason: "none" }, messages: [runningRoot] } }, [runningRoot]);
+  assert.doesNotMatch(running, /结束此请求（结果未核实）/, "a running delivery marked RESULT_UNKNOWN is not a manual-close state");
+  const unresolved = render({ ...c, executionRecovery: { unconfirmedExecutionIds: [], unconfirmedRootMessageIds: ["old"], partialFailures: {}, unknownBlocked: true } }, [oldRoot]);
+  assert.match(unresolved, /结束此请求（结果未核实）/);
+});
+
+test("a historical paused root stays explicitly resumable after the conversation runs a newer request", () => {
+  const oldRoot = { ...message, id: "old", sequence: 1, text: "old request", status: "cancelled" };
+  const latestRoot = { ...message, id: "latest", sequence: 2, text: "latest request", status: "completed" };
+  const c: any = { ...conversation, state: "active", messageRevisionStatus: { ...revisionStatus("old"),
+      continueMessageId: null, resumeTargets: [{ rootMessageId: "old", sequence: 1, preview: "old request", executionIds: ["old-x"], workItemIds: [], isDefault: false }], resumeQueue: { count: 0, messageIds: [] } },
+    executions: [{ id: "old-x", rootMessageId: "old", ownerParticipantId: "a", state: "paused", delegations: [], budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null }],
+    transport: { queue: { frozen: false, reason: "none" }, messages: [oldRoot, latestRoot] } };
+  const html = render(c, [oldRoot, latestRoot]);
+  assert.doesNotMatch(html, />继续<\/span>/);
+  assert.match(html, /已暂停，未自动继续/);
+  assert.match(html, /继续此请求/);
+});
+
+test("a paused conversation frozen by service restart still shows its default continue action", () => {
+  const root = { ...message, id: "root", sequence: 1, text: "root request", status: "cancelled" };
+  const c: any = { ...conversation, state: "paused", messageRevisionStatus: { ...revisionStatus("root"),
+      continueMessageId: "root", resumeTargets: [{ rootMessageId: "root", sequence: 1, preview: "root request", executionIds: ["x"], workItemIds: [], isDefault: true }], resumeQueue: { count: 0, messageIds: [] } },
+    executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "paused", suspendedState: "active", delegations: [], budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null }],
+    transport: { queue: { frozen: true, reason: "service_restart" }, messages: [root] } };
+  const html = render(c, [root]);
+  assert.equal((html.match(/>继续<\/span>/g) ?? []).length, 1);
+});
+
+test("a paused retry execution resumes through its original request target", () => {
+  const root = { ...message, id: "root", sequence: 1, text: "root request", status: "cancelled" };
+  const retryRoot = { ...message, id: "retry-root", sequence: 2, text: "retry request", status: "succeeded", retryOfExecutionId: "old-exec" };
+  const c: any = { ...conversation, state: "paused", messageRevisionStatus: { ...revisionStatus("root"),
+      continueMessageId: "root", resumeTargets: [{ rootMessageId: "root", sequence: 1, preview: "root request", executionIds: ["x-retry"], workItemIds: [], isDefault: true }], resumeQueue: { count: 0, messageIds: [] } },
+    executions: [{ id: "x-retry", rootMessageId: "retry-root", ownerParticipantId: "a", state: "paused", suspendedState: "active", delegations: [], budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null, pauseCheckpoints: [{ turnId: "t", participantId: "a", inputMessageIds: ["root"] }] }],
+    transport: { queue: { frozen: true, reason: "user" }, messages: [root, retryRoot] } };
+  const html = render(c, [root, retryRoot]);
+  assert.match(html, /会话已暂停/);
+  assert.equal((html.match(/>继续<\/span>/g) ?? []).length, 1, "the retry execution and original request share one continue action");
+  assert.match(html, /execution-resume-action[\s\S]*?>继续<\/span>/);
+});
+
+test("an active conversation's paused execution says the request paused and offers continue", () => {
+  const root = { ...message, id: "root", sequence: 1, text: "root request", status: "cancelled" };
+  const queued = { ...message, id: "continuation", sequence: 2, text: "continue", status: "queued", executionId: "x" };
+  const c: any = { ...conversation, state: "active", messageRevisionStatus: { ...revisionStatus("root"),
+      continueMessageId: "root", resumeTargets: [{ rootMessageId: "root", sequence: 1, preview: "root request", executionIds: ["x"], workItemIds: [], isDefault: true }], resumeQueue: { count: 0, messageIds: [] } },
+    executions: [{ id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "paused", suspendedState: "active", delegations: [], budget: testExecutionBudget(1, 8, 0, 1000), resultMessageId: null, closingMessageId: null }],
+    transport: { queue: { frozen: false, reason: "none" }, messages: [root, queued] } };
+  const html = render(c, [root, queued]);
+  assert.match(html, /此请求已暂停，未自动继续/);
+  assert.doesNotMatch(html, /会话已暂停/);
+  assert.match(html, /execution-resume-action[\s\S]*?>继续<\/span>/);
 });
 
 test("old requests and agent replies stay out while the correction marker is inline", () => {

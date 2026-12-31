@@ -48,7 +48,7 @@ import { resolveDisplayTitle } from "../display-title.js";
 import { defaultExecutionPolicy, type ResolvedExecutionPolicy } from "./execution-policy.js";
 import { resolveHostScope } from "../reviewer-sessions/scope.js";
 
-type TimeoutProvenance = "cli" | "workflow_fallback" | "agent" | "system_default" | "current";
+type TimeoutProvenance = "cli" | "workflow_fallback" | "agent" | "run_default" | "system_default" | "current";
 type FallbackProvenance = "workflow_fallback" | "none";
 
 interface TimeoutResolution {
@@ -319,6 +319,10 @@ function resolvePrimaryTimeout(input: FlowRunInput, agent: string): TimeoutResol
   if (agentTimeout !== undefined) {
     return { seconds: agentTimeout, provenance: "agent" };
   }
+  const runDefaultTimeout = input.executionPolicy?.adapter_timeout_secs;
+  if (runDefaultTimeout !== undefined) {
+    return { seconds: runDefaultTimeout, provenance: "run_default" };
+  }
   return { seconds: DEFAULT_INVOCATION_TIMEOUT_SECONDS, provenance: "system_default" };
 }
 
@@ -502,6 +506,10 @@ function resolveFallbackTimeout(
   if (agentTimeout !== undefined) {
     return { seconds: agentTimeout, provenance: "agent" };
   }
+  const runDefaultTimeout = input.executionPolicy?.adapter_timeout_secs;
+  if (runDefaultTimeout !== undefined) {
+    return { seconds: runDefaultTimeout, provenance: "run_default" };
+  }
   return { seconds: DEFAULT_INVOCATION_TIMEOUT_SECONDS, provenance: "system_default" };
 }
 
@@ -577,10 +585,6 @@ function validateCliTimeoutOverride(input: FlowRunInput): void {
     throw new Error(
       `--timeout-seconds must be between ${MIN_INVOCATION_TIMEOUT_SECONDS} and ${MAX_INVOCATION_TIMEOUT_SECONDS}`,
     );
-  }
-  const max = input.executionPolicy?.max_adapter_timeout_secs;
-  if (max !== undefined && timeout > max) {
-    throw new Error(`execution_policy max_adapter_timeout_secs exceeded: ${timeout} > ${max}`);
   }
 }
 

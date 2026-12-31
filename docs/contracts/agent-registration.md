@@ -29,6 +29,7 @@ The target CLI shape is:
 
 ```text
 agentmesh agents add --adapter <adapter> --model <model-or-alias> [--timeout-seconds <seconds>] [--skip-verify]
+agentmesh agents update <agent-id> [--adapter <adapter>] [--model <model-or-alias>] [--timeout-seconds <seconds>|--clear-timeout-seconds] [--skip-verify]
 ```
 
 Rules:
@@ -38,7 +39,9 @@ Rules:
 - `--adapter` is required and accepts canonical adapter ids plus public aliases.
 - `--model` is required for AI CLI adapters.
 - `--timeout-seconds` is optional and must be `30-3600`. When omitted, the agent
-  uses the system default timeout of `900` seconds.
+  falls back to `run_defaults.adapter_timeout_secs` (system default `900` seconds).
+- `agents update --clear-timeout-seconds` removes an existing per-agent timeout
+  (`null` in the Studio update request); it cannot be combined with `--timeout-seconds`.
 - `--skip-verify`, if retained, is diagnostic-only and must not write config.
   It may show what would be checked, but successful registration requires the
   readiness probe.

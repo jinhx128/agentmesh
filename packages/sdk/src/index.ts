@@ -205,6 +205,7 @@ export interface AgentMeshAgentSummary {
   verification_status: "configured";
   model?: string;
   reasoning_effort?: string;
+  timeout_seconds?: number;
   prompt_file_arg?: string;
   prompt_arg?: string;
   output_file_arg?: string;
@@ -375,8 +376,6 @@ function configLayerCandidates(
 ): Array<{ kind: ConfigLayerKind; path: string }> {
   const candidates: Array<{ kind: ConfigLayerKind; path: string }> = [
     { kind: "user", path: path.join(os.homedir(), ".config", "agentmesh", "config.toml") },
-    { kind: "project", path: path.resolve(cwd, ".agentmesh", "config.toml") },
-    { kind: "project", path: path.resolve(cwd, "agentmesh.toml") },
   ];
   const overlay = configPath ?? process.env.AGENTMESH_CONFIG;
   if (overlay) {
@@ -1125,6 +1124,9 @@ function agentSummary(
     ...(stringValue(payload.model) ? { model: stringValue(payload.model) } : {}),
     ...(stringValue(payload.reasoning_effort)
       ? { reasoning_effort: stringValue(payload.reasoning_effort) }
+      : {}),
+    ...(typeof payload.timeout_seconds === "number" && Number.isInteger(payload.timeout_seconds)
+      ? { timeout_seconds: payload.timeout_seconds }
       : {}),
     ...(stringValue(payload.prompt_file_arg)
       ? { prompt_file_arg: stringValue(payload.prompt_file_arg) }

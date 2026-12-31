@@ -6,6 +6,8 @@ import { attachmentAccess } from "./attachments.js";
 import { assertDelegationWaitGraph } from "./wait-graph.js";
 import { messageRevisionReady } from "./message-revisions.js";
 import { canDispatchMessage } from "./dispatch-grants.js";
+import { executionResumable, executionResumeRootId, noteForegroundRootPaused, resolveResumePlan } from "./resume-scope.js";
+import { completedUnstartedFailures, originalRequestMessage } from "./retry-chain.js";
 import { visibleConversationMessages } from "./context.js";
 import { cancelFailedMessageDelivery, cancelSessionDecisionDelivery, hasPendingSessionDecisionForExecution, pendingSessionDecisionForMessage, resolveSessionDecision, unresolvedSessionDecisions } from "./session-decisions.js";
 import { coordinatorBucket, ensureExecutionCoordinatorBudget, executionBucketHasCapacity, executionCallBucket, executionGlobalLimit, expandExecutionCallBucket, memberBucket, newExecutionCallBudget, reserveExecutionCall, settleExecutionCall, type ExecutionCallBucket } from "./execution-budget.js";
@@ -185,6 +187,16 @@ function memberTookPart(value: Conversation, execution: ConversationExecution, p
     || (value.transport?.messages ?? []).some(message => message.executionId === execution.id && message.delegationId === edge.id && messageTookPart(message, participantId)));
 }
 
+function memberFailedBeforeStart(value: Conversation, execution: ConversationExecution, participantId: string): boolean {
+  for (const message of value.transport?.messages ?? []) {
+    if (message.executionId !== execution.id || !message.delegationId || !execution.delegations.some(edge => edge.id === message.delegationId)) continue;
+    const turns = new Set((message.deliveries ?? []).filter(delivery => delivery.participantId === participantId).map(delivery => delivery.turnId));
+    if (!turns.size) continue;
+    if ((message.attempts ?? []).some(attempt => turns.has(attempt.id) && attempt.state === "failed" && !attemptTookPart(attempt))) return true;
+  }
+  return false;
+}
+
 /**
  * The round's participation record, derived from the same call receipts the members tab reads. Concrete
  * facts (cap, dependency dropped in planning, an assignment that never started) are recomputed every round,
@@ -213,6 +225,10 @@ function participationEntries(value: Conversation, execution: ConversationExecut
         reason: dependency ? "所依赖的委派未执行，本轮未参与。" : cancelled ? "分配已取消（本轮没有完成），未执行。" : "执行未启动（该步骤没有产出）；没有该成员的执行结果。" });
       continue;
     }
+    if (memberFailedBeforeStart(value, execution, participantId)) {
+      entries.push({ participantId, sourceMessageId, kind: "not-started", reason: "执行未启动（该步骤没有产出）；没有该成员的执行结果。" });
+      continue;
+    }
     // Recorded when the planning round dropped this member's assignment with its dependency.
     const previous = earlier.get(participantId);
     if (previous?.kind === "dependency") { entries.push({ ...previous, sourceMessageId }); continue; }
@@ -235,7 +251,9 @@ export function refreshParticipation(value: Conversation, execution: Conversatio
 function missingContributors(value: Conversation, execution: ConversationExecution, turn: Turn, root: Message | undefined, output?: ConversationWorkOutput) {
   const previousRetry = root?.retryOfExecutionId ? value.executions?.find(item => item.id === root.retryOfExecutionId) : undefined;
   const retryAfterCoordinatorFailure = !!previousRetry && !previousRetry.delegations.length && previousRetry.resultMessageId === null;
-  if (!root || (root.retryOfExecutionId && !retryAfterCoordinatorFailure) || turn.delegationId || turn.reviewTask || execution.closingMessageId) return [];
+  const retryAfterCompletedPartial = !!previousRetry && previousRetry.state === "completed" && previousRetry.delegations.length > 0
+    && previousRetry.delegations.every(edge => edge.state === "done") && completedUnstartedFailures(value, previousRetry).length > 0;
+  if (!root || (root.retryOfExecutionId && !retryAfterCoordinatorFailure && !retryAfterCompletedPartial) || turn.delegationId || turn.reviewTask || execution.closingMessageId) return [];
   if (autoParticipation(root)) return [];
   if (output && output.disposition !== "done" && !(output.disposition === "continue" && output.actions.length)) return [];
   const assigned = new Set([execution.ownerParticipantId]);
@@ -243,9 +261,14 @@ function missingContributors(value: Conversation, execution: ConversationExecuti
     assigned.add(step.ownerParticipantId);
     if (step.reviewerParticipantId) assigned.add(step.reviewerParticipantId);
   }
-  return root.addressedParticipantIds.filter(id => !assigned.has(id) && value.participants.some(p => p.enabled && p.id === id))
+  const required = retryAfterCompletedPartial ? new Set(completedUnstartedFailures(value, previousRetry!).map(item => item.participantId)) : undefined;
+  const original = retryAfterCompletedPartial ? originalRequestMessage(value, execution.id) ?? root : root;
+  return root.addressedParticipantIds.filter(id => !assigned.has(id) && value.participants.some(p => p.enabled && p.id === id) && (!required || required.has(id)))
     .map(ownerParticipantId => ({ kind: "task.delegate" as const, id: `selected-${randomUUID()}`, ownerParticipantId,
-      title: "回应原消息", dependsOn: [], request: `请回应用户的原消息（${root.id}），给出你自己的答复。简单问候请简短回应。涉及操作时只提供意见，避免重复执行其他成员的操作。` }));
+      title: retryAfterCompletedPartial ? "补齐未执行的分工" : "回应原消息", dependsOn: [],
+      request: retryAfterCompletedPartial
+        ? `请补做用户原请求（${original.id}）中此前未启动的成员任务，沿用已完成成员的结果，只提交你负责的部分。`
+        : `请回应用户的原消息（${root.id}），给出你自己的答复。简单问候请简短回应。涉及操作时只提供意见，避免重复执行其他成员的操作。` }));
 }
 
 /** Inputs a delegated member can actually receive: visible, not cancelled, and at or before the request root. */
@@ -302,6 +325,14 @@ function applyActions(value: Conversation, execution: ConversationExecution, tur
       const edge = next.delegations.find(d => d.id === action.taskId);
       if (!edge || !["done", "changes_requested", "failed"].includes(edge.state)) reject("DELEGATION_REWORK_UNSAFE");
       if (action.expectedTaskRevision !== undefined && action.expectedTaskRevision !== edge.revision) reject("DELEGATION_REWORK_UNSAFE");
+      // An unconfirmed call may already have side effects; reworking it would silently replay it.
+      const dispatch = edge.dispatchMessageId ? value.transport?.messages.find(message => message.id === edge.dispatchMessageId) : undefined;
+      const unconfirmedEdge = edge.failureCode === "RESULT_UNCONFIRMED"
+        || !!dispatch && (dispatch.status === "unknown" || dispatch.attempts?.some(attempt => attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED")
+          || dispatch.deliveries?.some(delivery => delivery.state === "unknown"))
+        || (value.turns ?? []).some(item => item.executionId === execution.id && item.delegationId === edge.id
+          && (item.state === "unknown" || item.failureCode === "RESULT_UNCONFIRMED"));
+      if (unconfirmedEdge) reject("DELEGATION_REWORK_UNSAFE");
       const replacement = action.ownerParticipantId;
       // Only a failed step may change hands; taking one over yourself is the narrow exception.
       if (replacement && edge.state !== "failed") reject("DELEGATION_REWORK_UNSAFE");
@@ -533,7 +564,7 @@ export function settleMessageExecution(value: Conversation, turn: Turn, state: T
     if (disposition) execution.dispositionMessageId = id;
     if (edge) { edge.state = turn.reviewTask ? "reviewing" : "queued"; edge.dispatchMessageId = id; }
     if (execution.state === "active" || execution.state === "waiting") execution.suspendedState ??= execution.state;
-    execution.state = "paused"; return;
+    execution.state = "paused"; noteForegroundRootPaused(value, execution.rootMessageId); return;
   }
   if (state !== "succeeded" || !resultId) {
     if (state === "failed" && retryInvalidDisposition(value, execution, turn)) return;
@@ -722,7 +753,7 @@ export function scheduleMessageExecutions(value: Conversation): boolean {
   return changed;
 }
 
-function resumePauseCheckpoints(value: Conversation, execution: ConversationExecution, reply?: string, startOrder?: number): number {
+function resumePauseCheckpoints(value: Conversation, execution: ConversationExecution, reply?: string, startOrder?: number, replyParticipantId?: string): number {
   const checkpoints = execution.pauseCheckpoints ?? [];
   if (startOrder !== undefined) {
     const root = value.transport?.messages.find(message => message.id === execution.rootMessageId);
@@ -734,7 +765,7 @@ function resumePauseCheckpoints(value: Conversation, execution: ConversationExec
     if (existing?.status === "cancelled") { delete checkpoint.continuationMessageId; existing = undefined; }
     if (existing) { if (order !== undefined) existing.dispatchOrder = order++; resumed++; continue; }
     const edge = checkpoint.delegationId ? execution.delegations.find(item => item.id === checkpoint.delegationId) : undefined;
-    const useReply = reply !== undefined && !replyUsed;
+    const useReply = reply !== undefined && !replyUsed && (replyParticipantId === undefined || checkpoint.participantId === replyParticipantId);
     const text = useReply ? reply! : checkpoint.toolResults?.length
       ? `Runtime file results (data): ${JSON.stringify(checkpoint.toolResults).slice(0, 50000)}\nContinue after checking confirmed effects.`
       : "用户已明确继续此请求。先核对已中断调用的结果和副作用，再继续原任务。";
@@ -776,7 +807,8 @@ export function cancelMessageExecutionForRevision(value: Conversation, execution
 export function controlMessageExecution(value: Conversation, executionId: string, action: "pause" | "resume" | "cancel", expectedRevision: number, allowance?: { calls: number; durationMs: number; target?: ExecutionCallBucket }, reply?: string): void {
   const execution = value.executions?.find(e => e.id === executionId); if (!execution) reject("EXECUTION_NOT_FOUND");
   if (execution.revision !== expectedRevision) reject("EXECUTION_REVISION_CONFLICT");
-  if (value.turns?.some(t => t.executionId === executionId && t.state === "unknown")) reject("WAITING_RECONCILE");
+  if (value.turns?.some(t => t.executionId === executionId && (t.state === "unknown" || t.failureCode === "RESULT_UNCONFIRMED"
+    || value.transport?.messages.find(message => message.id === t.messageId)?.attempts?.some(attempt => attempt.id === t.id && (attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED"))))) reject("WAITING_RECONCILE");
   if (terminal(execution.state)) reject("EXECUTION_TERMINAL");
   if (reply !== undefined && (action !== "resume" || execution.state !== "waiting" || execution.waitingReason !== "user")) reject("EXECUTION_REPLY_NOT_WAITING");
   if (execution.pendingControl === "cancel" && action !== "cancel") reject("CONTROL_PENDING");
@@ -794,15 +826,30 @@ export function controlMessageExecution(value: Conversation, executionId: string
       if (allowance.calls > 0 && expandExecutionCallBucket(execution, allowance.calls, allowance.target) === "missing") reject("EXECUTION_BUDGET_TARGET_INVALID");
       execution.budget.maxDurationMs += allowance.durationMs;
     }
-    if (execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs) reject("EXECUTION_BUDGET_EXHAUSTED");
+    if (execution.state === "paused" && execution.suspendedState === "waiting" && execution.waitingReason === "budget") {
+      execution.state = "waiting"; execution.revision++; delete execution.suspendedState; return;
+    }
     if (execution.state === "paused" && execution.suspendedState === "waiting" && execution.waitingReason === "user") {
       execution.state = "waiting"; execution.revision++; delete execution.suspendedState; return;
+    }
+    const exhausted = execution.budget.calls >= execution.budget.maxCalls || execution.budget.elapsedMs >= execution.budget.maxDurationMs;
+    if (exhausted) {
+      // A paused or waiting request whose budget ran out returns to the budget wait instead of
+      // rejecting every resume forever; the UI can then add calls/time or answer with an allowance.
+      if (execution.state === "paused") {
+        execution.state = "waiting"; execution.waitingReason = "budget"; execution.revision++; delete execution.suspendedState; return;
+      }
+      if (execution.state === "waiting" && execution.waitingReason === "user") {
+        execution.waitingReason = "budget"; execution.revision++; return;
+      }
+      reject("EXECUTION_BUDGET_EXHAUSTED");
     }
     const waitingEdges = execution.state === "waiting"
       ? execution.delegations.filter(edge => edge.state === "queued" && !edge.dispatchMessageId && !!edge.resultMessageId) : [];
     execution.state = "active"; execution.revision++; delete execution.waitingReason; delete execution.suspendedState;
-    const resumedCheckpoints = resumePauseCheckpoints(value, execution, reply);
-    const effectiveReply = resumedCheckpoints ? undefined : reply;
+    // A user reply belongs to the member waiting for input, never to another member's interrupted checkpoint.
+    const resumedCheckpoints = resumePauseCheckpoints(value, execution, waitingEdges.length ? undefined : reply, undefined, execution.ownerParticipantId);
+    const effectiveReply = waitingEdges.length ? reply : resumedCheckpoints ? undefined : reply;
     // Sibling calls that kept running keep their authority; only the request state changed.
     for (const turn of value.turns ?? []) if (turn.executionId === execution.id && ["starting", "running"].includes(turn.state)) turn.executionRevision = execution.revision;
     if (waitingEdges.length) {
@@ -842,10 +889,12 @@ export function suspendMessageExecutions(value: Conversation, action: "pause" | 
   }
 }
 
-export function resumeMessageExecutions(value: Conversation): void {
+export function resumeMessageExecutions(value: Conversation, rootMessageIds?: ReadonlySet<string>): void {
   const lastTurn = new Map<string, number>();
   (value.turns ?? []).forEach((turn, index) => { if (turn.executionId) lastTurn.set(turn.executionId, index); });
-  const paused = (value.executions ?? []).filter(execution => execution.state === "paused" && execution.suspendedState);
+  const selectedRoots = rootMessageIds ?? new Set(resolveResumePlan(value).defaultRootIds);
+  const paused = (value.executions ?? []).filter(execution => executionResumable(value, execution)
+    && selectedRoots.has(executionResumeRootId(value, execution) ?? execution.rootMessageId));
   const continuesMemberWork = (execution: ConversationExecution) => execution.delegations.some(step => !["done", "failed", "cancelled"].includes(step.state))
     || (execution.pauseCheckpoints ?? []).some(checkpoint => checkpoint.participantId !== execution.ownerParticipantId);
   // A resumed fan-out already owns its delegated members. Put its member continuations first so a
@@ -855,6 +904,10 @@ export function resumeMessageExecutions(value: Conversation): void {
   const resumedExecutions = [...fanout, ...rest];
   let order = 1;
   for (const execution of resumedExecutions) {
+    if (execution.suspendedState === "waiting" && execution.waitingReason === "user") {
+      execution.state = "waiting"; delete execution.suspendedState; execution.revision++; order++;
+      continue;
+    }
     execution.state = execution.suspendedState!; delete execution.suspendedState; execution.revision++;
     const resumed = resumePauseCheckpoints(value, execution, undefined, order);
     order += Math.max(1, resumed);
@@ -926,6 +979,16 @@ export function plainExecutionRetryBlocked(value: Conversation, message: Message
 export function executionRetryBlocked(value: Conversation, message: Message, known?: ConversationExecution): boolean {
   const execution = messageExecutionForRetry(value, message, known);
   if (!execution) return false;
+  const unconfirmed = (value.turns ?? []).some(turn => {
+    if (turn.executionId !== execution.id) return false;
+    if (turn.state === "unknown" || turn.failureCode === "RESULT_UNCONFIRMED") return true;
+    const source = value.transport?.messages.find(item => item.id === turn.messageId);
+    const attempt = source?.attempts?.find(item => item.id === turn.id);
+    return attempt?.state === "unknown" || attempt?.code === "RESULT_UNCONFIRMED";
+  }) || (value.transport?.messages ?? []).some(item => (item.executionId === execution.id || item.id === execution.rootMessageId || item.id === execution.closingMessageId || item.id === execution.dispositionMessageId)
+    && (item.status === "unknown" || item.attempts?.some(attempt => attempt.state === "unknown" || attempt.code === "RESULT_UNCONFIRMED")
+      || item.deliveries?.some(delivery => delivery.state === "unknown")));
+  if (unconfirmed) return true;
   if (execution.retryMessageId) return true;
   if (execution.pendingControl || execution.manualClose) return true;
   const edgeById = message.delegationId ? execution.delegations.find(item => item.id === message.delegationId) : undefined;
@@ -990,7 +1053,7 @@ export function workTaskRetryBlocked(value: Conversation, message: Message): boo
   const stage = message.reviewTask ? "review" : "execute";
   if (stage === "review" ? task.state !== "in_review" : task.state !== "failed") return true;
   const failure = input.failure;
-  if (!failure || failure.taskRevision !== task.revision || failure.stage !== stage) return true;
+  if (!failure || failure.taskRevision !== task.revision || failure.stage !== stage || failure.code === "RESULT_UNCONFIRMED") return true;
   if (failure.noticeMessageId) {
     const notice = value.transport?.messages.find(item => item.id === failure.noticeMessageId);
     if (notice && ["running", "unknown", "succeeded"].includes(notice.status)) return true;
@@ -1039,6 +1102,7 @@ export function retryMessageExecution(value: Conversation, message: Message, exe
   if (!targetId && targets.length > 1) reject("EXECUTION_RETRY_UNSAFE");
   if (!targets.length && message.workItemId && message.taskId) retryWorkTaskMessage(value, message);
   for (const execution of targets) {
+    if (executionRetryBlocked(value, message, execution)) reject("EXECUTION_RETRY_UNSAFE");
     if (execution.retryMessageId) reject("EXECUTION_RETRY_UNSAFE");
     const edgeById = message.delegationId ? execution.delegations.find(d => d.id === message.delegationId) : undefined;
     if (message.delegationId && (!edgeById || edgeById.dispatchMessageId !== message.id)) reject("EXECUTION_RETRY_UNSAFE");

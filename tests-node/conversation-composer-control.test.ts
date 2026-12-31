@@ -60,6 +60,11 @@ test("the composer sends a draft while paused and keeps the empty send button di
   assert.deepEqual(actions({ ...active, pendingControl: pending }, "草稿"), [disabled("正在停止")]);
   assert.doesNotMatch(renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationComposer, { client: {} as StudioApiClient, conversation: { ...active, pendingControl: pending }, text: "草稿", busy: false, options: { participantIds: [], attachmentIds: [] }, onText() {}, onOptions() {}, async onSubmit() {}, async onControl() {} }))), /停止中/);
   assert.deepEqual(actions({ ...paused, pendingControl: { ...pending, state: "waiting_reconcile" } }), [disabled("待核对")]);
+  const unconfirmed: ConversationView = { ...idle, transport: { ...idle.transport!, messages: [{ id: "bad", sequence: 1, text: "任务", addressedParticipantIds: ["a"], primaryRevision: 0,
+    status: "failed", attempts: [{ id: "t", epoch: 1, state: "failed", code: "RESULT_UNCONFIRMED", unspawned: false, startedAt: null, endedAt: null }] }] } };
+  assert.deepEqual(actions(unconfirmed), [disabled("待核对")], "a settled unconfirmed result still blocks pause/delete controls");
+  const projected: ConversationView = { ...idle, executionRecovery: { unconfirmedExecutionIds: ["e"], unconfirmedRootMessageIds: ["bad"], partialFailures: {}, unknownBlocked: true } };
+  assert.deepEqual(actions(projected), [disabled("待核对")]);
   assert.deepEqual(actions({ ...idle, transport: { ...idle.transport!, queue: { ...paused.transport!.queue, reason: "service_restart" } } }), [disabled("正在继续会话")]);
 });
 

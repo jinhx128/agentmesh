@@ -218,30 +218,12 @@ test("cli surface scenarios", groupedScenarios([
 
   const init = await captureSideRuntimeCli(workspace, ["init"]);
   assert.equal(init.status, 0, init.stderr);
-  assert.match(init.stdout, /Wrote: \.agentmesh\/config\.toml/);
-  assert.equal(existsSync(path.join(workspace, ".agentmesh", "config.toml")), true);
+  assert.match(init.stdout, /Initialized: \.agentmesh\//);
+  assert.equal(existsSync(path.join(workspace, ".agentmesh")), true);
+  assert.equal(existsSync(path.join(workspace, ".agentmesh", "config.toml")), false);
   assert.equal(existsSync(path.join(workspace, ".agentmesh", "workflows")), false);
   assert.equal(existsSync(path.join(workspace, "agentmesh.toml")), false);
-  assert.match(
-    readFileSync(path.join(workspace, ".agentmesh", "config.toml"), "utf-8"),
-    /Register personal CLI agents once/,
-  );
-  assert.match(
-    readFileSync(path.join(workspace, ".agentmesh", "config.toml"), "utf-8"),
-    /agentmesh agents add --adapter <adapter> --model <model-or-alias>/,
-  );
-  assert.match(
-    readFileSync(path.join(workspace, ".agentmesh", "config.toml"), "utf-8"),
-    /--skip-verify is diagnostic-only/,
-  );
-  assert.match(
-    readFileSync(path.join(workspace, ".agentmesh", "config.toml"), "utf-8"),
-    /# \[context_policy\]/,
-  );
-  assert.match(
-    readFileSync(path.join(workspace, ".agentmesh", "config.toml"), "utf-8"),
-    /# denied_paths = \["\.agentmesh\/runs", "docs\/archive", "dist-node", "node_modules"\]/,
-  );
+  assert.equal(readFileSync(path.join(workspace, ".gitignore"), "utf-8"), ".agentmesh/\n");
   assert.match(readFileSync(path.join(workspace, ".gitignore"), "utf-8"), /^\.agentmesh\/$/m);
 
   const add = await captureSideRuntimeCli(workspace, [
@@ -421,7 +403,8 @@ test("cli surface scenarios", groupedScenarios([
   assert.equal(readFileSync(path.join(workspace, ".gitignore"), "utf-8"), ".agentmesh/\n");
 
   const forced = await captureSideRuntimeCli(workspace, ["init", "--force"]);
-  assert.equal(forced.status, 0, forced.stderr);
+  assert.equal(forced.status, 2);
+  assert.match(forced.stderr, /usage: agentmesh init/);
   assert.equal(readFileSync(path.join(workspace, ".gitignore"), "utf-8"), ".agentmesh/\n");
 
   const legacyWorkspace = makeWorkspace();

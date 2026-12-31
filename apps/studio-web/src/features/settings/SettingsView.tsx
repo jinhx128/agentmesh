@@ -30,7 +30,7 @@ import {
 import { ManualView } from "../manual/ManualView.js";
 import { RecentUpdatesButton } from "./RecentUpdatesButton.js";
 
-export type SettingsTabId = "general" | "agents" | "resources" | "advanced" | "about" | "skills" | "manual";
+export type SettingsTabId = "general" | "agents" | "resources" | "about" | "skills" | "manual";
 
 export interface SettingsViewProps {
   general: GeneralSettingsPanelProps;
@@ -54,7 +54,6 @@ const SETTINGS_TABS: Array<{
   { id: "general", labelKey: "general" },
   { id: "agents", labelKey: "agents" },
   { id: "resources", labelKey: "resources" },
-  { id: "advanced", labelKey: "advanced" },
   { id: "skills", labelKey: "agentSkill" },
   { id: "about", labelKey: "about" },
   { id: "manual", labelKey: "manual" },
@@ -149,16 +148,15 @@ export function SettingsView({
       <div className="settings-main">
         {typeof header === "function" ? header(selectedTab) : header}
         <Tabs.Panel value="general" pt="md" data-studio-section="settings-general-workspace">
-          <GeneralSettingsPanel {...general} />
+          <GeneralSettingsPanel {...general}>
+            <AdvancedSettingsPanel {...advanced} />
+          </GeneralSettingsPanel>
         </Tabs.Panel>
         <Tabs.Panel value="agents" pt="md" data-studio-section="settings-agents-workspace">
           <CatalogView {...resources} section="agents" />
         </Tabs.Panel>
         <Tabs.Panel value="resources" pt="md" data-studio-section="settings-resource-workspace">
           <CatalogView {...resources} section="resources" />
-        </Tabs.Panel>
-        <Tabs.Panel value="advanced" pt="md" data-studio-section="settings-advanced-workspace">
-          <AdvancedSettingsPanel {...advanced} />
         </Tabs.Panel>
         <Tabs.Panel value="about" pt="md" data-studio-section="settings-about-workspace">
           <div className="settings-about-page">
@@ -190,8 +188,6 @@ function SettingsTabIcon({ id }: { id: SettingsTabId }): ReactElement {
     return <svg {...common}><rect x="4" y="7.5" width="16" height="12" rx="3" stroke="currentColor" strokeWidth="1.6"/><path d="M12 3.5v4M8 12.2h.01M16 12.2h.01M8.5 15.8h7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>;
   if (id === "resources")
     return <svg {...common}><path d="m12 2 10 5-10 5L2 7l10-5Z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/><path d="m2 12 10 5 10-5M2 17l10 5 10-5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>;
-  if (id === "advanced")
-    return <svg {...common}><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/><path d="M14 2v4M8 10v4M16 18v4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/></svg>;
   if (id === "about")
     return <svg {...common}><circle cx="12" cy="12" r="8" stroke="currentColor" strokeWidth="1.6"/><path d="M12 11v5M12 7.5v.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"/></svg>;
   if (id === "skills")

@@ -1209,7 +1209,7 @@ test("flow dispatch scenarios", groupedScenarios([
   assert.equal(typeof statusPayload.runtime_timing.total_ms, "number");
   assert.equal(typeof statusPayload.agent_timing.plan.planner.adapter_spawn_ms, "number");
 }],
-  ["dispatch enforces resolved execution policy from packet status", async () => {
+  ["dispatch rejects out-of-range timeout overrides", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const planner = path.join(workspace, "planner.sh");
@@ -1239,9 +1239,6 @@ test("flow dispatch scenarios", groupedScenarios([
       "args = []",
       'capabilities = ["plan"]',
       'output_file_arg = "--output-file"',
-      "",
-      "[execution_policy]",
-      "max_adapter_timeout_secs = 1",
       "",
     ].join("\n"),
   );
@@ -1274,10 +1271,77 @@ test("flow dispatch scenarios", groupedScenarios([
     "--stage",
     "plan",
     "--timeout-secs",
-    "2",
+    "9999",
   ]);
   assert.equal(dispatch.status, 1);
-  assert.match(dispatch.stderr, /execution_policy max_adapter_timeout_secs exceeded: 2 > 1/);
+  assert.match(dispatch.stderr, /--timeout-secs must be between 1 and 3600/);
+}],
+  ["run_defaults adapter timeout is used as the fallback default and agent timeout takes precedence", async () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const planner = path.join(workspace, "planner.sh");
+  writeExecutable(
+    planner,
+    [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      "output_file=''",
+      "while [[ $# -gt 0 ]]; do",
+      "  case \"$1\" in",
+      "    --output-file) output_file=\"$2\"; shift 2 ;;",
+      "    *) shift ;;",
+      "  esac",
+      "done",
+      "printf '# Plan\\n\\nDefault timeout.\\n' > \"$output_file\"",
+      "",
+    ].join("\n"),
+  );
+  const config = writeConfig(
+    workspace,
+    [
+      "[agents.planner]",
+      'label = "Planner"',
+      'adapter = "command"',
+      `command = "${planner}"`,
+      "args = []",
+      'capabilities = ["plan"]',
+      'output_file_arg = "--output-file"',
+      "",
+      "[agents.timed_planner]",
+      'label = "Timed Planner"',
+      'adapter = "command"',
+      `command = "${planner}"`,
+      "args = []",
+      'capabilities = ["plan"]',
+      'output_file_arg = "--output-file"',
+      "timeout_seconds = 45",
+      "",
+      "[run_defaults]",
+      "adapter_timeout_secs = 120",
+      "",
+    ].join("\n"),
+  );
+  const first = await captureSideRuntimeCli(workspace, [
+    "--config", config, "flow", "run",
+    "--workflow", "w-4963ede2",
+    "--plan", "planner", "--decide", "current",
+    "--task", "default timeout", "--run-id", "run-default-timeout",
+  ]);
+  assert.equal(first.status, 0, first.stderr);
+  const firstStatus = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "run-default-timeout", "status.json"), "utf-8"));
+  assert.equal(firstStatus.stage_invocations.plan[0].timeout_seconds, 120);
+  assert.equal(firstStatus.timeout_provenance.plan["plan:planner"], "run_default");
+
+  const second = await captureSideRuntimeCli(workspace, [
+    "--config", config, "flow", "run",
+    "--workflow", "w-4963ede2",
+    "--plan", "timed_planner", "--decide", "current",
+    "--task", "agent timeout", "--run-id", "agent-timeout-override",
+  ]);
+  assert.equal(second.status, 0, second.stderr);
+  const secondStatus = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "agent-timeout-override", "status.json"), "utf-8"));
+  assert.equal(secondStatus.stage_invocations.plan[0].timeout_seconds, 45);
+  assert.equal(secondStatus.timeout_provenance.plan["plan:timed_planner"], "agent");
 }],
   ["dispatch records timed out attempts without fallback on terminal policy", async () => {
   const workspace = makeWorkspace();
@@ -1505,6 +1569,28 @@ test("flow dispatch scenarios", groupedScenarios([
   ]);
   assert.equal(retry.status, 1);
   assert.match(retry.stderr, /execution_policy max_retry_attempts exceeded for stage plan: 0 >= 0/);
+
+  const resume = await captureSideRuntimeCli(workspace, [
+    "--config",
+    config,
+    "flow",
+    "resume",
+    "retry-policy-flow",
+  ]);
+  assert.equal(resume.status, 1);
+  assert.match(resume.stderr, /execution_policy max_retry_attempts exceeded for stage plan: 0 >= 0/);
+
+  const redispatch = await captureSideRuntimeCli(workspace, [
+    "--config",
+    config,
+    "flow",
+    "dispatch",
+    "retry-policy-flow",
+    "--stage",
+    "plan",
+  ]);
+  assert.equal(redispatch.status, 1);
+  assert.match(redispatch.stderr, /execution_policy max_retry_attempts exceeded for stage plan: 0 >= 0/);
 }],
   ["run creation rejects execute multi-agent fanout", async () => {
   const workspace = makeWorkspace();
