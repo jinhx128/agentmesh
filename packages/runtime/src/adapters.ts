@@ -74,6 +74,7 @@ export interface AgentConfig {
   output_file_arg?: string;
   stdin?: boolean;
   context_level?: ContextLevel;
+  disabled?: boolean;
   source_layer?: string;
   source_path?: string;
 }
@@ -162,6 +163,50 @@ export async function writeProtectedRuntimeOutput(outputPath: string, content: s
   }
 }
 
+/** Publishes a batch of already-computed artifacts under one write permit per
+ * unique output directory instead of waiting once per file. Individual write
+ * failures are returned per entry so callers can classify them. */
+export async function writeProtectedRuntimeOutputs(
+  entries: Array<{ outputPath: string; content: string }>,
+): Promise<Array<{ outputPath: string; error?: unknown }>> {
+  if (!entries.length) return [];
+  const parents = [...new Set(entries.map(entry => path.dirname(path.resolve(entry.outputPath))))];
+  if (parents.length > 32) {
+    const results: Array<{ outputPath: string; error?: unknown }> = [];
+    for (const entry of entries) {
+      try {
+        await writeProtectedRuntimeOutput(entry.outputPath, entry.content);
+        results.push({ outputPath: entry.outputPath });
+      } catch (error) {
+        results.push({ outputPath: entry.outputPath, error });
+      }
+    }
+    return results;
+  }
+  const permits = new InvocationResourcePermits();
+  let permit: Awaited<ReturnType<InvocationResourcePermits["acquire"]>>;
+  try {
+    permit = await permits.acquire(parents, { mode: "write", timeoutMs: DEFAULT_PERMIT_WAIT_MS });
+  } catch (error) {
+    return entries.map(entry => ({ outputPath: entry.outputPath, error }));
+  }
+  const results: Array<{ outputPath: string; error?: unknown }> = [];
+  try {
+    await permit.markWriteAttempt();
+    for (const entry of entries) {
+      try {
+        writeFileAtomic(entry.outputPath, entry.content);
+        results.push({ outputPath: entry.outputPath });
+      } catch (error) {
+        results.push({ outputPath: entry.outputPath, error });
+      }
+    }
+  } finally {
+    await permit.releaseUnspawned();
+  }
+  return results;
+}
+
 export function agentCallPermitError(error: unknown): InvocationPermitError | undefined {
   let current: unknown = error;
   for (let depth = 0; current && depth < 8; depth += 1) {
@@ -247,6 +292,9 @@ export function normalizeAgents(
 
 export function resolveAgent(agents: Record<string, AgentConfig>, name: string): AgentConfig {
   if (agents[name]) {
+    if (agents[name].disabled) {
+      throw new Error(`agent is disabled: ${name}`);
+    }
     return agents[name];
   }
   throw new Error(`unknown agent: ${name}`);
@@ -468,6 +516,7 @@ function normalizeAgent(
     output_file_arg: optionalString(payload, "output_file_arg"),
     stdin: payload.stdin === true,
     context_level: contextLevel,
+    ...(payload.disabled === true ? { disabled: true } : {}),
     source_layer: source?.source,
     source_path: source?.path,
   };

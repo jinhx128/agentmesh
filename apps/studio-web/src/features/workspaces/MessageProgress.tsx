@@ -16,7 +16,7 @@ export function MessageProgress({ label, executionId, showLabel, since, lastActi
   }, [last]);
   const quietMinutes = last === undefined ? 0 : Math.floor((now - last) / 60_000);
   return <div className="timeline-message-progress" data-execution-id={executionId} role="status" aria-label={label} title={label}>
-    <Loader type="oval" size={16} color="var(--mantine-color-dimmed)" aria-hidden="true"/>
+    <Loader type="oval" size={12} color="var(--mantine-color-dimmed)" aria-hidden="true"/>
     {showLabel && <span>{label}</span>}
     {quietMinutes >= 3 && <span className="timeline-message-quiet">已 {quietMinutes} 分钟无输出</span>}
     {start !== undefined && <ElapsedTimer since={start}/>}

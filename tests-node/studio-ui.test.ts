@@ -2670,16 +2670,18 @@ test("studio ui scenarios (part 2)", groupedScenarios([
   ["recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.10", "2.1.9", "2.1.8"]);
+  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.11", "2.1.10", "2.1.9"]);
   assert.ok(RECENT_UPDATES[1]?.items.length);
   assert.equal(recentReleaseUrl("2.0.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.0.0");
   assert.equal(recentReleaseUrl("2.1.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.1.0");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.10" }));
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.11" }));
   assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);
   assert.match(source, /size=\{580\}/);
   assert.match(source, /recent-updates-actions/);
+  assert.match(source, /RECENT_UPDATES\.slice\(0, MAX_RECENT_UPDATES\)/);
+  assert.match(source, /MAX_RECENT_UPDATES = 10/);
   assert.match(source, /查看完整内容/);
   assert.match(source, /知道了/);
 }],

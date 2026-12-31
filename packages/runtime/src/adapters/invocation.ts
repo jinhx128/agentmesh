@@ -235,7 +235,7 @@ function prepareCommandInvocation(
  */
 const CALL_CLAUDE_TOOLS = "Read,Bash,WebSearch,WebFetch";
 function claudeCallTools(args: string[], contextLevel: "full" | "skills" | "lean"): string[] {
-  return args.some(arg => arg === "--tools" || arg.startsWith("--tools=")) ? [] : ["--tools", contextLevel === "skills" ? `${CALL_CLAUDE_TOOLS},Skill` : CALL_CLAUDE_TOOLS];
+  return args.some(arg => arg === "--tools" || arg.startsWith("--tools=")) ? [] : ["--tools", contextLevel === "lean" ? CALL_CLAUDE_TOOLS : `${CALL_CLAUDE_TOOLS},Skill`];
 }
 
 function prepareAiCliInvocation(
@@ -249,7 +249,7 @@ function prepareAiCliInvocation(
     throw new Error(`agent ${agent.id}: model is required for ${adapterId}`);
   }
   const command = [agent.command, ...agent.args, ...modelArgs(adapterId, agent), ...contextArgs];
-  if (adapterId === "claude-code-cli" && contextLevel !== "full" && !options.readOnly) command.push(...claudeCallTools(agent.args, contextLevel));
+  if (adapterId === "claude-code-cli" && !options.readOnly) command.push(...claudeCallTools(agent.args, contextLevel));
   let usageOutputFormat: UsageOutputFormat | undefined;
   if (options.collectUsage === false) {
     // Callers explicitly opting out keep the original plain-text contract.
@@ -301,7 +301,7 @@ function sessionCommand(
       "--permission-mode",
       "plan",
       "--no-chrome",
-      ...(contextLevel === "full" ? [] : ["--tools", contextLevel === "skills" ? `${CALL_CLAUDE_TOOLS},Skill` : CALL_CLAUDE_TOOLS]),
+      ...["--tools", contextLevel === "lean" ? CALL_CLAUDE_TOOLS : `${CALL_CLAUDE_TOOLS},Skill`],
       ...contextArgs,
       ...modelArgs(agent.adapter, agent),
       ...(session.mode === "resume" ? ["--resume", session.providerSessionId] : []),
@@ -364,7 +364,9 @@ function appendNativeAttachmentArgs(
     return;
   }
   if (adapterId === "opencode-cli") {
-    for (const attachment of attachments) command.push("--file", attachment.path);
+    for (const attachment of attachments) {
+      if (isNativeImageAttachment(attachment.mime_type)) command.push("--file", attachment.path);
+    }
     return;
   }
   if (adapterId === "claude-code-cli" && claudeAddDir) {

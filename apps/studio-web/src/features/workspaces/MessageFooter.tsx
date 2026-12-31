@@ -1,5 +1,5 @@
 import { MessageActionButton } from "./MessageActionButton.js";
-import { formatElapsed } from "./elapsed.js";
+import { formatDurationMs } from "./elapsed.js";
 import { showStudioError } from "../../app/mutation-feedback.js";
 import { useEffect, useState } from "react";
 import { Button } from "@mantine/core";
@@ -51,7 +51,7 @@ export function MessageFooter({ message, body, onRevise, onContinue, superseded,
         {onContinue && <Button size="compact-xs" variant="subtle" disabled={disabled || busy} loading={busy} onClick={() => void continueConversation()}>继续</Button>}
         {onRevise && <MessageActionButton action="edit" label="修改消息" disabled={disabled || busy} onClick={onRevise}/>}
         {sentAt && <time dateTime={message.createdAt} title={sentAt.toLocaleString("zh-CN")}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
-        {duration !== undefined && <span className="round-duration" title="从发送到最后一条回复的总耗时">用时 {formatElapsed(duration)}</span>}
+        {duration !== undefined && <span className="round-duration" title="从发送到最后一条回复的总耗时">耗时 {formatDurationMs(duration)}</span>}
       </div>
     </div>}
   </>;

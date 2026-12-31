@@ -61,6 +61,7 @@ export interface FlowRunInput {
   agentTimeoutSeconds?: Record<string, number>;
   timeoutSeconds?: number;
   configuredAgentIds?: ReadonlySet<string>;
+  disabledAgentIds?: ReadonlySet<string>;
   stages?: string[];
   contextFiles?: string[];
   /** User files staged into the run packet and delivered to each stage. */

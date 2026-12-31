@@ -167,8 +167,8 @@ test("the round log shows how long each step waited and ran", () => {
     attempts: [{ id: "t1", state: "succeeded", startedAt: at(3), endedAt: at(15) }] };
   const reply: any = { id: "r", sequence: 2, senderParticipantId: "a", createdAt: at(15) };
   const entries = roundActivity("root", [], new Map([["root", root], ["r", reply]]));
-  assert.equal(entries.find(e => e.id === "t1:start")?.timing, "排队 00:00:03");
-  assert.equal(entries.find(e => e.id === "t1:end")?.timing, "用时 00:00:12");
+  assert.equal(entries.find(e => e.id === "t1:start")?.timing, "排队 3秒");
+  assert.equal(entries.find(e => e.id === "t1:end")?.timing, "耗时 12秒");
 });
 
 test("a coordinator-only retry runs as a normal coordinated turn instead of closing", () => {

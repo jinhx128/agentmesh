@@ -23,11 +23,12 @@ import {
   resolveAgent,
   runAgentCallAsync,
   writeProtectedRuntimeOutput,
+  writeProtectedRuntimeOutputs,
   type AgentCallResult,
   type AgentCallRuntimeTiming,
 } from "../adapters.js";
 import { combineCallUsage, type CallUsage } from "../calls/usage.js";
-import { invocationAttachments } from "../attachments.js";
+import { buildAttachmentsPromptReference, invocationAttachments } from "../attachments.js";
 import { isReadOnlyCapableAgent, type LaneAccessMode } from "../adapters/read-only.js";
 import { DEFAULT_PERMIT_WAIT_MS } from "../invocations/resource-permits.js";
 import { summarizeRunUsage } from "./usage-summary.js";
@@ -1235,14 +1236,16 @@ async function dispatchFanoutAgents(
     const configured = configuredAgents[agent];
     return Boolean(configured && isReadOnlyCapableAgent(configured));
   };
+  const concurrency = status.stage_lane_modes
+    ? (fanoutConcurrencyLimit(status) ?? LEGACY_FANOUT_CONCURRENCY)
+    : LEGACY_FANOUT_CONCURRENCY;
+  // Frozen read-only lanes stay read-only even with a single fanout slot;
+  // serial execution must not widen their provider permissions.
   const laneMode = (agent: string): LaneAccessMode => frozenModes?.[agent] === "read"
     && canRunReadOnly(agent)
     && fallbackAgents.every(canRunReadOnly)
     ? "read"
     : "write";
-  const concurrency = status.stage_lane_modes
-    ? (fanoutConcurrencyLimit(status) ?? LEGACY_FANOUT_CONCURRENCY)
-    : LEGACY_FANOUT_CONCURRENCY;
   const pending: Array<{
     agent: string;
     promptPath: string;
@@ -1397,46 +1400,54 @@ async function dispatchFanoutAgents(
   // another lane's partial output or raw log during the same isolated fanout
   // stage. Read-only lane logs are buffered the same way and flushed here.
   for (const log of deferredLogs) writeAgentLogs(runDir, stage, log.agent, log);
-  for (const result of settled) {
-    if (result.reused || !result.readOnly || result.error !== undefined || result.exitCode !== 0) continue;
-    try {
-      await writeProtectedRuntimeOutput(result.outputPath, result.stdout ?? "");
-    } catch (error) {
-      // Publication waits for a short exclusive write permit after the lane
-      // settled. Classify and record that failure instead of letting an
-      // unlabelled exception escape the stage.
-      const permitError = agentCallPermitError(error);
-      const errorKind = permitError?.code ?? "publish_failed";
-      const laneId = primaryInvocationForAgent(status, stage, result.agent)?.lane_id ?? `${stage}:${result.agent}`;
-      const prior = (loadStatus(runDir).stage_attempts[stage] ?? []).filter(attempt => attempt.lane_id === laneId).at(-1);
-      result.error = error;
-      result.errorKind = errorKind;
-      result.permitWaitMs = permitError?.waitMs;
-      result.exitCode = undefined;
-      appendEvent(runDir, "stage.agent_publish_failed", {
-        stage,
-        node_id: stage,
-        stage_type: stageNodeForId(status, stage).type,
-        agent: result.agent,
-        path: path.relative(runDir, result.outputPath).split(path.sep).join("/"),
-        error_kind: errorKind,
-        ...(permitError?.waitMs === undefined ? {} : { permit_wait_ms: permitError.waitMs }),
-      });
-      recordStageAttempt(runDir, stage, {
-        laneId,
-        primaryAgent: result.agent,
-        requestedAgent: result.agent,
-        actualAgent: prior?.actual_agent ?? result.actualAgent ?? result.agent,
-        ...(prior?.fallback_from ? { fallbackFrom: prior.fallback_from } : {}),
-        timeoutSeconds: prior?.timeout_seconds ?? null,
-        status: "failed",
-        startedAt: prior?.started_at ?? new Date().toISOString(),
-        completedAt: new Date().toISOString(),
-        errorKind,
-        error: errorMessage(error),
-        permitWaitMs: permitError?.waitMs,
-      });
-    }
+  const publishable = settled.filter(
+    result => !result.reused && result.readOnly && result.error === undefined && result.exitCode === 0,
+  );
+  const published = new Map(
+    (await writeProtectedRuntimeOutputs(publishable.map(result => ({
+      outputPath: result.outputPath,
+      content: result.stdout ?? "",
+    })))).map(outcome => [outcome.outputPath, outcome]),
+  );
+  for (const result of publishable) {
+    const outcome = published.get(result.outputPath);
+    const error = outcome?.error;
+    if (error === undefined) continue;
+    // Publication waits for one shared exclusive write permit after the lanes
+    // settled. Classify and record that failure instead of letting an
+    // unlabelled exception escape the stage.
+    const permitError = agentCallPermitError(error);
+    const errorKind = permitError?.code ?? "publish_failed";
+    const laneId = primaryInvocationForAgent(status, stage, result.agent)?.lane_id ?? `${stage}:${result.agent}`;
+    const prior = (loadStatus(runDir).stage_attempts[stage] ?? []).filter(attempt => attempt.lane_id === laneId).at(-1);
+    result.error = error;
+    result.errorKind = errorKind;
+    result.permitWaitMs = permitError?.waitMs;
+    result.exitCode = undefined;
+    appendEvent(runDir, "stage.agent_publish_failed", {
+      stage,
+      node_id: stage,
+      stage_type: stageNodeForId(status, stage).type,
+      agent: result.agent,
+      path: path.relative(runDir, result.outputPath).split(path.sep).join("/"),
+      error_kind: errorKind,
+      ...(permitError?.waitMs === undefined ? {} : { permit_wait_ms: permitError.waitMs }),
+    });
+    recordStageAttempt(runDir, stage, {
+      laneId,
+      primaryAgent: result.agent,
+      requestedAgent: result.agent,
+      actualAgent: prior?.actual_agent ?? result.actualAgent ?? result.agent,
+      ...(prior?.fallback_from ? { fallbackFrom: prior.fallback_from } : {}),
+      timeoutSeconds: prior?.timeout_seconds ?? null,
+      status: "failed",
+      startedAt: prior?.started_at ?? new Date().toISOString(),
+      completedAt: new Date().toISOString(),
+      errorKind,
+      error: errorMessage(error),
+      permitWaitMs: permitError?.waitMs,
+      kind: "publish",
+    });
   }
 
   const settledByAgent = new Map(settled.map((result) => [result.agent, result]));
@@ -2027,7 +2038,7 @@ function reviewerSessionInvocation(
     command: agent.command,
     args: agent.args,
     permissionMode: "workspace-aware",
-    contextMode: "workspace-aware",
+    contextMode: `workspace-aware:context=${agent.context_level ?? "full"}`,
     reviewerPersonaVersion: "v1",
     promptSchemaVersion: "v1",
     adapterPluginVersion: "v1",
@@ -2098,6 +2109,7 @@ function recordStageAttempt(
     permitWaitMs?: number;
     session?: ReturnType<typeof reviewerSessionAttemptFields>;
     usage?: CallUsage;
+    kind?: "publish";
   },
 ): void {
   const status = loadStatus(runDir);
@@ -2124,6 +2136,7 @@ function recordStageAttempt(
         ...(input.errorKind ? { error_kind: input.errorKind } : {}),
         ...(input.permitWaitMs === undefined ? {} : { permit_wait_ms: input.permitWaitMs }),
         ...(input.error ? { error: input.error } : {}),
+        ...(input.kind ? { attempt_kind: input.kind } : {}),
         ...(input.usage ? { usage: input.usage } : {}),
         ...(input.session ? {
           session_mode: input.session.sessionMode,
@@ -2151,6 +2164,19 @@ function primaryInvocationForAgent(status: PacketStatus, stage: string, agent: s
   return status.stage_invocations[stage]?.find((invocation) =>
     invocation.kind === "primary" && invocation.agent === agent
   );
+}
+
+/** A controller call follows the same timeout resolution as member calls: dispatch/policy value first, then the frozen lane timeout. */
+function controllerCallTimeoutSecs(
+  status: PacketStatus,
+  stage: string,
+  agent: string,
+  requestedTimeoutSecs: number | undefined,
+): number | undefined {
+  if (requestedTimeoutSecs !== undefined) return requestedTimeoutSecs;
+  const invocations = status.stage_invocations[stage] ?? [];
+  const synthesis = invocations.find((invocation) => invocation.kind === "synthesis" && invocation.agent === agent);
+  return (synthesis ?? primaryInvocationForAgent(status, stage, agent))?.timeout_seconds ?? undefined;
 }
 
 function stageAttemptFailureError(stage: string, result: StageAgentAttemptResult): Error {
@@ -2312,6 +2338,7 @@ async function synthesizeFanoutStage(
   assertInvocationActive();
   const node = stageNodeForId(status, stage);
   const controllerAgent = agents[0];
+  const timeoutSecs = controllerCallTimeoutSecs(status, stage, controllerAgent, adapterTimeoutSecsForDispatch(status, options.timeoutSecs));
   const promptPath = writeSynthesisPrompt(runDir, status, node.id, controllerAgent, agents, cwd);
   const outputPath = canonicalStageOutputPath(runDir, status, node.id);
   protectCompletedArtifact(status, stage, outputPath);
@@ -2325,12 +2352,12 @@ async function synthesizeFanoutStage(
       agentName: controllerAgent,
       promptFile: promptPath,
       outputFile: outputPath,
-      timeoutSecs: options.timeoutSecs,
+      timeoutSecs,
     });
     exitCode = call.exitCode;
     recordStageAttempt(runDir, stage, {
       laneId: `${node.id}:synthesis`, primaryAgent: controllerAgent, requestedAgent: controllerAgent,
-      actualAgent: controllerAgent, timeoutSeconds: options.timeoutSecs ?? null,
+      actualAgent: controllerAgent, timeoutSeconds: timeoutSecs ?? null,
       status: exitCode === 0 ? "completed" : "failed", startedAt, completedAt: new Date().toISOString(),
       exitCode, ...(exitCode === 0 ? {} : { errorKind: "exit_code", error: `exit code ${exitCode}` }), usage: call.usage,
     });
@@ -2338,7 +2365,7 @@ async function synthesizeFanoutStage(
     const output = agentCallOutputFromError(error);
     recordStageAttempt(runDir, stage, {
       laneId: `${node.id}:synthesis`, primaryAgent: controllerAgent, requestedAgent: controllerAgent,
-      actualAgent: controllerAgent, timeoutSeconds: options.timeoutSecs ?? null,
+      actualAgent: controllerAgent, timeoutSeconds: timeoutSecs ?? null,
       status: output?.timedOut ? "timed_out" : "failed", startedAt, completedAt: new Date().toISOString(),
       errorKind: output?.timedOut ? "timeout" : "exception", error: errorMessage(error), usage: output?.usage,
     });
@@ -2370,6 +2397,69 @@ async function synthesizeFanoutStage(
   recordStageOutput(runDir, status, stage, controllerAgent, outputPath, false);
 }
 
+function localFanoutStageSummary(
+  runDir: string,
+  status: PacketStatus,
+  stage: string,
+  agents: string[],
+): { summary?: StageSummary } {
+  const node = stageNodeForId(status, stage);
+  const members: Array<{ agent: string; content: { task: string; outcome: string; process?: string } }> = [];
+  for (const agent of agents) {
+    const text = readOptional(stageFanoutOutputPath(runDir, status, stage, agent));
+    const parsed = extractStageSummary(text);
+    if (!parsed.content) return {};
+    members.push({ agent, content: parsed.content });
+  }
+  if (members.length === 0) return {};
+  const task = runtimeStageTask(node);
+  // Share the fixed summary budgets across members so an early long verdict
+  // cannot truncate later members' blocking findings away.
+  const joinMemberField = (field: "outcome" | "process", max: number) => {
+    const separator = "；";
+    const pieceBudget = Math.max(8, Math.floor((max - separator.length * (members.length - 1)) / members.length));
+    const pieces = members.map((member) => {
+      const text = field === "outcome" ? member.content.outcome : member.content.process ?? "";
+      if (!text) return "";
+      const prefix = `${member.agent}: `;
+      return `${prefix}${clipSummaryText(text, Math.max(1, pieceBudget - prefix.length))}`;
+    }).filter(Boolean);
+    return clipSummaryText(pieces.join(separator), max);
+  };
+  const outcome = joinMemberField("outcome", 300);
+  const outcomePieces = members.some((member) => member.content.process);
+  const process = outcomePieces
+    ? joinMemberField("process", 200)
+    : clipSummaryText(`共 ${members.length} 个成员完成`, 200);
+  const content = { task, outcome, process };
+  const outputPath = path.join(runDir, "outputs", node.id, "stage-summary.md");
+  mkdirSync(path.dirname(outputPath), { recursive: true });
+  const markdown = [
+    "# Stage Summary",
+    "",
+    `- Task: ${task}`,
+    `- Outcome: ${outcome}`,
+    `- Process: ${process}`,
+    "",
+    "```agentmesh-stage-summary",
+    JSON.stringify(content),
+    "```",
+    "",
+  ].join("\n");
+  writeFileAtomic(outputPath, markdown);
+  const relativeOutput = relativePacketPath(runDir, outputPath);
+  return {
+    summary: buildStageSummary(content, {
+      sourceRef: relativeOutput,
+      nodeId: node.id,
+      agentId: null,
+      generatedAt: new Date().toISOString(),
+      origin: "aggregator",
+      status: "completed",
+    }),
+  };
+}
+
 async function synthesizeFanoutStageSummary(
   runDir: string,
   status: PacketStatus,
@@ -2384,6 +2474,10 @@ async function synthesizeFanoutStageSummary(
   if (!controllerAgent) {
     return { warning: "stage summary skipped: no controller agent is assigned" };
   }
+  // Prefer a deterministic local aggregate of the structured member summaries;
+  // only fall back to a controller model call when any member summary is missing or invalid.
+  const localSummary = localFanoutStageSummary(runDir, status, stage, agents);
+  if (localSummary.summary) return { summary: localSummary.summary };
   const outputPath = path.join(runDir, "outputs", node.id, "stage-summary.md");
   const promptPath = path.join(runDir, "prompts", node.id, "stage-summary.md");
   const relativeOutput = relativePacketPath(runDir, outputPath);
@@ -2407,7 +2501,8 @@ async function synthesizeFanoutStageSummary(
   const readOnly = loadStatus(runDir).stage_lane_modes?.[stage]?.[controllerAgent] === "read";
   const laneId = `${node.id}:stage-summary`;
   const startedAt = new Date().toISOString();
-  const timeoutSeconds = options.timeoutSecs ?? null;
+  const timeoutSecs = controllerCallTimeoutSecs(status, stage, controllerAgent, adapterTimeoutSecsForDispatch(status, options.timeoutSecs));
+  const timeoutSeconds = timeoutSecs ?? null;
   let call: AgentCallResult;
   try {
     assertInvocationActive();
@@ -2418,7 +2513,7 @@ async function synthesizeFanoutStageSummary(
       agentName: controllerAgent,
       promptFile: promptPath,
       ...(readOnly ? { readOnly: true } : { outputFile: outputPath }),
-      timeoutSecs: options.timeoutSecs,
+      timeoutSecs,
       ...(attachments.length ? { attachments } : {}),
     });
     assertInvocationActive();
@@ -2625,7 +2720,7 @@ function synthesisBaseSections(
   const request = readOptional(path.join(runDir, "request.md"));
   const assignment = readOptional(path.join(runDir, "assignment.toml"));
   const context = readOptional(path.join(runDir, "context.md"));
-  const attachments = readOptional(path.join(runDir, "attachments.md"));
+  const attachments = status.attachments ?? [];
   const releaseSummary = readOptional(path.join(runDir, "release-summary.md"));
   const sections = [
     "# AgentMesh Synthesis",
@@ -2652,8 +2747,8 @@ function synthesisBaseSections(
       "",
     );
   }
-  if (attachments.trim()) {
-    sections.push(attachments.trimEnd(), "");
+  if (attachments.length) {
+    sections.push(buildAttachmentsPromptReference(attachments, runDir, cwd), "");
   }
   sections.push(...orderedPriorEvidenceSections(runDir, status, node.id));
   if (releaseSummary.trim()) {

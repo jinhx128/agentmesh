@@ -9,7 +9,7 @@ export type SidebarConversation = Pick<ConversationView, 'id' | 'workspaceId' | 
   /** Member calls currently starting or running in this conversation. */
   running?: number };
 
-/** A small spinner: the conversation has member calls in progress. */
+/** A small pulsing dot: the conversation has member calls in progress. */
 export function RunningMark({ count }: { count?: number }) {
   const label = count && count > 1 ? `${count} 个成员处理中` : "处理中";
   return <span className="workspace-running" role="status" aria-label={label} title={label}/>;

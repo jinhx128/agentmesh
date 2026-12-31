@@ -4,6 +4,7 @@ import os, { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { createFlowRun, dispatchFlowStage } from "../packages/runtime/src/flow/index.js";
+import { defaultExecutionPolicy } from "../packages/runtime/src/flow/execution-policy.js";
 import { loadStatus, saveStatus } from "../packages/runtime/src/packet/io.js";
 import { InvocationPermitError, InvocationResourcePermits } from "../packages/runtime/src/invocations/resource-permits.js";
 import { agentCallPermitError, runAgentCallAsync } from "../packages/runtime/src/adapters.js";
@@ -184,7 +185,7 @@ test("review fanout runs certified read-only lanes in parallel and publishes bot
   const laneAttempts = status.stage_attempts.review.filter(attempt => attempt.lane_id !== "review:stage-summary");
   const summaryAttempt = status.stage_attempts.review.find(attempt => attempt.lane_id === "review:stage-summary");
   assert.equal(laneAttempts.length, 2);
-  assert.equal(summaryAttempt?.status, "completed");
+  assert.equal(summaryAttempt, undefined);
   assert.ok(laneAttempts.every(attempt => attempt.status === "completed"));
   assert.ok(laneAttempts.every(attempt => attempt.session_mode === "fresh"));
   assert.ok(laneAttempts.every(attempt => typeof attempt.permit_wait_ms === "number" && attempt.permit_wait_ms >= 0));
@@ -253,7 +254,7 @@ test("a lane downgraded to write at dispatch updates frozen lane modes and event
   writeExecutable(writerA, `#!/usr/bin/env node
 import fs from "node:fs";
 const args = process.argv.slice(2);
-if (args.some(arg => arg === "--permission-mode" || arg === "--tools")) { console.error("write lane received read-only args"); process.exit(7); }
+if (args.some(arg => arg === "--permission-mode" || arg === "--strict-mcp-config" || arg === "--permission-prompts")) { console.error("write lane received read-only args"); process.exit(7); }
 const output = args[args.indexOf("--output-file") + 1];
 fs.writeFileSync(output, "# Review reader_a\\n\\nOK\\n");
 `);
@@ -478,4 +479,19 @@ fs.writeFileSync(outputFile, "# Review ${name}\\n");
   saveStatus(runDir, status);
   await dispatchFlowStage(runDir, "review", { configPath, timeoutSecs: 10 }, cwd);
   assert.equal(loadStatus(runDir).stage_status.review, "completed");
+});
+
+test("single-slot fanout keeps frozen read lanes read-only", async t => {
+  const cwd = realpathSync(mkdtempSync(path.join(tmpdir(), "flow-single-slot-")));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const runDir = await createFlowRun({
+    plan: null, execute: null, review: [], decide: null,
+    stages: ["review", "decide"],
+    stageAssignments: { review: ["reader_a", "reader_b"], decide: ["current"] },
+    task: "single slot review", runId: "single-slot-review",
+    workflow: "w-9d94d0db", releaseGate: false,
+    readOnlyCapableAgents: new Set(["reader_a", "reader_b"]),
+    executionPolicy: { ...defaultExecutionPolicy(), max_fanout_concurrency: 1 },
+  }, cwd);
+  assert.deepEqual(loadStatus(runDir).stage_lane_modes?.review, { reader_a: "read", reader_b: "read" });
 });

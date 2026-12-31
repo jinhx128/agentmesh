@@ -125,7 +125,7 @@ test("adapter invocation scenarios", groupedScenarios([
     {
       adapter: "claude-code-cli",
       effort: "high",
-      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--output-format", "stream-json", "--verbose"],
+      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--tools", "Read,Bash,WebSearch,WebFetch,Skill", "--output-format", "stream-json", "--verbose"],
       stdin: "hello",
     },
     {
@@ -260,7 +260,7 @@ test("adapter invocation scenarios", groupedScenarios([
     {
       adapter: "claude-code-cli",
       effort: "high",
-      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--output-format", "stream-json", "--verbose"],
+      command: ["agent", "-p", "--model", "model-a", "--effort", "high", "--tools", "Read,Bash,WebSearch,WebFetch,Skill", "--output-format", "stream-json", "--verbose"],
       stdin: "file prompt for ai\n",
     },
     {
@@ -357,6 +357,8 @@ test("adapter invocation scenarios", groupedScenarios([
     "--permission-mode",
     "plan",
     "--no-chrome",
+    "--tools",
+    "Read,Bash,WebSearch,WebFetch,Skill",
     "--model",
     "model-a",
     "--effort",
@@ -372,6 +374,8 @@ test("adapter invocation scenarios", groupedScenarios([
     "--permission-mode",
     "plan",
     "--no-chrome",
+    "--tools",
+    "Read,Bash,WebSearch,WebFetch,Skill",
     "--model",
     "model-a",
     "--effort",
@@ -381,7 +385,7 @@ test("adapter invocation scenarios", groupedScenarios([
     "review the follow-up",
   ]);
 
-  // Full leaves Claude's tool set alone; lower context levels keep the bounded one-shot tool list.
+  // Every context level keeps the bounded one-shot tool list; full and skills also expose Skill.
   const claudeOwnTools = prepareAdapterInvocation(
     builtInAgent("claude-code-cli", { command: "claude", args: ["-p", "--tools", "Read"] }),
     { prompt: "keep my own tools" },
@@ -389,7 +393,7 @@ test("adapter invocation scenarios", groupedScenarios([
   assert.equal(claudeOwnTools.command.filter(arg => arg === "--tools").length, 1);
   assert.equal(claudeOwnTools.command[claudeOwnTools.command.indexOf("--tools") + 1], "Read");
   const claudeDirect = prepareAdapterInvocation(claude, { prompt: "review this change" });
-  assert.ok(!claudeDirect.command.includes("--tools"));
+  assert.equal(claudeDirect.command[claudeDirect.command.indexOf("--tools") + 1], "Read,Bash,WebSearch,WebFetch,Skill");
   const claudeSkills = prepareAdapterInvocation({ ...claude, context_level: "skills" }, { prompt: "review this change" });
   assert.equal(claudeSkills.command[claudeSkills.command.indexOf("--tools") + 1], "Read,Bash,WebSearch,WebFetch,Skill");
   const claudeSkillsSession = prepareAdapterSessionInvocation({ ...claude, context_level: "skills" }, { prompt: "review this change" }, { mode: "fresh" });

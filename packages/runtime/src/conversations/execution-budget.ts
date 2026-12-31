@@ -28,15 +28,15 @@ export function newExecutionCallBudget(message: Message, participantId: string, 
     ...(coordinator ? { coordinator } : {}), members };
 }
 
-function ensureMemberBucket(execution: ConversationExecution, participantId: string) {
+function ensureMemberBucket(execution: ConversationExecution, participantId: string, grantDefaultAllowance = true) {
   const members = execution.budget.members;
   let bucket = members.find(item => item.participantId === participantId);
   if (bucket) return bucket;
   const previousCapacity = (execution.budget.coordinator?.limit ?? 0) + members.reduce((sum, item) => sum + item.limit, 0);
   const trackedCeiling = Math.min(EXECUTION_CALL_SAFETY_CAP, previousCapacity);
-  bucket = { participantId, limit: EXECUTION_MEMBER_CALL_LIMIT, charged: 0, reserved: 0 };
+  bucket = { participantId, limit: grantDefaultAllowance ? EXECUTION_MEMBER_CALL_LIMIT : 0, charged: 0, reserved: 0 };
   members.push(bucket);
-  if (execution.budget.maxCalls >= trackedCeiling) {
+  if (grantDefaultAllowance && execution.budget.maxCalls >= trackedCeiling) {
     const safetyRoom = Math.max(0, EXECUTION_CALL_SAFETY_CAP - execution.budget.maxCalls);
     execution.budget.maxCalls += Math.min(EXECUTION_MEMBER_CALL_LIMIT, safetyRoom);
   }
@@ -104,7 +104,7 @@ export function settleExecutionCall(execution: ConversationExecution, turn: Pick
 export function expandExecutionCallBucket(execution: ConversationExecution, calls: number, target?: ExecutionCallBucket): "expanded" | "missing" {
   const selected = target;
   if (!selected) return "missing";
-  const bucket = selected.kind === "coordinator" ? execution.budget.coordinator : ensureMemberBucket(execution, selected.participantId);
+  const bucket = selected.kind === "coordinator" ? execution.budget.coordinator : ensureMemberBucket(execution, selected.participantId, false);
   if (!bucket) return "missing";
   bucket.limit += calls;
   execution.budget.maxCalls += calls;

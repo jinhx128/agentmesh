@@ -9,7 +9,7 @@ import { invalidateRevisedRequestState, isRevisionRoot, expandRevisionScope } fr
 import { deliveryReceiptBinding } from "../packages/runtime/src/member-sessions/delivery-receipt.js";
 import { createHistoryRecoveries, pendingHistoryRecovery } from "../packages/runtime/src/conversations/history-recovery.js";
 import { canDispatchMessage, rootRequestTerminal } from "../packages/runtime/src/conversations/dispatch-grants.js";
-import { memberSessionKey } from "../packages/runtime/src/conversations/native-runner.js";
+import { memberSessionKey, revertedPrefixKnownMessageIds } from "../packages/runtime/src/conversations/native-runner.js";
 import { conversationBusy, requestConversationControl, settleConversationControl } from "../packages/runtime/src/conversations/lifecycle.js";
 import { groupedScenarios } from "./helpers/grouped-tests.js";
 
@@ -256,6 +256,30 @@ test("conversation pause resume v2 scenarios", groupedScenarios([
   const turn: any = { participantId: "a", channel: "control", epoch: 1 };
   assert.equal(memberSessionKey(turn, { bindingKey: "a.control.1.g2" }, { strategy: "rebuild", bindingKey: "a.control.1.g2" }, 2), "a.control.1.g2");
   assert.equal(memberSessionKey(turn, { bindingKey: "a.control.1.g2" }, undefined, 2), "a.control.1.g2", "later ordinary turns must reopen the rebuilt session, not the old key");
+}],
+  ["a reverted Codex prefix marks only this member's own retained turn outputs as known", () => {
+  const value: any = {
+    turns: [
+      { id: "a-1", nativeTurnId: "native-a1", messageId: "m-a1", participantId: "a", channel: "control", epoch: 1 },
+      { id: "b-1", nativeTurnId: "native-b1", messageId: "m-b1", participantId: "b", channel: "control", epoch: 1 },
+      { id: "a-2", nativeTurnId: "native-a2", messageId: "m-a2", participantId: "a", channel: "control", epoch: 1 },
+      { id: "a-bad", nativeTurnId: "native-bad", messageId: "m-bad", participantId: "a", channel: "control", epoch: 1 },
+    ],
+    transport: { messages: [
+      { id: "m-a1", deliveries: [
+        { participantId: "a", turnId: "a-1", outputMessageId: "out-a1" },
+        { participantId: "b", turnId: "a-1", outputMessageId: "out-b1" },
+        { participantId: "a", turnId: "a-2", outputMessageId: "out-wrong-turn" },
+        { participantId: "a", turnId: "a-bad", outputMessageId: "out-removed" },
+      ] },
+      { id: "m-b1", deliveries: [{ participantId: "b", turnId: "b-1", outputMessageId: "out-b1" }] },
+      { id: "m-a2", deliveries: [{ participantId: "a", turnId: "a-2", outputMessageId: "out-a2" }] },
+    ] },
+  };
+  assert.deepEqual(
+    revertedPrefixKnownMessageIds(value, { participantId: "a", channel: "control", epoch: 1 }, "native-bad"),
+    ["m-a1", "out-a1", "m-a2", "out-a2"],
+  );
 }],
   ["a missing earliest native id forces rebuild instead of choosing a later turn", () => {
   const value: any = { participants: [{ id: "a", profile: { toolId: "codex-cli" } }], providerSessionBindings: [{ participantId: "a", channel: "control", epoch: 1, bindingKey: "a.control.1", contextGeneration: 1 }],

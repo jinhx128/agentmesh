@@ -1221,6 +1221,7 @@ function validateAgents(agents: Record<string, Record<string, unknown>>): void {
       "prompt_arg",
       "output_file_arg",
       "stdin",
+      "disabled",
       "context_level",
       "context_mode",
     ]);
@@ -1230,6 +1231,9 @@ function validateAgents(agents: Record<string, Record<string, unknown>>): void {
       (typeof reasoningEffort !== "string" || !REASONING_EFFORTS.has(reasoningEffort))
     ) {
       throw new Error(`agents.${agentId}.reasoning_effort must be one of: ${[...REASONING_EFFORTS].join(", ")}`);
+    }
+    if (agent.disabled !== undefined && typeof agent.disabled !== "boolean") {
+      throw new Error(`agents.${agentId}.disabled must be a boolean`);
     }
     if (agent.context_level !== undefined && !ContextLevelSchema.safeParse(agent.context_level).success) {
       throw new Error(`agents.${agentId}.context_level must be one of: full, skills, lean`);
@@ -1241,11 +1245,11 @@ function validateAgents(agents: Record<string, Record<string, unknown>>): void {
   }
 }
 
-/** Reads the pre-2.1.4 Agent fields once and drops them before validation. */
+/** Reads the pre-2.1.4 lean_context field once and drops it before validation; legacy disabled keeps its safety meaning. */
 function normalizeAgentCompatibility(agents: Record<string, Record<string, unknown>>): void {
   for (const [agentId, agent] of Object.entries(agents)) {
     const legacyLean = agent.lean_context;
-    const { lean_context: _leanContext, disabled: _disabled, ...normalized } = agent;
+    const { lean_context: _leanContext, ...normalized } = agent;
     if (normalized.context_level === undefined) {
       if (legacyLean !== undefined && typeof legacyLean !== "boolean") {
         throw new Error(`agents.${agentId}.lean_context must be a boolean`);
@@ -1413,6 +1417,9 @@ function validateConfiguredAgentList(input: {
     const agent = config.agents[agentId];
     if (!agent) {
       throw new Error(`${label} references unknown agent: ${agentId}`);
+    }
+    if (agent.disabled === true) {
+      throw new Error(`${label} references disabled agent: ${agentId}`);
     }
   }
 }

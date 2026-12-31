@@ -160,7 +160,106 @@ export function summaryOnlyFailure(round: ReplyRound): MessageExecution | undefi
   return round.replies.some(reply => reply.senderParticipantId && reply.senderParticipantId !== coordinator) ? execution : undefined;
 }
 
-export function roundMembers(round: ReplyRound) {
+type TimelineAttempt = NonNullable<TimelineMessage["attempts"]>[number];
+type TimelineDelivery = NonNullable<TimelineMessage["deliveries"]>[number];
+export interface MemberAttemptFact {
+  message: TimelineMessage;
+  delivery?: TimelineDelivery;
+  attempt?: TimelineAttempt;
+  state: string;
+  failed: boolean;
+  seq?: number;
+  at?: number;
+  attemptIndex: number;
+  order: number;
+}
+
+const executionMessageIndexCache = new WeakMap<ReadonlyMap<string, TimelineMessage>, Map<string, TimelineMessage[]>>();
+
+/** One sorted message list per execution, shared by every round rendered from the same message map. */
+export function executionMessageIndex(messages: ReadonlyMap<string, TimelineMessage>): ReadonlyMap<string, TimelineMessage[]> {
+  const cached = executionMessageIndexCache.get(messages);
+  if (cached) return cached;
+  const index = new Map<string, TimelineMessage[]>();
+  for (const message of messages.values()) {
+    if (!message.executionId) continue;
+    const list = index.get(message.executionId) ?? [];
+    list.push(message);
+    index.set(message.executionId, list);
+  }
+  for (const list of index.values()) list.sort((left, right) => (left.sequence ?? 0) - (right.sequence ?? 0));
+  executionMessageIndexCache.set(messages, index);
+  return index;
+}
+
+function timestampMs(value: string | null | undefined): number | undefined {
+  if (!value) return undefined;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function compareAttemptFacts(left: MemberAttemptFact, right: MemberAttemptFact): number {
+  if (left.seq !== undefined && right.seq !== undefined) {
+    if (left.seq !== right.seq) return left.seq - right.seq;
+  } else if (left.at !== undefined && right.at !== undefined && left.at !== right.at) {
+    return left.at - right.at;
+  }
+  if (left.at !== undefined && right.at !== undefined && left.at !== right.at) return left.at - right.at;
+  if (left.attemptIndex !== right.attemptIndex) return left.attemptIndex - right.attemptIndex;
+  return left.order - right.order;
+}
+
+/** The latest turn/attempt record per participant in this round, including turns superseded by a retry. */
+export function roundMemberAttempts(
+  round: ReplyRound,
+  messages: ReadonlyMap<string, TimelineMessage>,
+): Map<string, MemberAttemptFact> {
+  const result = new Map<string, MemberAttemptFact>();
+  const index = executionMessageIndex(messages);
+  const roundMessages = round.executions
+    .flatMap(execution => index.get(execution.id) ?? [])
+    .sort((left, right) => (left.sequence ?? 0) - (right.sequence ?? 0));
+  let order = 0;
+  for (const message of roundMessages) {
+    const deliveries = message.deliveries ?? [];
+    const covered = new Set(deliveries.map(delivery => delivery.turnId));
+    const attempts = message.attempts ?? [];
+    const record = (participantId: string, delivery: TimelineDelivery | undefined, attempt: TimelineAttempt | undefined, attemptIndex: number) => {
+      const state = attempt?.state ?? delivery?.state ?? "unknown";
+      const failed = state === "failed" || delivery?.state === "failed";
+      const fact: MemberAttemptFact = {
+        message, delivery, attempt, state, failed,
+        ...(typeof message.sequence === "number" ? { seq: message.sequence } : {}),
+        ...(timestampMs(attempt?.endedAt) ?? timestampMs(attempt?.startedAt) ?? timestampMs(message.createdAt)) !== undefined
+          ? { at: timestampMs(attempt?.endedAt) ?? timestampMs(attempt?.startedAt) ?? timestampMs(message.createdAt) }
+          : {},
+        attemptIndex,
+        order: order++,
+      };
+      const previous = result.get(participantId);
+      if (!previous || compareAttemptFacts(previous, fact) <= 0) result.set(participantId, fact);
+    };
+    for (const delivery of deliveries) {
+      if (!delivery.participantId) continue;
+      const attemptIndex = attempts.findIndex(item => item.id === delivery.turnId);
+      record(delivery.participantId, delivery, attemptIndex >= 0 ? attempts[attemptIndex] : undefined, Math.max(0, attemptIndex));
+    }
+    const recipients = [...new Set([...(message.effectiveParticipantIds ?? []), ...(message.addressedParticipantIds ?? [])])];
+    if (recipients.length === 1) {
+      for (const [attemptIndex, attempt] of attempts.entries()) {
+        if (attempt.state !== "failed" || covered.has(attempt.id)) continue;
+        record(recipients[0], undefined, attempt, attemptIndex);
+      }
+    }
+  }
+  return result;
+}
+
+export function roundMembers(
+  round: ReplyRound,
+  messages?: ReadonlyMap<string, TimelineMessage>,
+  memberAttempts?: ReadonlyMap<string, MemberAttemptFact>,
+) {
   const root = round.root;
   const coordinated = root?.routing?.mode === "coordinated";
   const coordinator = root?.routing?.mode === "coordinated" ? root.routing.coordinatorParticipantId : undefined;
@@ -182,6 +281,18 @@ export function roundMembers(round: ReplyRound) {
   }
   const replied = new Set<string>();
   for (const m of round.replies) if (m.senderParticipantId) { ids.add(m.senderParticipantId); replied.add(m.senderParticipantId); }
+  if (messages) {
+    const attemptsByMember = memberAttempts ?? roundMemberAttempts(round, messages);
+    for (const [participantId, fact] of attemptsByMember) {
+      if (replied.has(participantId)) { failed.delete(participantId); continue; }
+      if (fact.failed) {
+        ids.add(participantId);
+        failed.add(participantId);
+      } else {
+        failed.delete(participantId);
+      }
+    }
+  }
   if (coordinated && root) {
     const live = ["queued", "running"].includes(root.status)
       || round.executions.some(execution => execution.state === "active" || execution.state === "waiting");

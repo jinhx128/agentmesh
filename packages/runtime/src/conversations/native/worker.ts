@@ -159,7 +159,7 @@ async function ensureCodexGoalCleared(threadId: string, failureCode: string) {
   };
   const codexItemFingerprints = async (turnIds: string[]) => {
     const result = new Map<string, string>();
-    for (const turnId of turnIds) {
+    const fingerprint = async (turnId: string) => {
       const entries: RecordValue[] = [], cursors = new Set<string>(), seen = new Set<string>();
       let cursor: string | undefined;
       for (let page = 0; page < 100; page++) {
@@ -197,7 +197,18 @@ async function ensureCodexGoalCleared(threadId: string, failureCode: string) {
       }
       const canonical = entries.map(entry => ({ id: String((entry.item as RecordValue).id), item: entry.item }));
       result.set(turnId, createHash("sha256").update(JSON.stringify(canonical)).digest("hex"));
-    }
+    };
+    const queue = [...turnIds];
+    let failed = false;
+    const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+      while (queue.length && !failed) {
+        try { await fingerprint(queue.shift()!); }
+        catch (error) { failed = true; throw error; }
+      }
+    });
+    const outcomes = await Promise.allSettled(workers);
+    const rejection = outcomes.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
+    if (rejection) throw rejection.reason;
     return result;
   };
   const closed = new Promise<void>(resolve => child.once("close", () => {

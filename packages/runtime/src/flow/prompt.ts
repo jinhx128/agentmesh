@@ -30,6 +30,7 @@ import {
   stageNodeForId,
   stageNodes,
 } from "./state.js";
+import { buildAttachmentsPromptReference } from "../attachments.js";
 
 const PRIOR_ARTIFACT_CONTENT_MAX_BYTES = 6_000;
 const PRIOR_RAW_REVIEW_OUTPUT_MAX_BYTES = 2_500;
@@ -70,7 +71,7 @@ export function buildStagePrompt(
   const request = readOptional(path.join(runDir, "request.md"));
   const assignment = readOptional(path.join(runDir, "assignment.toml"));
   const context = readOptional(path.join(runDir, "context.md"));
-  const attachments = readOptional(path.join(runDir, "attachments.md"));
+  const attachments = status.attachments ?? [];
   const releaseSummary = readOptional(path.join(runDir, "release-summary.md"));
   const sections = [
     "# AgentMesh Dispatch",
@@ -97,8 +98,8 @@ export function buildStagePrompt(
       "",
     );
   }
-  if (attachments.trim()) {
-    sections.push(attachments.trimEnd(), "");
+  if (attachments.length) {
+    sections.push(buildAttachmentsPromptReference(attachments, runDir, cwd), "");
   }
   sections.push(...orderedPriorEvidenceSections(runDir, status, node.id));
   if (node.type === "decide") {

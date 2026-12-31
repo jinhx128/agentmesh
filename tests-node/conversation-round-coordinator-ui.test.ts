@@ -36,7 +36,12 @@ for (const source of ["first_selected", "explicit"] as const) test(`the ${source
     assert.doesNotMatch(html, /主 Agent|aria-label="A[^"]*"/);
     assert.match(html, /B 的最终结论/);
     assert.match(html, /本轮由 B 协调。/);
-    assert.match(html, /让 B 重试/);
+    assert.match(html, /title="由本轮协调者 B [^"]*"/);
+    assert.match(html, /execution-retry-action[\s\S]*?>重试<\/span>/);
+    const retryAt = html.indexOf('class="message-execution-retry"');
+    assert.ok(retryAt > html.indexOf("B 的最终结论"), "the exception row renders below the reply content");
+    assert.match(html.slice(retryAt), /class="execution-action-state"[\s\S]*?<span>[^<]+<\/span>[\s\S]*?execution-retry-action[\s\S]*?>重试<\/span>/, "reason precedes its retry button");
+    assert.doesNotMatch(html.slice(html.indexOf('class="message-execution-actions"'), html.indexOf('class="execution-detail-body')), /execution-retry-action|>重试<\/span>/, "retry no longer shares the details toggle row");
   }
 });
 
@@ -45,7 +50,8 @@ test("a round whose coordinator failed before delegating still offers coordinato
   const root: TimelineMessage = { ...peerRoot(), id: "failed-root", status: "failed", attempts: [{ id: "t", epoch: 1, state: "failed", code: "PROVIDER_FAILED", cliError: "401 Unauthorized", unspawned: false, startedAt: at, endedAt: at }], deliveries: [{ participantId: "b", turnId: "t", state: "failed", outputMessageId: null }] };
   const failed = { id: "ef", rootMessageId: root.id, ownerParticipantId: "b", state: "failed", delegations: [], budget: testExecutionBudget(1, 8, 42510, 1800000), nonParticipation: [] } as unknown as MessageExecution;
   const html = display([root], { executions: [failed], history: [root] });
-  assert.match(html, /让 B 重试/);
+  assert.match(html, /title="由本轮协调者 B [^"]*"/);
+  assert.match(html, /execution-retry-action[\s\S]*?>重试<\/span>/);
   assert.doesNotMatch(html, /重试这条消息/);
 });
 
@@ -64,7 +70,7 @@ test("a retried failed round hides the failed attempt and generated retry reques
   const html = display([root, retry], { executions: [failed, current], history: [root, retry] });
   assert.match(html, /恰斯卡还有其他选择吗？/);
   assert.doesNotMatch(html, /请重试上一条请求/);
-  assert.doesNotMatch(html, /401 Unauthorized|旧版本|让 B 重试|已交给/);
+  assert.doesNotMatch(html, /401 Unauthorized|旧版本|execution-retry-action|已交给/);
   assert.match(html, /协调中/);
 });
 
@@ -84,14 +90,15 @@ test("a retry that failed before creating an execution keeps its failure reason 
   assert.match(html, /恰斯卡还有其他选择吗？/);
   assert.match(html, /请重试第 1 条请求/);
   assert.match(html, /请求在启动前校验失败/);
-  assert.match(html, /重试这条消息/);
+  assert.match(html, /title="重试这条消息"[\s\S]*?>重试<\/span>/);
 });
 
 test("v1 retains its frozen primary badge and explicit primary retry", () => {
   const root = { ...peerRoot(), routing: { version: 1, mode: "coordinated", primaryRevision: 1, coordinatorParticipantId: "b" } } as TimelineMessage;
   const html = display([root, answer], { executions: [execution], primaryParticipantId: "c" });
   assert.match(html, /aria-label="B · 主 Agent"/);
-  assert.match(html, /让主 Agent 重试/);
+  assert.match(html, /title="由当前主 Agent [^"]*"/);
+  assert.match(html, /execution-retry-action[\s\S]*?>重试<\/span>/);
   assert.doesNotMatch(html, /C · 主 Agent|本轮协调者/);
 });
 
@@ -111,8 +118,9 @@ test("a v2 primary-led round identifies both historical roles and retries its or
   const root = { ...peerRoot(), routing: { version: 2, mode: "coordinated", primaryRevision: 1, coordinatorParticipantId: "b", coordinatorSource: "primary" } } as TimelineMessage;
   const html = display([root, answer], { executions: [execution], primaryParticipantId: "c" });
   assert.match(html, /aria-label="B · 主 Agent · 本轮协调者"/);
-  assert.match(html, /让 B 重试/);
-  assert.doesNotMatch(html, /让主 Agent 重试|C · 主 Agent/);
+  assert.match(html, /title="由本轮协调者 B [^"]*"/);
+  assert.match(html, /execution-retry-action[\s\S]*?>重试<\/span>/);
+  assert.doesNotMatch(html, /由当前主 Agent|C · 主 Agent/);
 });
 
 test("unfolded replies show the peer's round role in the header, and cannot retry a departed coordinator", async () => {
@@ -121,7 +129,7 @@ test("unfolded replies show the peer's round role in the header, and cannot retr
   try {
     const html = display([peerRoot(), answer], { executions: [execution], primaryParticipantId: "c", participants: members.map(p => ({ ...p, enabled: p.id !== "b" })) });
     assert.match(html, /class="timeline-message-role">本轮协调者</);
-    assert.match(html, /<button(?=[^>]* disabled="")(?=[^>]*title="本轮协调者已退出)[^>]*>[^]*?让 B 重试/);
+    assert.match(html, /<button(?=[^>]* disabled="")(?=[^>]*title="本轮协调者已退出)[^>]*execution-retry-action[^>]*>[^]*?>重试<\/span>/);
     assert.doesNotMatch(html, /主 Agent|role="tab"/);
   } finally {
     await loadStudioGeneralSettings(client(true));
@@ -176,8 +184,8 @@ test("a round whose closing summary failed offers retry and says finished findin
   const run = { id: "e", rootMessageId: "root", ownerParticipantId: "b", closingMessageId: "close", state: "failed", delegations: [{ id: "d", ownerParticipantId: "c", state: "done", resultMessageId: "child", dispatchMessageId: "disp" }], budget: testExecutionBudget(4, 8, 0, 1800000) } as MessageExecution;
   const receipts = new Map<string, any>([["close", { messageId: "close", code: "PROVIDER_RESPONSE_INVALID", reason: "回复格式有误", attempts: closing.attempts, canRetry: false, nextAction: "inspect_evidence" }]]);
   const html = display([root, closing], { executions: [run], history: [root, finding, closing], receipts });
-  assert.match(html, /让 B 重试/);
-  assert.match(html, /重新生成最终汇总/);
+  assert.match(html, /title="由本轮协调者 B 沿用已有成员结果，重新生成最终汇总"/);
+  assert.match(html, /execution-action-state[\s\S]*?未生成最终汇总 · 协调者回复格式有误[\s\S]*?execution-retry-action[\s\S]*?>重试<\/span>/);
 });
 
 test("a refused member reply shows what was withheld and its draft in the failure details", () => {
@@ -212,7 +220,24 @@ test("a failed coordinator disposition outranks the member failure in headline, 
   const html = display([root], { executions: [run], history: [root, memberDispatch, disposition], receipts });
   assert.match(html, /未生成最终汇总 · 协调者处置回复格式有误/);
   assert.doesNotMatch(html, /· 成员回复格式有误/);
-  assert.match(html, /重试协调者处置/);
-  assert.match(html, /重新处置失败步骤并生成最终汇总/);
+  assert.match(html, /class="execution-action-state"[\s\S]*?未生成最终汇总 · 协调者处置回复格式有误[\s\S]*?execution-retry-action[\s\S]*?>重试<\/span>/);
+  assert.match(html, /title="由本轮协调者 B 重新处置失败步骤并生成最终汇总，沿用已完成的成员结果"/);
+  assert.doesNotMatch(html, /重试协调者处置/);
   assert.match(html, /回复中的操作指令（actions）格式不符合要求/);
+});
+
+test("cancelled, manually closed and paused rounds use the same bottom action row", () => {
+  const root = { ...peerRoot(), id: "cancel-root", text: "cancel", status: "cancelled" } as TimelineMessage;
+  const reply = { ...answer, id: "cancelled-reply", text: "取消前的回复", executionId: "ec", addressedParticipantIds: ["b"] } as TimelineMessage;
+  const cancelled = { id: "ec", rootMessageId: "cancel-root", ownerParticipantId: "b", state: "cancelled", delegations: [], budget: testExecutionBudget(1, 8, 0), nonParticipation: [] } as unknown as MessageExecution;
+  const cancelledHtml = display([root, reply], { executions: [cancelled], history: [root, reply] });
+  assert.match(cancelledHtml, /class="execution-action-row"[\s\S]*?class="execution-action-state"[\s\S]*?<span>B · 已取消<\/span>/);
+  assert.doesNotMatch(cancelledHtml, /execution-retry-action/);
+  const closed = { ...cancelled, id: "em", manualClose: { requestId: "closed", closedAt: new Date().toISOString(), resultUnverified: true, turnProofs: [] } } as unknown as MessageExecution;
+  const closedReply = { ...reply, executionId: "em" } as TimelineMessage;
+  const closedHtml = display([root, closedReply], { executions: [closed], history: [root, closedReply] });
+  assert.match(closedHtml, /class="execution-action-row"[\s\S]*?<span>B · 已结束 · 结果未核实<\/span>/);
+  const paused = { ...cancelled, id: "ep", state: "paused" } as unknown as MessageExecution;
+  const pausedHtml = display([root], { executions: [paused], history: [root] });
+  assert.match(pausedHtml, /class="execution-action-row"[\s\S]*?<span>会话已暂停<\/span>/);
 });

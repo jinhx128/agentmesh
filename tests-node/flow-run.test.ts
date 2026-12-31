@@ -706,6 +706,13 @@ test("flow run scenarios", groupedScenarios([
       'capabilities = ["decide"]',
       "stdin = true",
       "",
+      "[capability_profiles.\"reviewer.security\"]",
+      'stage = "review"',
+      "min_count = 1",
+      "",
+      "[capability_profile_preferences.\"reviewer.security\"]",
+      'agents = ["security_reviewer"]',
+      "",
       "[review_policy.w-67ef1b1f]",
       'required_review_profiles = ["reviewer.security"]',
       "",
@@ -734,12 +741,12 @@ test("flow run scenarios", groupedScenarios([
 
   const runDir = path.join(workspace, ".agentmesh", "runs", "policy-review-flow");
   const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
-  assert.deepEqual(status.stage_assignments.review, ["decider", "security_reviewer"]);
+  assert.deepEqual(status.stage_assignments.review, ["security_reviewer"]);
   assert.deepEqual(status.resolved_review_release_policy.required_review_profiles, [
     "reviewer.security",
   ]);
   assert.deepEqual(status.resolved_review_release_policy.resolved_reviewers, [
-    { profile: "reviewer.security", agent_ids: ["decider", "security_reviewer"] },
+    { profile: "reviewer.security", agent_ids: ["security_reviewer"] },
   ]);
   assert.deepEqual(status.resolved_review_release_policy.required_evidence, [
     "tests",
@@ -909,7 +916,7 @@ test("flow run scenarios", groupedScenarios([
   const status = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "profile-universal-flow", "status.json"), "utf-8"));
   assert.deepEqual(status.stage_assignments.review, ["decider"]);
 }],
-  ["an undeclared review profile uses every enabled configured agent", async () => {
+  ["an undeclared review profile fails fast instead of widening to every configured agent", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
   const config = writeConfig(
@@ -944,9 +951,102 @@ test("flow run scenarios", groupedScenarios([
     "missing-policy-review-flow",
   ]);
 
-  assert.equal(run.status, 0, run.stderr);
-  const status = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", "missing-policy-review-flow", "status.json"), "utf-8"));
-  assert.deepEqual(status.stage_assignments.review, ["decider"]);
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /review_policy requires undeclared capability profile: reviewer\.security/);
+  assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "missing-policy-review-flow")), false);
+}],
+  ["a legacy disabled agent cannot satisfy a review profile", async () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const config = writeConfig(
+    workspace,
+    [
+      "[agents.disabled_reviewer]",
+      'label = "Disabled Reviewer"',
+      'adapter = "command"',
+      `command = "${process.execPath}"`,
+      "args = []",
+      "disabled = true",
+      "stdin = true",
+      "",
+      "[capability_profiles.\"reviewer.security\"]",
+      'stage = "review"',
+      "min_count = 1",
+      "",
+      "[capability_profile_preferences.\"reviewer.security\"]",
+      'agents = ["disabled_reviewer"]',
+      "",
+      "[review_policy.w-67ef1b1f]",
+      'required_review_profiles = ["reviewer.security"]',
+      "",
+    ].join("\n"),
+  );
+
+  const run = await captureSideRuntimeCli(workspace, [
+    "--config",
+    config,
+    "flow",
+    "run",
+    "--workflow",
+    "w-67ef1b1f",
+    "--decide",
+    "current",
+    "--task",
+    "release with disabled reviewer",
+    "--run-id",
+    "disabled-reviewer-flow",
+  ]);
+
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /capability_profile_preferences\.reviewer\.security references disabled agent: disabled_reviewer/);
+  assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "disabled-reviewer-flow")), false);
+}],
+  ["a legacy disabled agent cannot be assigned or used as fallback", async () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const config = writeConfig(
+    workspace,
+    [
+      "[agents.disabled_worker]",
+      'adapter = "command"',
+      `command = "${process.execPath}"`,
+      "args = []",
+      "stdin = true",
+      "disabled = true",
+      "",
+    ].join("\n"),
+  );
+
+  const run = await captureSideRuntimeCli(workspace, [
+    "--config",
+    config,
+    "flow",
+    "run",
+    "--workflow",
+    "w-9d94d0db",
+    "--review",
+    "disabled_worker",
+    "--decide",
+    "current",
+    "--task",
+    "review with disabled worker",
+    "--run-id",
+    "disabled-assignment-flow",
+  ]);
+  assert.equal(run.status, 2);
+  assert.match(run.stderr, /stage_assignments\.review references disabled agent: disabled_worker/);
+  assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "disabled-assignment-flow")), false);
+
+  await assert.rejects(createFlowRun({
+    plan: null, execute: null, review: [], decide: null,
+    stages: ["review"], stageAssignments: { review: ["reviewer"] },
+    task: "fallback to disabled worker", runId: "disabled-fallback-flow",
+    workflow: "w-9d94d0db",
+    workflowFallback: { agents: ["disabled_worker"], stage_types: {} },
+    configuredAgentIds: new Set(["reviewer", "disabled_worker"]),
+    disabledAgentIds: new Set(["disabled_worker"]),
+  }, workspace), /stage_fallbacks\.review\.agents references disabled agent: disabled_worker/);
+  assert.equal(existsSync(path.join(workspace, ".agentmesh", "runs", "disabled-fallback-flow")), false);
 }],
   ["workflow run records resolved execution policy and config provenance", async () => {
   const workspace = makeWorkspace();

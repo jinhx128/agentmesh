@@ -288,6 +288,11 @@ test("flow dispatch scenarios", groupedScenarios([
   assert.equal(JSON.parse(readFileSync(path.join(systemRun, "status.json"), "utf-8")).stage_attempts.review[0].session_mode, "fresh");
   assert.equal(readFileSync(`${reviewer}.resume-marker`, "utf-8"), "resume\n");
   assert.doesNotMatch(generatedRunText(systemRun), /session-test-123/);
+  const userConfig = path.join(workspace, ".home", ".config", "agentmesh", "config.toml");
+  writeFileSync(userConfig, `${readFileSync(userConfig, "utf-8")}context_level = "lean"\n`);
+  const contextRun = await run("correction-context-level");
+  assert.equal(JSON.parse(readFileSync(path.join(contextRun, "status.json"), "utf-8")).stage_attempts.review[0].session_mode, "fresh");
+  assert.equal(readFileSync(`${reviewer}.resume-marker`, "utf-8"), "resume\n", "a context-level change never resumes the prior session");
 }],
   ["expired continuous reviewer resume recovers once before the existing lane can succeed", async () => {
   const workspace = makeWorkspace();
@@ -2087,11 +2092,13 @@ test("flow dispatch scenarios", groupedScenarios([
   assert.equal(status.stage_summary_warnings?.review, undefined);
   assert.equal(status.stage_results.review.source, "stage");
   assert.equal(status.stage_results.review.node_id, "review");
-  assert.equal(status.stage_results.review.agent_id, "reviewer_a");
+  assert.equal(status.stage_results.review.agent_id, undefined);
   assert.equal(status.stage_results.review.source_ref, "outputs/review/stage-summary.md");
-  assert.equal(status.stage_results.review.outcome, "stage-summary 无阻塞问题");
-  assert.match(readFileSync(path.join(runDir, "prompts", "review", "stage-summary.md"), "utf-8"), /## Fanout Outputs[\s\S]*reviewer_a output[\s\S]*reviewer_b output/);
-  assert.match(readFileSync(path.join(runDir, "prompts", "review", "stage-summary.md"), "utf-8"), /Synthesize one concise stage-level result/);
+  assert.equal(status.stage_results.review.outcome, "reviewer_a: reviewer_a 无阻塞问题；reviewer_b: reviewer_b 无阻塞问题");
+  assert.equal(status.stage_results.review.process, "reviewer_a: 核对 diff；reviewer_b: 核对 diff");
+  assert.equal(existsSync(path.join(runDir, "prompts", "review", "stage-summary.md")), false);
+  assert.equal(status.stage_attempts.review.some((attempt: any) => attempt.lane_id === "review:stage-summary"), false);
+  assert.match(readFileSync(path.join(runDir, "outputs", "review", "stage-summary.md"), "utf-8"), /# Stage Summary[\s\S]*reviewer_a 无阻塞问题/);
   const prompt = readFileSync(path.join(runDir, "prompts", "review", "reviewer_a.md"), "utf-8");
   assert.match(prompt, /## Stage Summary Contract/);
   assert.match(prompt, /reviews\/reviewer_a\.md/);
@@ -2117,7 +2124,7 @@ test("flow dispatch scenarios", groupedScenarios([
       "  echo 'stage summary boom' >&2",
       "  exit 9",
       "fi",
-      "printf '# Review\\n\\n%s output.\\n\\n```agentmesh-stage-summary\\n{\"task\":\"审查产物\",\"outcome\":\"%s 无阻塞问题\",\"process\":\"核对 diff\"}\\n```\\n' \"$agent_name\" \"$agent_name\" > \"$output_file\"",
+      "printf '# Review\\n\\n%s output without a structured summary.\\n' \"$agent_name\" > \"$output_file\"",
       "",
     ].join("\n"),
   );
@@ -2156,7 +2163,7 @@ test("flow dispatch scenarios", groupedScenarios([
   const status = JSON.parse(readFileSync(path.join(workspace, ".agentmesh", "runs", runId, "status.json"), "utf-8"));
   assert.equal(status.stage_status.review, "completed");
   assert.equal(status.stage_summaries.review.length, 2);
-  assert.deepEqual(status.stage_summaries.review.map((summary: Record<string, unknown>) => summary.origin), ["producer", "producer"]);
+  assert.deepEqual(status.stage_summaries.review.map((summary: Record<string, unknown>) => summary.origin), ["runtime", "runtime"]);
   assert.match(status.stage_summary_warnings.review, /stage summary failed for agent 'reviewer_a' with exit code 9/);
   assert.equal(status.stage_results.review.origin, "runtime");
   assert.equal(status.stage_results.review.status, "completed");
@@ -2284,9 +2291,9 @@ test("flow dispatch scenarios", groupedScenarios([
   assert.deepEqual(after.stage_summaries.review.map((summary: Record<string, unknown>) => summary.attempt), [1, 2]);
   assert.equal(after.stage_results.review.origin, "aggregator");
   assert.equal(after.stage_results.review.status, "completed");
-  assert.equal(after.stage_results.review.lane_id, "review:stage-summary");
-  assert.equal(after.stage_results.review.attempt, 2);
-  assert.equal(after.stage_results.review.outcome, "stage-summary 无阻塞问题");
+  assert.equal(after.stage_results.review.lane_id, undefined);
+  assert.equal(after.stage_results.review.attempt, undefined);
+  assert.equal(after.stage_results.review.outcome, "reviewer_a: reviewer_a 无阻塞问题；reviewer_b: reviewer_b 无阻塞问题");
   assert.equal(after.stage_summary_warnings?.review, undefined);
 }],
   ["verify fanout stores one stage summary per verifier lane", async () => {
@@ -2373,9 +2380,9 @@ test("flow dispatch scenarios", groupedScenarios([
     ],
   );
   assert.equal(status.stage_summary_warnings?.verify, undefined);
-  assert.equal(status.stage_results.verify.agent_id, "verifier_a");
+  assert.equal(status.stage_results.verify.agent_id, undefined);
   assert.equal(status.stage_results.verify.source_ref, "outputs/verify/stage-summary.md");
-  assert.equal(status.stage_results.verify.outcome, "stage-summary 通过");
+  assert.equal(status.stage_results.verify.outcome, "verifier_a: verifier_a 通过；verifier_b: verifier_b 通过");
   const prompt = readFileSync(path.join(runDir, "prompts", "verify", "verifier_a.md"), "utf-8");
   assert.match(prompt, /## Stage Summary Contract/);
   assert.match(prompt, /outputs\/verify\/verifier_a\.md/);
@@ -4416,5 +4423,74 @@ test("flow dispatch scenarios", groupedScenarios([
   assert.equal(status.stage_summaries.plan[0].process.length, 200);
   assert.ok(status.stage_summaries.plan[0].process.endsWith("…"));
   assert.equal(status.stage_summary_warnings, undefined);
+}],
+  ["review stage summary follows the dispatch timeout policy without an explicit timeout flag", async () => {
+  const workspace = makeWorkspace();
+  test.after(() => rmSync(workspace, { recursive: true, force: true }));
+  const reviewer = path.join(workspace, "timeout-summary-reviewer.sh");
+  writeExecutable(
+    reviewer,
+    [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      "output_file=''",
+      "while [[ $# -gt 0 ]]; do",
+      "  case \"$1\" in",
+      "    --output-file) output_file=\"$2\"; shift 2 ;;",
+      "    *) shift ;;",
+      "  esac",
+      "done",
+      "agent_name=$(basename \"$output_file\" .md)",
+      "if [[ \"$agent_name\" == \"stage-summary\" ]]; then",
+      "  sleep 5",
+      "  exit 0",
+      "fi",
+      "printf '# Review\\n\\n%s output without a structured summary.\\n' \"$agent_name\" > \"$output_file\"",
+      "",
+    ].join("\n"),
+  );
+  const config = writeConfig(
+    workspace,
+    [
+      "[agents.reviewer_a]",
+      'adapter = "command"',
+      `command = "${reviewer}"`,
+      "args = []",
+      'prompt_file_arg = "--prompt-file"',
+      'output_file_arg = "--output-file"',
+      "",
+      "[agents.reviewer_b]",
+      'adapter = "command"',
+      `command = "${reviewer}"`,
+      "args = []",
+      'prompt_file_arg = "--prompt-file"',
+      'output_file_arg = "--output-file"',
+      "",
+      "[run_defaults]",
+      "adapter_timeout_secs = 1",
+      "",
+    ].join("\n"),
+  );
+  const run = await captureSideRuntimeCli(workspace, [
+    "--config", config,
+    "flow", "run",
+    "--plan", "current", "--execute", "current",
+    "--review", "reviewer_a", "--review", "reviewer_b",
+    "--decide", "current",
+    "--task", "summary timeout policy", "--run-id", "summary-timeout-flow",
+  ]);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal((await captureSideRuntimeCli(workspace, ["flow", "attach", "summary-timeout-flow", "--stage", "plan", "--text", "# Plan\n\nReady."])).status, 0);
+  assert.equal((await captureSideRuntimeCli(workspace, ["flow", "attach", "summary-timeout-flow", "--stage", "execute", "--text", "# Handoff\n\nReady."])).status, 0);
+  const dispatch = await captureSideRuntimeCli(workspace, [
+    "--config", config, "flow", "dispatch", "summary-timeout-flow", "--stage", "review",
+  ]);
+  assert.equal(dispatch.status, 0, dispatch.stderr);
+  const runDir = path.join(workspace, ".agentmesh", "runs", "summary-timeout-flow");
+  const status = JSON.parse(readFileSync(path.join(runDir, "status.json"), "utf-8"));
+  const summaryAttempt = status.stage_attempts.review.find((attempt: any) => attempt.lane_id === "review:stage-summary");
+  assert.equal(summaryAttempt?.status, "timed_out");
+  assert.equal(summaryAttempt?.timeout_seconds, 1);
+  assert.match(status.stage_summary_warnings?.review ?? "", /stage summary failed/);
 }],
 ]));

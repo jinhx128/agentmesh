@@ -203,6 +203,84 @@ test("conversation coordination ui scenarios", groupedScenarios([
   const partial = { ...empty, replies: [{ id: "reply-b", senderParticipantId: "b" }] } as any;
   assert.deepEqual(roundMembers(partial).ids, ["b"], "only a member with a loaded reply is selectable when the root is outside the page");
 }],
+  ["failed delegated members stay listed after a takeover even without a current reply", async () => {
+  const { roundMembers } = await import("../apps/studio-web/src/features/workspaces/reply-rounds.js");
+  const at = "2026-12-30T10:50:00.000Z";
+  const root: any = { id: "root", sequence: 1, status: "succeeded", text: "work",
+    addressedParticipantIds: ["a", "b", "c", "d"], routing: { version: 2, mode: "coordinated", coordinatorParticipantId: "a" } };
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "completed", resultMessageId: "ra", closingMessageId: "close",
+    delegations: [
+      { id: "b-step", ownerParticipantId: "b", state: "done", dispatchMessageId: "db", resultMessageId: "rb" },
+      { id: "c-step", ownerParticipantId: "c", state: "done", dispatchMessageId: "dc", resultMessageId: "rc" },
+      { id: "takeover", ownerParticipantId: "a", state: "done", takenOverBy: "a", dispatchMessageId: "dc-takeover", resultMessageId: "ra" },
+    ] };
+  const reply = (id: string, sender: string, sequence: number) => ({ id, sequence, senderParticipantId: sender, executionId: "x", text: id, status: "succeeded" }) as any;
+  const replies = [reply("ra", "a", 8), reply("rb", "b", 5), reply("rc", "c", 6)];
+  const lookup = new Map<string, any>([
+    ["root", root],
+    ["failed-d", { id: "failed-d", sequence: 4, internal: true, executionId: "x", delegationId: "takeover", addressedParticipantIds: ["d"], status: "failed",
+      deliveries: [{ participantId: "d", turnId: "td", state: "failed", outputMessageId: null }],
+      attempts: [{ id: "td", state: "failed", code: "PROVIDER_FAILED", startedAt: at, endedAt: at }] }],
+    ...replies.map(m => [m.id, m] as [string, any]),
+  ]);
+  const round: any = { id: "root", root, executions: [execution], replies };
+  assert.deepEqual(roundMembers(round).ids, ["a", "b", "c"]);
+  const members = roundMembers(round, lookup);
+  assert.deepEqual(members.ids, ["a", "b", "c", "d"], "a failed member stays visible after its step is taken over");
+  assert.equal(members.failed.has("d"), true);
+  const html = render(React.createElement(ConversationReplyRound, { round, member: (id: string) => id.toUpperCase(), renderMessage: (m: any) => React.createElement("p", { key: m.id }, m.text),
+    messages: lookup, folded: true, roles: { roundLead: "a" }, statuses: null, superseded: false }));
+  assert.match(html, /aria-label="D · 执行未完成"/);
+  assert.match(html, /class="reply-tab-failure" aria-hidden="true">!<\/span>/);
+}],
+  ["a failed member without a reply shows the same reply frame with failure details", () => {
+  const root: any = { id: "root", sequence: 1, status: "succeeded", text: "work", addressedParticipantIds: ["a", "b"], routing: { version: 2, mode: "coordinated", coordinatorParticipantId: "a" } };
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "completed",
+    delegations: [{ id: "b-step", ownerParticipantId: "b", state: "done", resultMessageId: "rb" },
+      { id: "takeover", ownerParticipantId: "a", state: "done", takenOverBy: "a", resultMessageId: "ra" }], budget: testExecutionBudget(2, 8, 5000) };
+  const lookup = new Map<string, any>([
+    ["root", root],
+    ["failed-a", { id: "failed-a", sequence: 2, internal: true, executionId: "x", addressedParticipantIds: ["a"], status: "failed",
+      deliveries: [{ participantId: "a", turnId: "ta", state: "failed", outputMessageId: null }],
+      attempts: [{ id: "ta", state: "failed", code: "PROVIDER_FAILED", cliError: "API Error: 400 模型不可用",
+        startedAt: "2026-12-30T10:00:00.000Z", endedAt: "2026-12-30T10:00:05.000Z",
+        tools: [{ kind: "web", title: "搜索一", status: "failed", detail: "API Error: 400 模型不可用" }, { kind: "web", title: "搜索二", status: "denied", detail: "用户拒绝联网搜索" }] }] }],
+    ["rb", { id: "rb", sequence: 3, senderParticipantId: "b", executionId: "x", text: "B 的回复", status: "succeeded" }],
+  ]);
+  const round: any = { id: "root", root, executions: [execution], replies: [lookup.get("rb")] };
+  const html = render(React.createElement(ConversationReplyRound, { round, member: () => "A", renderMessage: () => null,
+    messages: lookup, folded: true, roles: { roundLead: "a" }, statuses: null, superseded: false }));
+  assert.match(html, /<div class="timeline-message-text reply-placeholder is-failure">/);
+  assert.match(html, /class="reply-failure-title">该成员未完成本轮回复<\/p>/);
+  assert.match(html, /class="reply-failure-reason">CLI 报错：API Error: 400 模型不可用<\/p>/);
+  assert.match(html, /class="reply-failure-meta">耗时 5秒 · 调用工具 2 项（2 项失败）<\/p>/);
+  assert.match(html, /class="reply-failure-tools" aria-label="失败的工具调用"/);
+  assert.match(html, /class="reply-failure-tool-kind">联网<\/span><code class="reply-failure-tool-name" title="搜索一">搜索一<\/code>/);
+  assert.match(html, /class="reply-failure-tool-reason">API Error: 400 模型不可用<\/p>/);
+  assert.match(html, /class="reply-failure-tool-status">被拒绝<\/span>/);
+  assert.match(html, /class="reply-failure-tool-reason">用户拒绝联网搜索<\/p>/);
+  const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(css, /\.timeline-round > \.reply-tabs > \.mantine-Tabs-panel > \.message-execution-status\{margin-inline-start:0/,"member details align with the indented reply column");
+  assert.match(css, /\.reply-placeholder \{[^}]*width: fit-content[^}]*max-width: 100%[^}]*font-size: var\(--studio-fs-sm\)/,"failed reply uses the message frame");
+  assert.match(css, /\.reply-failure-title \{[^}]*font-weight: 600/);
+  assert.match(css, /\.reply-placeholder\.is-failure \.reply-failure-reason \{[^}]*color: var\(--studio-danger-7\)/,"the failure reason in the placeholder is red");
+  assert.match(css, /\.reply-failure-tools \{ display: flex; flex-direction: column; gap: 4px/);
+  assert.match(css, /\.reply-failure-tool-reason \{[^}]*white-space: pre-wrap/);
+}],
+  ["a paused status does not repeat a member failure already shown in the reply placeholder", () => {
+  const conversation: any = { ...value, state: "paused", transport: { ...value.transport, queue: { frozen: true, reason: "user" } } };
+  const execution: any = { id: "x", rootMessageId: "m", ownerParticipantId: "a", revision: 1, state: "paused", budget: testExecutionBudget(1, 8, 1000),
+    delegations: [{ id: "d", ownerParticipantId: "b", state: "failed", dispatchMessageId: "dm", dependsOn: [], resultMessageId: null }] };
+  const messages: any[] = [
+    { id: "m", sequence: 1, text: "request", addressedParticipantIds: ["a", "b"], status: "cancelled" },
+    { id: "dm", sequence: 2, addressedParticipantIds: ["b"], status: "failed",
+      deliveries: [{ participantId: "b", turnId: "tb", state: "failed" }],
+      attempts: [{ id: "tb", state: "failed", code: "PROVIDER_FAILED", cliError: "CLI 报错：启动失败" }] },
+  ];
+  const html = render(React.createElement(MessageExecutionStatus, { execution, conversation, messages: new Map(messages.map(m => [m.id, m])), onCommand: async () => {} }));
+  assert.match(html, /会话已暂停/);
+  assert.doesNotMatch(html, /成员报错|CLI 报错/);
+}],
   ["a delayed coordinator stays selected and queued, executing and summarizing stages use runtime evidence", async () => {
   const { roundPhase } = await import("../apps/studio-web/src/features/workspaces/reply-rounds.js");
   const root: any = { id: "root", text: "request", sequence: 1, addressedParticipantIds: ["b","c"], routing: { mode: "coordinated", coordinatorParticipantId: "a" }, status: "running", deliveries: [{participantId:"a",state:"running"}] };
@@ -256,15 +334,14 @@ test("conversation coordination ui scenarios", groupedScenarios([
     { id: "closing", sequence: 6, text: "summary", internal: true, executionId: "x", addressedParticipantIds: ["a"], primaryRevision: 0, status: "failed", attempts: [{ id: "t", state: "failed", code: "HISTORY_SCOPE_DENIED", unspawned: true, startedAt: null }] }];
   const conversation: any = { ...value, state: "active", executions: [execution], transport: { ...value.transport, messages } };
   const html = render(React.createElement(ConversationTimeline, { conversation, messages, onCommand: async () => {}, onEvidence() {}, onRecovery() {}, onAttachment() {} }));
-  assert.match(html, /class="timeline-system summary-only-failure"/);
-  assert.match(html, /class="timeline-system-trigger"[^>]*aria-label="查看详情：汇总未启动"[^>]*>[\s\S]*?class="timeline-system-icon"[\s\S]*?class="timeline-system-title">汇总未启动/);
-  assert.doesNotMatch(html, /summary-toggle-closed|summary-toggle-open|<details class="summary-only-failure"/);
-  assert.doesNotMatch(html, /成员 B 的完整结论|HISTORY_SCOPE_DENIED|汇总没有完成|未完成，请查看执行证据/, "closed popover renders only the compact system notice");
+  assert.match(html, /class="summary-failure-entry"/);
+  assert.match(html, /class="execution-action-row"[\s\S]*?class="execution-action-state"[\s\S]*?未生成最终汇总[\s\S]*?execution-retry-action[\s\S]*?>重试<\/span>/);
+  assert.match(html, /title="由本轮协调者 A 沿用已有成员结果，重新生成最终汇总"/);
+  assert.doesNotMatch(html, /成员 B 的完整结论|HISTORY_SCOPE_DENIED|汇总没有完成|未完成，请查看执行证据/, "collapsed summary failure shows only the action row");
   const source = readFileSync("apps/studio-web/src/features/workspaces/ConversationReplyRound.tsx", "utf8");
-  assert.match(html, /class="text-action summary-only-failure-expand"[^>]*aria-expanded="false"[^>]*>展开<\/button>/, "the expand action sits beside the system notice");
-  assert.match(source, /成员回复已保留，但汇总调用未启动/);
-  assert.doesNotMatch(source, /summary-only-failure-results|summaryResults\.map/, "the detail popover stays concise");
-  assert.match(source, /<\/Popover>[\s\S]*?summary-only-failure-expand[\s\S]*?summaryExpanded && <div className="summary-only-failure-expanded">\{body\}<\/div>/, "the expand action stays outside the popover and reveals full replies on demand");
+  assert.match(html, /class="text-action summary-only-failure-expand"[^>]*aria-expanded="false"[^>]*>展开成员回复<\/button>/, "member replies expand on demand below the action row");
+  assert.doesNotMatch(source, /Popover|summary-only-failure-results|summaryResults\.map/, "summary failure uses the shared action row");
+  assert.match(source, /summary-only-failure-controls[\s\S]*?summaryExpanded && <div className="summary-only-failure-expanded">\{body\}<\/div>/, "the expand control reveals full replies on demand");
   assert.match(source, /const displayDuration = summaryFailure \? undefined : duration/, "expanded summary replies omit the extra round duration");
 }],
   ["a running coordinated round shows selected members as pending avatars until assignments are known", () => {
@@ -361,4 +438,47 @@ test("conversation coordination ui scenarios", groupedScenarios([
   const html = render(React.createElement(MessageExecutionStatus, { execution, conversation: value, messages: new Map([["root", root as any]]), async onCommand() {} }));
   assert.match(html, /本轮参与 0 人/);
 }],
+  ["failed member state follows the newest attempt and ignores superseded failures", async () => {
+  const { roundMembers, roundMemberAttempts, executionMessageIndex } = await import("../apps/studio-web/src/features/workspaces/reply-rounds.js");
+  const root: any = { id: "root", sequence: 1, addressedParticipantIds: ["a", "b"], routing: { mode: "coordinated", coordinatorParticipantId: "a" }, status: "running" };
+  const replyB: any = { id: "rb", sequence: 3, senderParticipantId: "b", executionId: "x", text: "B 结果", status: "succeeded" };
+  const oldFail: any = { id: "old", sequence: 4, executionId: "x", addressedParticipantIds: ["a"],
+    deliveries: [{ participantId: "a", turnId: "t-old", state: "failed" }],
+    attempts: [{ id: "t-old", state: "failed", code: "PROVIDER_FAILED", cliError: "旧失败", startedAt: "2026-12-30T10:00:00.000Z", endedAt: "2026-12-30T10:00:05.000Z" }] };
+  const retryRunning: any = { id: "retry", sequence: 5, executionId: "x", addressedParticipantIds: ["a"],
+    deliveries: [{ participantId: "a", turnId: "t-new", state: "running" }],
+    attempts: [{ id: "t-new", state: "running", startedAt: "2026-12-30T10:01:00.000Z", endedAt: null }] };
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", state: "active", delegations: [{ id: "a-work", ownerParticipantId: "a", state: "running" }] };
+  const round: any = { id: "root", root, executions: [execution], replies: [replyB] };
+  const lookup = new Map<string, any>([["root", root], ["rb", replyB], ["old", oldFail], ["retry", retryRunning]]);
+  const attempts = roundMemberAttempts(round, lookup);
+  assert.equal(attempts.get("a")?.state, "running");
+  assert.equal(attempts.get("a")?.failed, false);
+  assert.equal(roundMembers(round, lookup).failed.has("a"), false, "a running retry clears the historical failure marker");
+  const renderRound = (messages: Map<string, any>) => render(React.createElement(ConversationReplyRound, { round, member: (id: string) => id.toUpperCase(), renderMessage: (m: any) => m.text,
+    messages, folded: true, roles: { roundLead: "a" }, statuses: null, superseded: false }));
+  const runningHtml = renderRound(lookup);
+  assert.doesNotMatch(runningHtml, /旧失败|该成员未完成本轮回复/);
+  const retryFailed: any = { ...retryRunning, id: "retry-failed", sequence: 6, deliveries: [{ participantId: "a", turnId: "t-fail-2", state: "failed" }],
+    attempts: [{ id: "t-fail-2", state: "failed", code: "PROVIDER_FAILED", cliError: "新失败", startedAt: "2026-12-30T10:02:00.000Z", endedAt: "2026-12-30T10:02:05.000Z" }] };
+  const failedHtml = renderRound(new Map([...lookup, ["retry-failed", retryFailed]]));
+  assert.match(failedHtml, /CLI 报错：新失败/);
+  assert.doesNotMatch(failedHtml, /旧失败/);
+  const retrySucceeded: any = { ...retryRunning, id: "retry-ok", sequence: 7, deliveries: [{ participantId: "a", turnId: "t-ok", state: "succeeded" }],
+    attempts: [{ id: "t-ok", state: "succeeded", startedAt: "2026-12-30T10:03:00.000Z", endedAt: "2026-12-30T10:03:05.000Z" }] };
+  const succeededLookup = new Map([...lookup, ["retry-ok", retrySucceeded]]);
+  assert.equal(roundMemberAttempts(round, succeededLookup).get("a")?.state, "succeeded");
+  assert.equal(roundMembers(round, succeededLookup).failed.has("a"), false);
+  assert.equal(executionMessageIndex(lookup), executionMessageIndex(lookup), "execution message index is shared per lookup map");
+}],
 ]));
+
+test("long recipient labels stay capped at 80% with ellipsis and merged results stay inside the reply bubble", () => {
+  const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(css, /\.timeline-message\.is-user \.timeline-message-role\{[^}]*max-width:80%[^}]*overflow:hidden[^}]*text-overflow:ellipsis/);
+  assert.doesNotMatch(css, /\.timeline-message\.is-user \.timeline-message-role::-webkit-scrollbar/);
+  assert.match(css, /\.message-execution-retry\{[^}]*justify-content:center/);
+  assert.match(css, /\.execution-action-row\{[^}]*align-items:center[^}]*justify-content:center[^}]*flex-wrap:wrap[^}]*text-align:center/,"exception rows use the centered compact layout");
+  assert.match(css, /\.execution-action-row \.mantine-Button-root\{[^}]*height:20px[^}]*background:var\(--studio-danger-0\)[^}]*color:var\(--studio-danger-7\)/,"retry controls match the compact red-tinted continue button");
+  assert.match(css, /\.round-results \{[^}]*border-top: 1px solid var\(--studio-n-2\)/);
+});

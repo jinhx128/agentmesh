@@ -13,7 +13,7 @@ export function ConversationQueueNotice({ conversation, reconnecting, showContin
   if (!blocked && !showContinue) return null;
   return <div className="conversation-connection-note is-paused" role="status">
     <MessageStatusIcon blocked={blocked}/>
-    <span>{blocked ? "有执行结果待核对，请查看投递证据。" : "当前页没有可恢复消息入口，可从这里继续会话。"}</span>
+    <span>{blocked ? "有执行结果待核对，请查看投递证据。" : "会话已暂停，可从这里继续。"}</span>
     {showContinue && !blocked && onContinue && <button type="button" className="text-action" disabled={continueBusy} onClick={() => void onContinue()}>继续</button>}
   </div>;
 }

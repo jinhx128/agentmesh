@@ -91,7 +91,9 @@ test("when the summary did not finish, the coordinator's column lists what each 
   assert.equal(unfinishedResults({ ...round, executions: [{ ...execution, state: "active" }] }, lookup), undefined, "nothing while the round still runs");
   const names: Record<string, string> = { g: "gpt", c: "claude", z: "glm" };
   const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationReplyRound, {
-    round, member: (id: string) => names[id], renderMessage: (m: any) => React.createElement("p", { key: m.id }, m.text), messages: lookup, folded: true, roles: { roundLead: "g" }, statuses: null, superseded: false })));
+    round, member: (id: string) => names[id], renderMessage: (m: any, _compact: boolean, _duration?: number, slots?: any) => React.createElement("div", { key: m.id, className: "reply" },
+      slots?.beforeContent, React.createElement("p", null, m.text), slots?.insideContent, slots?.afterContent), messages: lookup, folded: true, roles: { roundLead: "g" }, statuses: null, superseded: false })));
+  assert.match(html, /class="reply"><p>我先分一下工。<\/p><div class="round-results" role="note">/);
   assert.match(html, /汇总没有完成，下面是各成员已经交回的结果/);
   assert.match(html, />claude<\/button><span>「结论：第一梯队。 细节如下。」<\/span>/);
   assert.match(html, />glm<\/button><span>用了 1 分 53 秒，这一步分到的时间用完了，还没交回结果。/);
@@ -144,14 +146,30 @@ test("a running request's log is open by default and closes by itself once the r
   assert.doesNotMatch(render("succeeded"), /<ol class="round-activity-list"/);
 });
 
-test("a paused coordinator's opening progress stays in the detailed record",async()=>{
+test("a paused coordinator's opening progress stays visible and its time stays in the reply meta row",async()=>{
   const React=(await import("react")).default;const {renderToStaticMarkup}=await import("react-dom/server");const {MantineProvider}=await import("@mantine/core");
   const {ConversationReplyRound}=await import("../apps/studio-web/src/features/workspaces/ConversationReplyRound.js");
   const root:any={id:"root",sequence:1,status:"cancelled",addressedParticipantIds:["a","b"],routing:{mode:"coordinated",coordinatorParticipantId:"a"},deliveries:[{participantId:"a",turnId:"t",outputMessageId:null}]};
   const execution:any={id:"x",rootMessageId:"root",ownerParticipantId:"a",state:"paused",delegations:[{id:"d",ownerParticipantId:"b",state:"running"}]};
   const opening:any={id:"opening",sequence:2,text:"我先分工，再汇总。",senderParticipantId:"a",executionId:"x"};
-  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationReplyRound,{round:{id:"root",root,executions:[execution],replies:[opening]} as any,member:id=>id==="a"?"A":"B",renderMessage:(m:any)=>React.createElement("p",{key:m.id},m.text),messages:new Map([["root",root],["opening",opening]]),folded:true,roles:{roundLead:"a"},statuses:React.createElement("div",null,"A · 已暂停"),superseded:false})));
-  assert.doesNotMatch(html,/我先分工，再汇总/);assert.match(html,/A · 已暂停/);
+  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationReplyRound,{round:{id:"root",root,executions:[execution],replies:[opening]} as any,member:id=>id==="a"?"A":"B",renderMessage:(m:any,_compact:boolean,duration?:number,slots?:any)=>React.createElement("div",{key:m.id},slots?.beforeContent,React.createElement("p",null,m.text,duration===undefined?"":` timed ${duration}`),slots?.afterContent),messages:new Map([["root",root],["opening",opening]]),folded:true,roles:{roundLead:"a"},statuses:React.createElement("div",null,"A · 已暂停"),superseded:false,duration:125000})));
+  assert.match(html,/我先分工，再汇总。 timed 125000/);
+  assert.match(html,/A · 已暂停/);
+  assert.doesNotMatch(html,/reply-member-name[^]*?round-duration/,"paused round does not repeat time in the member header");
+});
+
+test("a paused round places its paused status below the visible content",async()=>{
+  const React=(await import("react")).default;const {renderToStaticMarkup}=await import("react-dom/server");const {MantineProvider}=await import("@mantine/core");
+  const {ConversationTimeline}=await import("../apps/studio-web/src/features/workspaces/ConversationTimeline.js");
+  const at=(s:number)=>new Date(Date.UTC(2026,11,31,2,0,s)).toISOString();
+  const root:any={id:"root",sequence:1,text:"再分析下",status:"cancelled",addressedParticipantIds:["a"],primaryRevision:0,createdAt:at(0),deliveries:[{participantId:"a",turnId:"t",state:"running"}]};
+  const reply:any={id:"opening",sequence:2,text:"结论先行：内容",senderParticipantId:"a",executionId:"x",status:"succeeded",createdAt:at(10),addressedParticipantIds:["a"]};
+  const execution:any={id:"x",rootMessageId:"root",ownerParticipantId:"a",revision:1,state:"paused",delegations:[],budget:{calls:1,maxCalls:8,elapsedMs:10000,maxDurationMs:30000,members:[]}};
+  const conversation:any={id:"c",workspaceId:"w",state:"paused",revision:2,primaryParticipantId:"a",participants:[{id:"a",name:"A",enabled:true}],executions:[execution],transport:{queue:{frozen:true,reason:"user"},messages:[root,reply],events:[]}};
+  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ConversationTimeline,{conversation,messages:[root,reply],onCommand:async()=>{},onEvidence(){},onRecovery(){},onAttachment(){}})));
+  const duration=html.indexOf("round-duration"),footer=html.indexOf("timeline-message-meta"),content=html.indexOf("结论先行"),paused=html.indexOf("会话已暂停");
+  assert.ok(duration>=0&&footer>=0&&footer<duration&&content<paused,"time sits in the reply meta row and the paused status stays below content");
+  assert.match(html,/execution-resume-action[\s\S]*?>继续<\/span>/,"expanded paused rounds keep the continue action");
 });
 
 test("a running call shows its start time and started tools before the attempt finishes", () => {
@@ -159,7 +177,7 @@ test("a running call shows its start time and started tools before the attempt f
   const root = message(1, { createdAt: at(1), deliveries: [{ participantId: "alpha", turnId: "a", state: "starting", outputMessageId: null }], attempts: [liveAttempt()] });
   const liveTools = [{ kind: "web" as const, title: "搜索A", startedAt: at(3) }, { kind: "read" as const, title: "文档B", startedAt: at(4) }];
   const running = roundActivity("m1", [], new Map([[root.id, root]]), [], [{ id: "a", toolStarts: liveTools }]).filter(e => e.id === "a:start");
-  assert.deepEqual(running.map(r => [r.at, r.participantId, r.action, r.timing, r.tools]), [[at(2), "alpha", "开始处理", "排队 00:00:01", [{ kind: "web", title: "搜索A" }, { kind: "read", title: "文档B" }]]]);
+  assert.deepEqual(running.map(r => [r.at, r.participantId, r.action, r.timing, r.tools]), [[at(2), "alpha", "开始处理", "排队 1秒", [{ kind: "web", title: "搜索A" }, { kind: "read", title: "文档B" }]]]);
   const prepared = roundActivity("m1", [], new Map([[root.id, root]]), [], [{ id: "a", waitingFor: "另一个成员" }]).filter(e => e.id === "a:start");
   assert.deepEqual(prepared.map(r => [r.at, r.participantId, r.action]), [[undefined, "alpha", "准备处理"]]);
   // Once the attempt settles, its final tool list replaces the live preview.

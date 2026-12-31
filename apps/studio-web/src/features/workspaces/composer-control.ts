@@ -12,9 +12,15 @@ export function composerControl(conversation: ConversationView) {
     // message; while paused that send receives one finite grant and does not wake old work.
     return unknown ? "reconcile" : "send";
   }
+  const blockedExecution = (message: NonNullable<ConversationView["transport"]>["messages"][number]) => {
+    const execution = conversation.executions?.find(item => item.id === message.executionId || item.rootMessageId === message.id
+      || item.closingMessageId === message.id || item.dispositionMessageId === message.id);
+    return !!execution && (execution.state === "waiting" || execution.state === "paused" || !!execution.manualClose);
+  };
   const running = conversation.executions?.some(execution => execution.state === "active" && !execution.manualClose)
     || conversation.primaryChange?.reasons.some(reason => reason.code === "MEMBER_RUNNING")
-    || conversation.transport?.messages.some(message => !message.supersededBy && (message.status === "queued" || message.status === "running" || message.intentStatus === "classifying"))
+    || conversation.transport?.messages.some(message => !message.supersededBy && !blockedExecution(message)
+      && (message.status === "queued" || message.status === "running" || message.intentStatus === "classifying"))
     || conversation.work?.some(work => work.goal.state === "active");
   return running ? "pause" : "send";
 }

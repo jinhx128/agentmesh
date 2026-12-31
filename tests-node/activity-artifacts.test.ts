@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, mkdirSync, realpathSync, rmSync, statSync, syml
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { readActivityArtifact } from "../packages/runtime/src/service/artifacts.js";
+import { readActivityArtifact, readActivityArtifactBase64 } from "../packages/runtime/src/service/artifacts.js";
 import { completeCallRecord, createCallRecord } from "../packages/runtime/src/calls/history.js";
 import { readStudioCall } from "../packages/app-server/src/calls-browser.js";
 import { writeFileAtomic } from "../packages/runtime/src/packet/io.js";
@@ -24,6 +24,27 @@ test("activity artifacts return a bounded preview by default and full stderr on 
     assert.equal(full.truncated, false);
     assert.equal(full.size, Buffer.byteLength(text));
     assert.equal(full.text, text);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("staged call attachments can be read as base64 previews without escaping the record directory", () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-activity-attachment-")));
+  try {
+    const dir = path.join(root, "calls", "call-1", "attachments");
+    mkdirSync(path.join(root, "calls"), { mode: 0o700 });
+    mkdirSync(path.join(root, "calls", "call-1"), { mode: 0o700 });
+    mkdirSync(dir, { mode: 0o700 });
+    const bytes = Buffer.from("RIFF....WEBP-image-bytes");
+    writeFileSync(path.join(dir, "7.webp"), bytes, { mode: 0o600 });
+    const preview = readActivityArtifactBase64(root, "call", "call-1", "attachments/7.webp");
+    assert.equal(preview.data, bytes.toString("base64"));
+    assert.equal(preview.mimeType, "image/webp");
+    assert.equal(preview.size, bytes.length);
+    assert.equal(preview.truncated, false);
+    const sniffed = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    writeFileSync(path.join(dir, "screenshot"), sniffed, { mode: 0o600 });
+    assert.equal(readActivityArtifactBase64(root, "call", "call-1", "attachments/screenshot").mimeType, "image/png");
+    assert.throws(() => readActivityArtifactBase64(root, "call", "call-1", "../call-2/attachments/7.webp"), /INVALID_ARTIFACT/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

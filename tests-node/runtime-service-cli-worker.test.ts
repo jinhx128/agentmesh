@@ -26,6 +26,34 @@ async function start(f: ReturnType<typeof fixture>, options: Record<string, unkn
   return { api, worker, handle };
 }
 
+test("activity artifact route serves base64 attachment previews and rejects missing or escaping paths", async () => {
+  const f = fixture(), authority = path.join(f.root, "authority");
+  const { api, handle } = await start(f, { authorityRoot: authority });
+  try {
+    const { createActivityJournal } = await import("../packages/runtime/src/service/activity.js");
+    const journal = createActivityJournal(authority);
+    const bytes = Buffer.from("RIFF....WEBP-preview");
+    await journal.execute({ command: "call", args: ["--agent", "probe"], cwd: f.workspace, requestId: "attachment-preview" }, async (_request: unknown, root: string, recordId?: string) => {
+      const recordDir = path.join(root, "calls", recordId!);
+      mkdirSync(path.join(recordDir, "attachments"), { recursive: true, mode: 0o700 });
+      writeFileSync(path.join(recordDir, "call.json"), JSON.stringify({ id: recordId }), { mode: 0o600 });
+      writeFileSync(path.join(recordDir, "attachments", "7.webp"), bytes, { mode: 0o600 });
+      return { stdout: "", stderr: "", exitCode: 0, truncated: false, status: "completed" as const };
+    });
+    const [record] = await journal.records("call");
+    const headers = api.runtimeServiceHeaders(handle.endpoint);
+    const route = `/api/v1/calls/${record.id}/artifacts?workspaceId=${encodeURIComponent(record.workspaceId)}`;
+    const ok = await fetch(`${handle.endpoint.url}${route}&path=${encodeURIComponent("attachments/7.webp")}&encoding=base64`, { headers });
+    assert.equal(ok.status, 200);
+    const body = await ok.json() as { data: string; mimeType: string; truncated: boolean };
+    assert.equal(body.data, bytes.toString("base64"));
+    assert.equal(body.mimeType, "image/webp");
+    assert.equal(body.truncated, false);
+    assert.equal((await fetch(`${handle.endpoint.url}/api/v1/calls/call-missing/artifacts?workspaceId=${encodeURIComponent(record.workspaceId)}&path=${encodeURIComponent("attachments/7.webp")}&encoding=base64`, { headers })).status, 404);
+    assert.equal((await fetch(`${handle.endpoint.url}${route}&path=${encodeURIComponent("../other/attachments/7.webp")}&encoding=base64`, { headers })).status, 400);
+  } finally { await handle.close(); f.cleanup(); }
+});
+
 test("CLI worker allowlist prepends fixed commands and marks its child to prevent recursive dispatch", async () => {
   const f = fixture(), { api, handle } = await start(f);
   try {

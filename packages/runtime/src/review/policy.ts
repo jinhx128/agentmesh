@@ -93,18 +93,17 @@ function reviewerIdsForProfile(
   loadedConfig: LoadedAgentmeshConfig,
 ): ProfileResolution {
   const definition = loadedConfig.config.capability_profiles[profile];
-  if (definition) {
-    return reviewerIdsForDefinedProfile(
-      profile,
-      definition,
-      agents,
-      loadedConfig.config.capability_profile_preferences[profile]?.agents,
+  if (!definition) {
+    throw new Error(
+      `review_policy requires undeclared capability profile: ${profile}; declare capability_profiles.${profile} and capability_profile_preferences.${profile}, or remove the profile requirement`,
     );
   }
-  const agent_ids = Object.values(agents)
-    .map((agent) => agent.id)
-    .sort((left, right) => left.localeCompare(right));
-  return { profile, agent_ids, warnings: [] };
+  return reviewerIdsForDefinedProfile(
+    profile,
+    definition,
+    agents,
+    loadedConfig.config.capability_profile_preferences[profile]?.agents,
+  );
 }
 
 function reviewerIdsForDefinedProfile(
@@ -114,12 +113,16 @@ function reviewerIdsForDefinedProfile(
   preferredAgents: string[] | undefined,
 ): ProfileResolution {
   const candidates = Object.values(agents)
+    .filter((agent) => !agent.disabled)
     .map((agent) => agent.id)
     .sort((left, right) => left.localeCompare(right));
   if (preferredAgents && preferredAgents.length > 0) {
     for (const agentId of preferredAgents) {
       if (!agents[agentId]) {
         throw new Error(`capability_profile_preferences.${profile} references unknown agent: ${agentId}`);
+      }
+      if (agents[agentId].disabled) {
+        throw new Error(`capability_profile_preferences.${profile} references disabled agent: ${agentId}`);
       }
       if (!candidates.includes(agentId)) {
         throw new Error(`capability_profile_preferences.${profile} agent does not satisfy profile: ${agentId}`);

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { loadConfig } from "../packages/runtime/src/config.js";
-import { loadAgents } from "../packages/runtime/src/adapters.js";
+import { loadAgents, resolveAgent } from "../packages/runtime/src/adapters.js";
 
 interface Sandbox {
   root: string;
@@ -141,10 +141,12 @@ test("loadConfig maps pre-2.1.4 Agent fields into the three context levels", () 
   const loaded = loadAgents(configPath, sandbox.workspace);
   assert.equal(loaded.legacy_antigravity.context_level, "full");
   assert.equal(loaded.legacy_command.context_level, "full");
-  for (const agent of Object.values(config.agents)) {
+  for (const [id, agent] of Object.entries(config.agents)) {
     assert.equal("lean_context" in agent, false);
-    assert.equal("disabled" in agent, false);
+    assert.equal(agent.disabled === true, id === "legacy_lean");
   }
+  assert.equal(loaded.legacy_lean.disabled, true);
+  assert.throws(() => resolveAgent(loaded, "legacy_lean"), /agent is disabled: legacy_lean/);
 });
 
 test("loadConfig rejects resource sections in project config", () => {

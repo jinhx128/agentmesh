@@ -1,5 +1,5 @@
 import { deliveryExplanation } from "./model.js";
-import { formatElapsed, timeOf } from "./elapsed.js";
+import { formatDurationMs, timeOf } from "./elapsed.js";
 import type { ConversationToolCall, MessageExecution } from "@agentmesh/sdk";
 import type { TimelineMessage } from "./reply-rounds.js";
 
@@ -11,7 +11,7 @@ export interface RoundActivityEntry {
   participantId?: string;
   action: string;
   assignment?: string;
-  /** How long this step waited or ran, e.g. "排队 00:00:03" or "用时 00:00:12". */
+  /** How long this step waited or ran, e.g. "排队 3秒" or "耗时 12秒". */
   timing?: string;
   /** Tools the member used in this call, as its CLI reported them. */
   tools?: RoundActivityTool[];
@@ -31,7 +31,7 @@ export interface RoundActivityTurn {
 /** The span between two recorded times, or undefined when either is missing or out of order. */
 function span(label: string, from?: string | null, to?: string | null) {
   const start = timeOf(from), end = timeOf(to);
-  return start !== undefined && end !== undefined && end >= start ? `${label} ${formatElapsed(end - start)}` : undefined;
+  return start !== undefined && end !== undefined && end >= start ? `${label} ${formatDurationMs(end - start)}` : undefined;
 }
 
 const stepStates = { queued: "分工排队中", running: "正在处理分工", waiting: "等待补充", reviewing: "正在复核", changes_requested: "分工待修改", done: "已完成分工", failed: "分工未完成", cancelled: "分工已取消" } as const;
@@ -96,7 +96,7 @@ export function roundActivity(rootId: string, executions: MessageExecution[], me
         action: startedAt || liveStarted ? `开始${action}` : d.state === "starting" ? `准备${action}` : `正在${action}`, timing: span("排队", msg.createdAt, startAt),
         ...(liveStarted && liveTools.length ? { tools: liveTools } : {}) });
       if (result) entries.push({ id: `${d.turnId}:end`, at: a?.endedAt ?? (reply ? reply.createdAt : undefined), participantId: d.participantId, action: result,
-        timing: span("用时", a?.startedAt, a?.endedAt ?? (reply ? reply.createdAt : undefined)), ...(reply && progressText(reply) ? { assignment: progressText(reply) } : {}), ...(a?.tools?.length ? { tools: a.tools } : {}) });
+        timing: span("耗时", a?.startedAt, a?.endedAt ?? (reply ? reply.createdAt : undefined)), ...(reply && progressText(reply) ? { assignment: progressText(reply) } : {}), ...(a?.tools?.length ? { tools: a.tools } : {}) });
     }
     // Retrying clears the deliveries, but earlier attempt receipts remain on the message.
     const currentTurns = new Set(msg.deliveries?.map(d => d.turnId));

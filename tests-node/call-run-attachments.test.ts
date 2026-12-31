@@ -43,9 +43,9 @@ test("provider invocations pass staged files through native attachment flags whe
   assert.equal(codex.stdin, "inspect");
 
   const opencode = prepareAdapterInvocation(agent("opencode-cli", "opencode"), { prompt: "inspect", attachments });
-  assert.equal(opencode.command.filter(item => item === "--file").length, 2);
+  assert.equal(opencode.command.filter(item => item === "--file").length, 1);
   assert.ok(opencode.command.includes("/tmp/staged/shot.png"));
-  assert.ok(opencode.command.includes("/tmp/staged/report.pdf"));
+  assert.equal(opencode.command.includes("/tmp/staged/report.pdf"), false, "OpenCode native file flags only carry image files");
   assert.equal(opencode.command.at(-1), "inspect");
 
   const claude = prepareAdapterInvocation(agent("claude-code-cli", "claude"), { prompt: "inspect", attachments });
@@ -137,7 +137,7 @@ test("agentmesh run create stages --file attachments for every stage prompt and 
     "    *) shift ;;",
     "  esac",
     "done",
-    'if grep -q "alpha,42" "$prompt_file" && grep -q "report.csv" "$prompt_file"; then',
+    'if grep -q "attachments.md" "$prompt_file" && grep -q "report.csv" "$prompt_file" && ! grep -q "alpha,42" "$prompt_file"; then',
     "  printf '# Plan\\n\\nSAW_ATTACHMENT\\n' > \"$output_file\"",
     "else",
     "  printf '# Plan\\n\\nMISSING_ATTACHMENT\\n' > \"$output_file\"",
@@ -194,13 +194,17 @@ test("agentmesh run create stages --file attachments for every stage prompt and 
   const prompt = await captureSideRuntimeCli(workspace, ["--config", config, "run", "prompt", "attach-run", "--node", "plan"]);
   assert.equal(prompt.status, 0, prompt.stderr);
   assert.match(prompt.stdout, /## Attachments/);
-  assert.match(prompt.stdout, /alpha,42/);
+  assert.doesNotMatch(prompt.stdout, /alpha,42/);
+  assert.match(prompt.stdout, /attachments\.md/);
   assert.match(prompt.stdout, /shot\.png/);
 
   const dispatch = await captureSideRuntimeCli(workspace, ["--config", config, "run", "dispatch", "attach-run", "--node", "plan"]);
   assert.equal(dispatch.status, 0, dispatch.stderr);
   assert.match(readFileSync(path.join(runDir, "plan.md"), "utf-8"), /SAW_ATTACHMENT/);
-  assert.match(readFileSync(path.join(runDir, "prompts", "plan.md"), "utf-8"), /alpha,42/);
+  const stagePrompt = readFileSync(path.join(runDir, "prompts", "plan.md"), "utf-8");
+  assert.doesNotMatch(stagePrompt, /alpha,42/);
+  assert.match(stagePrompt, /attachments\.md/);
+  assert.match(stagePrompt, /attachments\/report\.csv/);
 
   const missing = await captureSideRuntimeCli(workspace, [
     "--config", config, "run", "create", "--workflow-file", workflow, "--assign", "plan=reader",

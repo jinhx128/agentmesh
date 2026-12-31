@@ -72,9 +72,9 @@ test("old requests and agent replies stay out while the correction marker is inl
   const c = { ...conversation, lastUserMessageId: "new", executions: [{ id: "x", rootMessageId: "m", delegations: [], budget: testExecutionBudget(1, 8, 0, 1000), state: "completed" }] };
   const html = render(c, [old, reply, { ...message, id: "new", sequence: 3, revisionOf: "m", text: "corrected" }]);
   assert.doesNotMatch(html, /timeline-message-version|旧版本|old reply/);
-  assert.match(html, /timeline-message-text">corrected<span class="message-revision-corner" role="img" aria-label="已修改" title="已修改">修<\/span>/);
+  assert.match(html, /timeline-message-text">corrected<span class="message-revision-corner" role="img" aria-label="已修改" title="已修改">改<\/span>/);
   assert.doesNotMatch(html, /message-revision-badge|>修正版</);
-  assert.match(readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8"), /\.message-revision-corner \{[^}]*color: var\(--mantine-color-red-7\)/);
+  assert.match(readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8"), /\.message-revision-corner \{[^}]*width: 19px[^}]*height: 19px[^}]*color: var\(--mantine-color-red-7\)/);
 });
 
 

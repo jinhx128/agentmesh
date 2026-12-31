@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MantineProvider } from "@mantine/core";
-import { formatElapsed } from "../apps/studio-web/src/features/workspaces/elapsed.js";
+import { formatDurationMs, formatElapsed } from "../apps/studio-web/src/features/workspaces/elapsed.js";
 import { MessageProgress } from "../apps/studio-web/src/features/workspaces/MessageProgress.js";
 import { roundDuration } from "../apps/studio-web/src/features/workspaces/ConversationTimeline.js";
 import { ConversationReplyRound } from "../apps/studio-web/src/features/workspaces/ConversationReplyRound.js";
@@ -15,12 +16,19 @@ test("elapsed time is shown as HH:MM:SS and keeps counting hours", () => {
   assert.equal(formatElapsed(3_600_000 + 61_000), "01:01:01");
   assert.equal(formatElapsed(100 * 3_600_000), "100:00:00");
   assert.equal(formatElapsed(-5000), "00:00:00");
+  assert.equal(formatDurationMs(19_000), "19秒");
+  assert.equal(formatDurationMs(1_200), "1.2秒");
+  assert.equal(formatDurationMs(60_000), "1分00秒");
+  assert.equal(formatDurationMs(540_000), "9分00秒");
+  assert.equal(formatDurationMs(3_661_000), "1小时01分01秒");
+  assert.equal(formatDurationMs(-1), "未记录");
 });
 
 test("a waiting request shows a running timer from when it was sent, and none without a send time", () => {
   const render = (since?: string) => renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageProgress, { label: "处理中", showLabel: true, since })));
   const html = render(new Date(Date.now() - 65_000).toISOString());
   assert.match(html, /<time class="timeline-elapsed"[^>]*>00:01:0[5-6]<\/time>/);
+  assert.match(html, /style="--loader-size:calc\(0\.75rem[^"]*"[^>]*class="[^"]*mantine-Loader-root/,"progress spinner is compact at 12px");
   assert.doesNotMatch(render(), /timeline-elapsed/);
 });
 
@@ -42,10 +50,29 @@ test("a finished round reports the total time from sending to its last reply or 
   const html = round([earlier, reply]);
   assert.match(html, /<p>first<\/p><p>reply timed 125000<\/p>/, "only the reply that finished the round gets the total");
   assert.doesNotMatch(html, /class="round-duration"/, "no separate line when the reply shows it");
-  // When the finishing reply is not on screen (another member's tab), the total keeps its own line.
-  assert.match(round([earlier], "reply"), /class="round-duration"[^>]*>用时 00:02:05</);
+  // When the finishing reply is not on screen (another member's tab), the visible reply carries the total in its meta row.
+  const otherTab = round([earlier], "reply");
+  assert.match(otherTab, /<p>first timed 125000<\/p>/);
+  assert.doesNotMatch(otherTab, /class="round-duration"/, "the total no longer drops below the follow-up status line");
   const footer = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(MessageFooter, { message: reply, body: "x", revision: 1, superseded: false, onCommand: async () => {}, duration: 72_000 })));
-  assert.match(footer, /<time[^>]*>[^<]+<\/time><span class="round-duration"[^>]*>用时 00:01:12<\/span>/);
+  assert.match(footer, /<time[^>]*>[^<]+<\/time><span class="round-duration"[^>]*>耗时 1分12秒<\/span>/);
+  const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
+  assert.match(css, /\.timeline-message-tools,\.timeline-message-meta\{[^}]*gap:8px/,"reply meta items use even spacing");
+  assert.match(css, /\.timeline-message-meta time,\.timeline-message-meta \.round-duration\{[^}]*font-size:var\(--studio-fs-xs\)[^}]*color:var\(--studio-n-6\)/,"reply duration matches the timestamp style");
+  assert.match(css, /\.timeline-message-meta>\.mantine-ActionIcon-root:first-child\{margin-right:-5px\}/,"copy icon padding is compensated so gaps stay visually equal");
+  assert.doesNotMatch(css, /\.timeline-message-meta \.round-duration\{[^}]*font-size:inherit/,"reply duration no longer inherits the larger body style");
+});
+
+test("a reply-less round keeps the total time on its upper member row", () => {
+  const root = { id: "root", createdAt: new Date().toISOString(), attempts: [], deliveries: [], addressedParticipantIds: ["a"] } as any;
+  const html = renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ConversationReplyRound, {
+    round: { id: "root", root, replies: [], executions: [{ id: "e", ownerParticipantId: "a", state: "paused", delegations: [] } as any] },
+    member: () => "A", renderMessage: () => null, messages: new Map([["root", root]]), folded: true, roles: { primary: "a" }, superseded: false,
+    activity: React.createElement("div", { className: "round-activity" }, "详细记录"),
+    statuses: React.createElement("div", { className: "pause-status" }, "会话已暂停"), duration: 146_000 })));
+  assert.match(html, /<div class="timeline-message-header"><strong title="A">A<\/strong><span class="timeline-message-role">主 Agent<\/span><span class="timeline-message-header-meta"><span class="round-duration"[^>]*>耗时 2分26秒<\/span><\/span><\/div>/);
+  assert.doesNotMatch(html, /<p class="round-duration"/, "no dangling time row below the status");
+  assert.ok(html.indexOf("round-duration") < html.indexOf("详细记录") && html.indexOf("round-duration") < html.indexOf("会话已暂停"));
 });
 
 test("a single reply puts details below the member header and waiting controls below the answer", () => {
@@ -186,10 +213,11 @@ test("full-size image viewing, one-line attachment permissions and grouped selec
   const { readFileSync } = await import("node:fs");
   const css = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
   assert.match(css, /\.timeline-message\.is-grouped \{ display: grid; grid-template-columns: minmax\(0, 1fr\)/);
+  assert.match(css, /\.timeline-message::selection, \.timeline-message ::selection \{ background: rgba\(112, 71, 255, \.22\); color: var\(--studio-n-9\); \}/);
   assert.match(css, /\.timeline-message\.is-grouped > \.timeline-message-content \{ grid-column: 1; grid-row: auto/);
   assert.match(css, /\.composer-attachment-permission-row\{flex-wrap:nowrap/);
   assert.match(css, /\.workspace-app\.is-compact-titlebar \.workspace-topbar\{[^}]*background:#fff/);
-  assert.match(css, /\.workspace-navigation\{background:var\(--studio-n-1\)!important/);
+  assert.match(css, /\.workspace-navigation\{background:#fff!important/);
   assert.match(css, /\.workspace-settings-page \.settings-sidebar\{[^}]*background:#fff/);
   assert.match(css, /\.workspace-settings-page \.settings-main\{[^}]*background:#fff/);
   const composer = readFileSync("apps/studio-web/src/features/workspaces/AttachmentComposer.tsx", "utf8");

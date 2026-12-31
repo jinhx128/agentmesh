@@ -6,15 +6,26 @@ import { conversationErrorMessage } from "./errors.js";
 import { RequestCloseAction } from "./RequestCloseAction.js";
 import { MessageProgress } from "./MessageProgress.js";
 import { ChevronIcon } from "./WorkspaceIcons.js";
-import { formatElapsed } from "./elapsed.js";
+import { formatDurationMs } from "./elapsed.js";
 import { RoundActivity, RoundActivityList, type RoundLog } from "./RoundActivity.js";
 import { useReplyFocus } from "./ReplyFocus.js";
 import { executionBudgetExpansion, executionBudgetLabel } from "./execution-budget.js";
 
+function ExecutionActionRow({ reason, children }: { reason?: ReactNode; children?: ReactNode }) {
+  if (!reason && !children) return null;
+  return <div className="execution-action-row">
+    {reason && <span className="execution-action-state">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg>
+      <span>{reason}</span>
+    </span>}
+    {children}
+  </div>;
+}
+
 export function executionStatusLabel(execution: MessageExecution): string {
   if (execution.manualClose) return "已结束 · 结果未核实";
   if (execution.pendingControl) return "正在停止并核对";
-  if (execution.state === "waiting") return execution.waitingReason === "budget" ? "本次执行额度已用尽" : "等待你补充后继续";
+  if (execution.state === "waiting") return execution.waitingReason === "budget" ? "额度已用尽" : "等待你补充后继续";
   return ({ active: "成员处理中", paused: "已暂停", completed: "已回复", failed: "未完成，请查看执行证据", cancelled: "已取消" })[execution.state];
 }
 
@@ -92,11 +103,13 @@ export function isOrdinaryRun(e: MessageExecution, conversation: ConversationVie
     && !(unresolved && conversation.requestClosures?.some(c => c.executionId === e.id && c.allowed));
 }
 
-export function MessageExecutionStatus({ execution, conversation, messages, onCommand, onDetails, renderEvidence, renderRetry, onSelectReceipt, superseded, log }: {
+export function MessageExecutionStatus({ execution, conversation, messages, onCommand, onDetails, renderEvidence, renderRetry, onSelectReceipt, superseded, log, section = "all" }: {
   messages?: ReadonlyMap<string, Message>; onDetails?: (id: string) => void; renderEvidence?: (id: string, readOnly: boolean, reasonShown?: boolean) => ReactNode; renderRetry?: (id: string, readOnly: boolean) => ReactNode;
   onSelectReceipt?: (id?: string) => void; superseded?: boolean;
   /** The round's 详细记录: when given, it is the only details toggle and holds these details too. */
   log?: RoundLog;
+  /** Split status and retry controls so the round can place retry below the reply content. */
+  section?: "all" | "status" | "retry";
   execution: MessageExecution; conversation: ConversationView; onCommand: (command: ConversationCommand) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false), [error, setError] = useState<string>();
@@ -105,6 +118,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const [detailsOpen, setDetailsOpen] = useState<boolean>();
   const [reply, setReply] = useState("");
   const terminal = ["completed", "failed", "cancelled"].includes(execution.state);
+  const isException = execution.state === "failed" || execution.state === "cancelled" || !!execution.manualClose;
   const frozen = !!conversation.pendingControl || conversation.state !== "active" || !!conversation.transport?.queue.frozen;
   const needsReply = execution.state === "waiting" && execution.waitingReason === "user";
   const member = (id: string) => conversation.participants.find(p => p.id === id)?.name ?? "已退出成员";
@@ -233,6 +247,7 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     const calls = !!budgetExpansion, time = execution.budget.maxDurationMs - execution.budget.elapsedMs < 60000;
     return { calls, time, expansion: budgetExpansion };
   })();
+  const budgetWaiting = execution.state === "waiting" && execution.waitingReason === "budget" && !terminal;
   const resume = async () => {
     setBusy(true); setError(undefined);
     try {
@@ -246,6 +261,15 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
       setError(code.includes("WAITING_RECONCILE") ? "调用结果尚未确认，请先查看执行证据。" : conversationErrorMessage(failure));
     } finally { setBusy(false); }
   };
+  const latestPaused = [...(conversation.executions ?? [])].reverse().find(item => item.state === "paused");
+  const showPausedResume = execution.state === "paused" && conversation.state === "paused" && !conversation.pendingControl
+    && (!latestPaused || latestPaused.id === execution.id);
+  const resumeConversation = async () => {
+    setBusy(true); setError(undefined);
+    try { await onCommand({ kind: "resume" }); }
+    catch (failure) { setError(conversationErrorMessage(failure)); }
+    finally { setBusy(false); }
+  };
   const hasDetails = terminal && (execution.state !== "completed" || !!missingNames || cliFailures.size > 0);
   const compactFailure = !attempt?.cliError && (failureCode === "PROVIDER_RESPONSE_INVALID" || failureCode === "NATIVE_BINDING_CONFIG_CHANGED");
   // The reason belongs to the member it happened to: only that member's column shows it.
@@ -258,20 +282,24 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   // Members whose reason is already printed above the details.
   const cliShown = new Set([...shownFailures.values()].flatMap(ids => [...ids]));
   const coveredByCli = failedSteps.length > 0 && failedSteps.every(step => cliShown.has(failingParticipant(step)));
-  const showNotice = !!notice && !compactFailure && !(missingResult && coveredByCli);
+  const movedMissingResult = isException && !!missingResult;
+  const showNotice = !!notice && !compactFailure && !movedMissingResult && !(missingResult && coveredByCli);
   const open = log ? log.open : detailsOpen ?? (!superseded && !showNotice && cliFailures.size === 0);
   const readOnly = !!superseded || !!summarized && failedSteps.some(step => step.dispatchMessageId === detailId);
   useEffect(() => {
     // A failed request reads its receipt up front so a safe retry is offered without opening details.
-    if (hasDetails && detailId && (open || (execution.state === "failed" && !readOnly && renderRetry))) onDetails?.(detailId);
-  }, [hasDetails, open, detailId, onDetails, execution.state, readOnly, renderRetry]);
+    if (section !== "retry" && hasDetails && detailId && (open || (execution.state === "failed" && !readOnly && renderRetry))) onDetails?.(detailId);
+  }, [section, hasDetails, open, detailId, onDetails, execution.state, readOnly, renderRetry]);
+  const unresolved = source?.status === "unknown" || conversation.primaryChange?.reasons.some(r => r.code === "RESULT_UNKNOWN" && r.messageId === execution.rootMessageId)
+    || [...(messages?.values() ?? conversation.transport?.messages ?? [])].some(m => m.executionId === execution.id && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown")));
+  const closure = conversation.requestClosures?.find(item => item.executionId === execution.id);
+  const messageRetry = section !== "status" && detailId && renderRetry ? renderRetry(detailId, readOnly) : null;
+  const coordinateRetry = section !== "status" && canCoordinateRetry ? <Button type="button" size="compact-xs" variant="light" color="red" radius="xl" className="execution-action-button execution-retry-action" title={retryHelp} disabled={frozen || busy || !!unresolved || !!execution.retryMessageId || retryUnavailable} onClick={() => void retryCoordinated()}>{execution.retryMessageId ? `已交给${retryName}` : "重试"}</Button> : null;
+  const retryControls = <>{messageRetry}{coordinateRetry}</>;
   if (execution.state === "completed" && !missingNames && !cliFailures.size) return log ? <RoundActivity {...log}/> : null;
   // Whether the receipt's own explanation would only repeat a reason already on screen.
   const detailStep = failedSteps.find(step => step.dispatchMessageId === detailId);
   const reasonShown = detailStep ? true : detailId === execution.rootMessageId && !!notice && !(compactFailure && failureCode === "PROVIDER_RESPONSE_INVALID");
-  const unresolved = source?.status === "unknown" || conversation.primaryChange?.reasons.some(r => r.code === "RESULT_UNKNOWN" && r.messageId === execution.rootMessageId)
-    || [...(messages?.values() ?? conversation.transport?.messages ?? [])].some(m => m.executionId === execution.id && (m.status === "unknown" || m.attempts?.some(a => a.state === "unknown")));
-  const closure = conversation.requestClosures?.find(item => item.executionId === execution.id);
   if (isOrdinaryRun(execution, conversation, unresolved ?? false, sessionDecisions)) {
     const progress = execution.delegations.length ? `成员协作 · ${execution.delegations.filter(d => d.state === "done").length}/${execution.delegations.length} 已回复` : "成员处理中";
     return <MessageProgress executionId={execution.id} label={progress}/>;
@@ -282,10 +310,16 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
   const waitingName = waitingMemberId ? member(waitingMemberId) : undefined;
   const headline = execution.state === "paused" ? "会话已暂停"
     : dispositionFailed ? `未生成最终汇总 · ${failureCode === "PROVIDER_RESPONSE_INVALID" ? "协调者处置回复格式有误" : "协调者处置未完成"}`
+    : closingFailed ? `未生成最终汇总${failureCode === "PROVIDER_RESPONSE_INVALID" ? " · 协调者回复格式有误" : ""}`
     : missingResult ? undefined : missingNames && execution.state === "completed" ? `参与：${participatingNames || "无"}`
     : execution.state === "failed" && !failureCode && execution.delegations.length ? `未生成最终汇总${failedNames ? ` · ${failedNames} 未完成` : ""}`
     : `${waitingMemberId ? waitingName : member(execution.ownerParticipantId)} · ${label}`;
-  return <div className={`message-execution-status${terminal ? " is-terminal" : ""}`} data-execution-id={execution.id}>
+  const exceptionReason = isException ? (headline ?? missingResult) : undefined;
+  if (section === "retry") {
+    if (!exceptionReason && !messageRetry && !coordinateRetry) return null;
+    return <div className="message-execution-retry"><ExecutionActionRow reason={exceptionReason}>{retryControls}</ExecutionActionRow>{error && <Alert color="orange">{error}</Alert>}</div>;
+  }
+  return <div className={`message-execution-status${terminal ? " is-terminal" : ""}${budgetWaiting ? " is-budget-wait" : ""}`} data-execution-id={execution.id}>
     {needsReply ? <div className="execution-reply-panel" role="group" aria-label={`回复 ${waitingName} 的追问`}>
       <div className="execution-reply-heading">
         <span className="execution-reply-mark" aria-hidden="true">补</span>
@@ -295,18 +329,23 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
         <Textarea aria-label="回复成员的追问" placeholder="输入需要补充的信息…" value={reply} onChange={event => setReply(event.currentTarget.value)} autosize minRows={1} maxRows={4} maxLength={65536} disabled={frozen || busy || !!execution.pendingControl}/>
         <Button size="xs" color="dark" radius="md" loading={busy} disabled={frozen || !!execution.pendingControl} onClick={() => void resume()}>{reply.trim() ? "回复并继续" : "继续"}</Button>
       </div>
-    </div> : (headline || !terminal) && <Group gap="xs" justify="center">{headline && <span>{headline}</span>}
-      {!terminal && execution.state !== "active" && execution.waitingReason === "budget" && <button type="button" className="text-action" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>{`再加${[shortOf.expansion && ` ${shortOf.expansion.calls} 次给${shortOf.expansion.label}`, shortOf.time && " 5 分钟"].filter(Boolean).join(" 和")}并继续`}</button>}
-    </Group>}
+    </div> : budgetWaiting ? <div className="execution-budget-row">
+      {headline && <span className="execution-budget-state">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg>
+        <span>{headline}</span>
+      </span>}
+      <Button type="button" size="compact-xs" variant="light" color="red" radius="xl" className="execution-budget-resume" disabled={frozen || !!execution.pendingControl || busy} onClick={() => void resume()}>继续</Button>
+    </div> : execution.state === "paused" ? <ExecutionActionRow reason={headline}>
+      {showPausedResume && <Button type="button" size="compact-xs" variant="light" color="red" radius="xl" className="execution-action-button execution-resume-action" disabled={busy} loading={busy} onClick={() => void resumeConversation()}>继续</Button>}
+    </ExecutionActionRow>
+    : !isException && (headline || !terminal) && <Group gap="xs" justify="center">{headline && <span>{headline}</span>}</Group>}
     {showNotice && <div className="message-session-notice"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v1"/></svg><span>{notice}</span></div>}
     <SessionDecisionPrompts decisions={sessionDecisions} conversation={conversation} onCommand={onCommand} messages={messages} superseded={superseded}/>
-    {shownFailures.size > 0 && <ul className="execution-cli-errors" aria-label="成员报错">{[...shownFailures].map(([reason, ids]) =>
+    {execution.state !== "paused" && shownFailures.size > 0 && <ul className="execution-cli-errors" aria-label="成员报错">{[...shownFailures].map(([reason, ids]) =>
       <li key={reason}><strong>{[...ids].map(member).join("、")}</strong> · {reason}</li>)}</ul>}
     {terminal && <div className="message-execution-actions">
       <button type="button" className="text-action message-execution-details-toggle" aria-expanded={open} aria-controls={`execution-details-${execution.id}`}
         onClick={() => { if (!open) onSelectReceipt?.(readOnly ? undefined : detailId); if (log) log.onToggle(); else setDetailsOpen(!open); }}>{log ? "详细记录" : "查看详情"}<ChevronIcon size={13} open={open}/></button>
-      {detailId && renderRetry && renderRetry(detailId, readOnly)}
-      {canCoordinateRetry && <button type="button" className="text-action" title={retryHelp} disabled={frozen || busy || !!unresolved || !!execution.retryMessageId || retryUnavailable} onClick={() => void retryCoordinated()}>{execution.retryMessageId ? `已交给${retryName}` : dispositionFailed ? "重试协调者处置" : `让${retryName} 重试`}</button>}
       {unresolved && <RequestCloseAction closure={closure} conversation={conversation} onCommand={onCommand} summaryLabel={summaryLabel}/>}
     </div>}
     {terminal && <div id={`execution-details-${execution.id}`} className={`execution-detail-body${log ? " is-log" : ""}`} hidden={!open}>
@@ -335,7 +374,8 @@ export function MessageExecutionStatus({ execution, conversation, messages, onCo
     })}{missing.filter(item => !execution.delegations.some(step => step.ownerParticipantId === item.participantId)).map(item => <li key={item.participantId}>{member(item.participantId)} · 未参与：{item.reason}</li>)}</ul>}
     {compactFailure && notice && !(failureCode === "PROVIDER_RESPONSE_INVALID" && detailId && renderEvidence) && <p>{notice}</p>}
     {detailId && renderEvidence?.(detailId, readOnly, reasonShown)}
-    <Text size="xs" title={execution.id}>{budgetLabel} · 本轮参与 {involvedCount} 人{independentRound ? "（主 Agent 直接完成）" : ""}{skippedCount ? ` · 跳过 ${skippedCount} 人` : ""} · 本轮用时 {formatElapsed(execution.budget.elapsedMs)}</Text></div>}
+    <Text size="xs" title={execution.id}>{budgetLabel} · 本轮参与 {involvedCount} 人{independentRound ? "（主 Agent 直接完成）" : ""}{skippedCount ? ` · 跳过 ${skippedCount} 人` : ""} · 本轮耗时 {formatDurationMs(execution.budget.elapsedMs)}</Text></div>}
+    {section === "all" && isException && <div className="message-execution-retry"><ExecutionActionRow reason={exceptionReason}>{retryControls}</ExecutionActionRow></div>}
     {error && <Alert color="orange">{error}</Alert>}
   </div>;
 }

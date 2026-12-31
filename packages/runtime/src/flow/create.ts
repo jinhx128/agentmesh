@@ -410,7 +410,7 @@ function resolveFallbackForNode(
       .map((candidate) => candidate.agent)
       .filter((agent) => !primaryAgents.includes(agent)),
   );
-  validateFallbackAgents(node, filteredAgents, input.configuredAgentIds);
+  validateFallbackAgents(node, filteredAgents, input.configuredAgentIds, input.disabledAgentIds);
   const maxFallbackAgents = policy.max_fallback_agents ?? 1;
   const agents = filteredAgents.slice(0, maxFallbackAgents);
   if (policy.mode === "required" && agents.length === 0) {
@@ -549,10 +549,14 @@ function validateFallbackAgents(
   node: StageNode,
   agents: string[],
   configuredAgentIds: ReadonlySet<string> | undefined,
+  disabledAgentIds?: ReadonlySet<string>,
 ): void {
   for (const agent of agents) {
     if (agent === "current") {
       throw new Error(`stage_fallbacks.${node.id}.agents must not include current`);
+    }
+    if (disabledAgentIds?.has(agent)) {
+      throw new Error(`stage_fallbacks.${node.id}.agents references disabled agent: ${agent}`);
     }
     if (configuredAgentIds && !configuredAgentIds.has(agent)) {
       throw new Error(`stage_fallbacks.${node.id}.agents references unknown agent: ${agent}`);
@@ -692,7 +696,7 @@ function resolveStageAssignments(
   for (const node of stageNodes) {
     const agents = nonEmptyList(input.stageAssignments?.[node.id]);
     if (!agents) throw new Error(`stage_assignments.${node.id} is required`);
-    validateResolvedPrimaryAssignment(node, agents, input.configuredAgentIds);
+    validateResolvedPrimaryAssignment(node, agents, input.configuredAgentIds, input.disabledAgentIds);
     assignments[node.id] = agents;
     provenance[node.id] = "instance";
   }
@@ -723,6 +727,7 @@ function validateResolvedPrimaryAssignment(
   node: StageNode,
   agents: string[],
   configuredAgentIds: ReadonlySet<string> | undefined,
+  disabledAgentIds?: ReadonlySet<string>,
 ): void {
   const label = `stage_assignments.${node.id}`;
   if (agents.length === 0) {
@@ -740,6 +745,9 @@ function validateResolvedPrimaryAssignment(
   for (const agent of agents) {
     if (agent === "current") {
       continue;
+    }
+    if (disabledAgentIds?.has(agent)) {
+      throw new Error(`${label} references disabled agent: ${agent}`);
     }
     if (configuredAgentIds && !configuredAgentIds.has(agent)) {
       throw new Error(`${label} references unknown agent: ${agent}`);

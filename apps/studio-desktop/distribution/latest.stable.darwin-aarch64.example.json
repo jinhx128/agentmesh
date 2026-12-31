@@ -1,11 +1,11 @@
 {
-  "version": "2.1.10",
-  "notes": "AgentMesh Studio stable 2.1.10",
+  "version": "2.1.11",
+  "notes": "AgentMesh Studio stable 2.1.11",
   "pub_date": "2026-12-25T00:00:00Z",
   "platforms": {
     "darwin-aarch64": {
       "signature": "EXAMPLE_TAURI_UPDATE_SIGNATURE_REPLACE_AT_RELEASE",
-      "url": "https://github.com/jinhx128/agentmesh/releases/download/v2.1.10/AgentMesh_2.1.10_aarch64.app.tar.gz"
+      "url": "https://github.com/jinhx128/agentmesh/releases/download/v2.1.11/AgentMesh_2.1.11_aarch64.app.tar.gz"
     }
   }
 }

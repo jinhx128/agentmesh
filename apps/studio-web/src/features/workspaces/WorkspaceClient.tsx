@@ -289,18 +289,48 @@ export function WorkspaceClient() {
         return () => { active = false; clearTimeout(timer); };
     }, [client, workspaces, refreshVersion]);
     useEffect(() => {
-        let active = true, timer: ReturnType<typeof setTimeout> | undefined;
-        const load = async () => {
+        let active = true, timer: ReturnType<typeof setTimeout> | undefined, delay = 15000, sequence = 0;
+        const clear = () => { clearTimeout(timer); timer = undefined; };
+        const schedule = () => {
+            if (!active) return;
+            clear();
+            timer = setTimeout(load, delay);
+        };
+        async function load() {
+            const current = ++sequence;
+            clear();
+            if (document.visibilityState === "hidden") {
+                delay = 60000;
+                if (active && current === sequence) schedule();
+                return;
+            }
             if (!recordsPageActiveRef.current) {
                 try {
                     const records = await loadAllActivityRecords(client);
-                    if (active) setLatestActivityMs(latestActivityTimestamp(records));
+                    if (active) {
+                        const latest = latestActivityTimestamp(records);
+                        setLatestActivityMs(previous => previous === undefined ? latest : latest === undefined ? previous : Math.max(previous, latest));
+                    }
                 } catch { /* Keep the last watermark while the runtime reconnects. */ }
             }
-            if (active) timer = setTimeout(load, 5000);
+            if (active && current === sequence) {
+                delay = recordsPageActiveRef.current ? 15000 : Math.min(60000, Math.round(delay * 1.5));
+                schedule();
+            }
+        }
+        const wake = () => {
+            if (!active || document.visibilityState === "hidden") return;
+            delay = 15000;
+            void load();
         };
         void load();
-        return () => { active = false; clearTimeout(timer); };
+        window.addEventListener("focus", wake);
+        document.addEventListener("visibilitychange", wake);
+        return () => {
+            active = false; clear();
+            window.removeEventListener("focus", wake);
+            document.removeEventListener("visibilitychange", wake);
+        };
     }, [client]);
     useEffect(() => {
         // Per-conversation unread counts come from the desktop proxy that drives the Dock badge.

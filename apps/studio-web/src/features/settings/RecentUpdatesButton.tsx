@@ -12,6 +12,15 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.11",
+    items: [
+      { tag: "优化", text: "运行记录与阶段详情依次展示阶段名与状态胶囊，成员卡片更紧凑，侧栏会话字号统一为 13px 并调整主 Agent 配色" },
+      { tag: "新增", text: "运行记录中的图片与文本附件支持在详情内点击预览，带空格路径可正常打开，活动记录接口支持 base64 读取与图片类型嗅探" },
+      { tag: "修复", text: "只读 fanout 在单并发时仍保持只读权限，多成员阶段摘要按成员公平分配长度，避免后续成员结论被截断" },
+      { tag: "修复", text: "暂停回合展开后保留「继续」操作，输入法候选确认不再误发消息；CLI status 补充辅助用量显示" },
+    ],
+  },
+  {
     version: "2.1.10",
     items: [
       { tag: "新增", text: "Call、Run、Run 阶段与阶段成员统一显示任务、过程、结果，失败、缺失或过期摘要由运行时生成可读兜底" },
@@ -171,6 +180,7 @@ export const RECENT_UPDATES: RecentUpdateRelease[] = [
 ];
 
 const RELEASES_URL = "https://github.com/jinhx128/agentmesh/releases";
+const MAX_RECENT_UPDATES = 10;
 
 function normalizedVersion(value?: string): string | undefined {
   const trimmed = value?.trim().replace(/^v/i, "");
@@ -197,7 +207,7 @@ export function RecentUpdatesButton({ latestVersion }: { latestVersion?: string 
     >
       <Stack gap="lg">
         <div className="recent-updates-list">
-          {RECENT_UPDATES.map(release => (
+          {RECENT_UPDATES.slice(0, MAX_RECENT_UPDATES).map(release => (
             <section className="recent-updates-release" key={release.version}>
               <Group justify="space-between" align="center" gap="sm">
                 <Text fw={700} size="md">v{release.version}</Text>

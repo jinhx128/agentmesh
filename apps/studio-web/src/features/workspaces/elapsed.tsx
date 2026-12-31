@@ -1,5 +1,16 @@
 import { useEffect, useState } from "react";
 
+/** Human duration matching run records: 19秒, 9分00秒, 1小时01分01秒. */
+export function formatDurationMs(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || value < 0) return "未记录";
+  const totalSeconds = Math.floor(value / 1000);
+  if (totalSeconds < 60) return `${(value / 1000).toFixed(1).replace(/\.0$/, "")}秒`;
+  const seconds = totalSeconds % 60, totalMinutes = Math.floor(totalSeconds / 60);
+  if (totalMinutes < 60) return `${totalMinutes}分${String(seconds).padStart(2, "0")}秒`;
+  const minutes = totalMinutes % 60, hours = Math.floor(totalMinutes / 60);
+  return `${hours}小时${String(minutes).padStart(2, "0")}分${String(seconds).padStart(2, "0")}秒`;
+}
+
 /** HH:MM:SS; hours keep counting past 99. */
 export function formatElapsed(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1000));

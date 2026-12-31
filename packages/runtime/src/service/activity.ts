@@ -60,6 +60,74 @@ export function createActivityJournal(root: string) {
   // Journal files may be reached through different path spellings; the basename is stable.
   const liveNames = new Set<string>();
   const journalLocks = new Map<string, Promise<unknown>>();
+  type CachedJournal = {
+    journalStat: string;
+    journal: Journal | null;
+    fallbackCreatedAt: string;
+    artifactStat: string;
+    metadata: Pick<ActivityRecord, "createdAt" | "title" | "outcome">;
+  };
+  const journalCache = new Map<string, CachedJournal>();
+  const fileStatSignature = (stat: { dev: bigint; ino: bigint; size: bigint; mtimeNs: bigint; ctimeNs: bigint }) =>
+    `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  const artifactStatSignature = (authority: string, kind: "call" | "run", id: string): string => {
+    const file = path.join(authority, `${kind}s`, id, kind === "call" ? "call.json" : "status.json");
+    try { return fileStatSignature(lstatSync(file, { bigint: true })); } catch { return ""; }
+  };
+  const readSnapshot = async (): Promise<ActivityRecord[]> => {
+    await store.initialize();
+    const records: ActivityRecord[] = [];
+    const seen = new Set<string>();
+    for (const workspace of store.listClientWorkspaces()) {
+      const authority = path.join(root, "activity", workspace.id);
+      const directory = path.join(authority, "requests");
+      if (!existsSync(directory)) continue;
+      for (const name of readdirSync(directory)) {
+        if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+        const file = path.join(directory, name);
+        let stat;
+        try { stat = lstatSync(file, { bigint: true }); } catch { continue; }
+        const journalStat = fileStatSignature(stat);
+        let cached = journalCache.get(file);
+        if (!cached || cached.journalStat !== journalStat) {
+          let journal: Journal | null = null;
+          try { journal = read(file); } catch { journal = null; }
+          cached = {
+            journalStat, journal,
+            fallbackCreatedAt: new Date(Number(stat.mtimeMs)).toISOString(),
+            artifactStat: "", metadata: {},
+          };
+          journalCache.set(file, cached);
+        }
+        seen.add(file);
+        const journal = cached.journal;
+        if (!journal || journal.removed) continue;
+        const record = journal.record;
+        if (!record || typeof record.id !== "string") continue;
+        if (record.kind === "call" || record.kind === "run") {
+          // The artifact is updated independently of the request journal (for example a
+          // Run's status.json after the creation worker exits), so refresh its metadata when it changes.
+          const artifactStat = artifactStatSignature(authority, record.kind, record.id);
+          if (cached.artifactStat !== artifactStat) {
+            cached.metadata = recordMetadata(authority, record.kind, record.id);
+            cached.artifactStat = artifactStat;
+          }
+        }
+        const status = journal.state === "not_spawned" ? "not_spawned"
+          : journal.result?.status ?? (journal.state === "prepared" ? liveNames.has(name) ? "running" : "unknown" : "completed");
+        records.push({
+          ...record, workspaceLabel: workspace.label, workspacePath: workspace.path,
+          title: displayTitle(record.title) ?? cached.metadata.title,
+          createdAt: record.createdAt ?? cached.metadata.createdAt ?? cached.fallbackCreatedAt,
+          outcome: cached.metadata.outcome, status, ...(journal.result ? { result: journal.result } : {}),
+        });
+      }
+    }
+    for (const file of journalCache.keys()) {
+      if (!seen.has(file)) journalCache.delete(file);
+    }
+    return records;
+  };
   const withJournalLock = <T>(file: string, task: () => Promise<T>): Promise<T> => {
     const previous = journalLocks.get(file) ?? Promise.resolve();
     const next = previous.catch(() => {}).then(task);
@@ -69,34 +137,10 @@ export function createActivityJournal(root: string) {
   };
   return {
     async records(kind: "call" | "run", workspaceId?: string, recordId?: string): Promise<ActivityRecord[]> {
-      await store.initialize(); const records: ActivityRecord[] = [];
-      for (const workspace of store.listClientWorkspaces()) {
-        if (workspaceId && workspaceId !== workspace.id) continue;
-        const directory = path.join(root, "activity", workspace.id, "requests");
-        if (!existsSync(directory)) continue;
-        for (const name of readdirSync(directory)) {
-          if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
-          const file = path.join(directory, name);
-          let journal: Journal, fallbackCreatedAt: string;
-          try {
-            journal = read(file);
-            fallbackCreatedAt = new Date(lstatSync(file).mtimeMs).toISOString();
-          } catch { continue; }
-          if (journal.removed) continue;
-          const record = journal.record;
-          if (record?.kind !== kind || typeof record.id !== "string" || recordId && record.id !== recordId) continue;
-          const title = displayTitle(record.title);
-          const metadata = recordMetadata(path.join(root, "activity", workspace.id), kind, record.id);
-          const status = journal.state === "not_spawned" ? "not_spawned"
-            : journal.result?.status ?? (journal.state === "prepared" ? liveNames.has(name) ? "running" : "unknown" : "completed");
-          records.push({
-            ...record, workspaceLabel: workspace.label, workspacePath: workspace.path,
-            title: title ?? metadata.title, createdAt: record.createdAt ?? metadata.createdAt ?? fallbackCreatedAt,
-            outcome: metadata.outcome, status, ...(journal.result ? { result: journal.result } : {}),
-          });
-        }
-      }
-      return records;
+      const entries = await readSnapshot();
+      return entries
+        .filter(record => record.kind === kind && (!workspaceId || record.workspaceId === workspaceId) && (!recordId || record.id === recordId))
+        .map(record => ({ ...record }));
     },
     async remove(kind: "call" | "run", workspaceId: string, recordId: string): Promise<ActivityRecord> {
       if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,159}$/.test(recordId)) throw new ActivityError("INVALID_ACTIVITY_ID");

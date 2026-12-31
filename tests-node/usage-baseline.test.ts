@@ -69,6 +69,33 @@ test("failed and retried attempts each add their measured consumption while unst
   assert.equal(allMeasured.output_total, 10);
 });
 
+test("run usage separates auxiliary and publish attempts from primary coverage", () => {
+  const usage = (input: number, output: number) => ({
+    input_total: input, output_total: output, cache_read: null, cache_write: null, output_reasoning: null,
+    context_peak: null, context_last: null, window: null, model_requests: 1, tools: null,
+    billed_cost: null, source: "provider_events" as const,
+    coverage: { input_total: "complete" as const, output_total: "complete" as const, cache_read: "unknown" as const, cache_write: "unknown" as const, billed_cost: "unknown" as const },
+  });
+  const value = summarizeRunUsage({
+    review: [
+      { lane_id: "review:a", status: "completed", usage: usage(100, 10) },
+      { lane_id: "review:b", status: "completed", usage: usage(200, 20) },
+      { lane_id: "review:stage-summary", status: "completed", usage: usage(30, 3) },
+      { lane_id: "review:a", status: "failed", error_kind: "publish_failed", attempt_kind: "publish" },
+    ],
+  });
+  assert.equal(value.recorded_attempts, 2);
+  assert.equal(value.measured_attempts, 2);
+  assert.equal(value.input_total, 300);
+  assert.equal(value.output_total, 30);
+  assert.equal(value.input_coverage, "complete");
+  assert.equal(value.auxiliary_recorded_attempts, 1);
+  assert.equal(value.auxiliary_input_total, 30);
+  assert.equal(value.auxiliary_output_total, 3);
+  assert.equal(value.auxiliary_input_coverage, "complete");
+  assert.equal(value.publish_attempts, 1);
+});
+
 test("one review stage attempt aggregates every Provider retry or fallback call", () => {
   const usage = (input: number, output: number) => ({
     input_total: input, output_total: output, cache_read: 2, cache_write: 1, output_reasoning: null,

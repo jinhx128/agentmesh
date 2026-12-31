@@ -118,7 +118,7 @@ async function createRun(args: string[], configPath?: string): Promise<number> {
       workflowCompatibility: workflowSource ? workflowCompatibilityForRun(workflow) : undefined, stages: expanded.stages,
       workflowFailurePolicy: workflow.failurePolicy, workflowFallback: workflow.fallback,
       agentTimeoutSeconds: agentTimeoutsForConfig(resolvedConfig), timeoutSeconds: optionalInteger(args, "--timeout-seconds"),
-      configuredAgentIds: configuredAgentIdsForConfig(resolvedConfig), readOnlyCapableAgents: readOnlyCapableAgentsForConfig(resolvedConfig), contextFiles: optionValues(args, "--context-file"),
+      configuredAgentIds: configuredAgentIdsForConfig(resolvedConfig), disabledAgentIds: disabledAgentIdsForConfig(resolvedConfig), readOnlyCapableAgents: readOnlyCapableAgentsForConfig(resolvedConfig), contextFiles: optionValues(args, "--context-file"),
       attachmentFiles: optionValues(args, "--file"),
       attachmentIds: optionValues(args, "--attachment"),
       diffFile: optionValue(args, "--diff-file"), verificationFile: optionValue(args, "--verification-file"),
@@ -176,7 +176,15 @@ function status(args: string[]): number {
   console.log(`Run: ${value.run_id}`); console.log(`Title: ${value.title ?? "-"}`); console.log(`Run Status: ${value.run_status}`);
   console.log(`Current Node: ${value.current_stage ?? "(none)"}`); console.log(`Nodes: ${nodes.join(", ")}`);
   console.log(`Completed: ${nodes.filter((id) => value.stage_status[id] === "completed").join(", ") || "(none)"}`);
-  console.log(`Usage: ${usage.input_coverage === "complete" && usage.input_total !== null && usage.output_total !== null ? `${usage.input_total} input, ${usage.output_total} output` : `partial (${usage.measured_attempts}/${usage.recorded_attempts} recorded stage attempts measured)`}`);
+  const mainUsage = usage.input_coverage === "complete" && usage.input_total !== null && usage.output_total !== null
+    ? `${usage.input_total} input, ${usage.output_total} output`
+    : `partial (${usage.measured_attempts}/${usage.recorded_attempts} recorded stage attempts measured)`;
+  const auxiliaryUsage = usage.auxiliary_recorded_attempts > 0
+    ? usage.auxiliary_input_coverage === "complete" && usage.auxiliary_input_total !== null && usage.auxiliary_output_total !== null
+      ? `; auxiliary ${usage.auxiliary_input_total} input, ${usage.auxiliary_output_total} output`
+      : `; auxiliary partial (${usage.auxiliary_measured_attempts}/${usage.auxiliary_recorded_attempts} measured)`
+    : "";
+  console.log(`Usage: ${mainUsage}${auxiliaryUsage}`);
   return 0;
 }
 
@@ -269,6 +277,10 @@ function resolveReviewerSessionRunInput(args: string[], workflowMode: ReviewSess
 
 function configuredAgentIdsForConfig(resolvedConfig: ReturnType<typeof loadConfigWithSources> | undefined): ReadonlySet<string> {
   return new Set(resolvedConfig ? Object.values(normalizeAgents(resolvedConfig.config)).map(agent => agent.id) : []);
+}
+
+function disabledAgentIdsForConfig(resolvedConfig: ReturnType<typeof loadConfigWithSources> | undefined): ReadonlySet<string> {
+  return new Set(resolvedConfig ? Object.values(normalizeAgents(resolvedConfig.config)).filter(agent => agent.disabled).map(agent => agent.id) : []);
 }
 
 function readOnlyCapableAgentsForConfig(resolvedConfig: ReturnType<typeof loadConfigWithSources> | undefined): ReadonlySet<string> {

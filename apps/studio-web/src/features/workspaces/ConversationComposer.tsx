@@ -115,21 +115,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
     const controlBusy = submittingControl || (acknowledgedRevision !== undefined && acknowledgedRevision === conversation.revision);
     const control = onControl && !messageOnly ? composerControl(conversation) : "send";
     const hasDraft = !!text.trim() || options.attachmentIds.length > 0;
-    const canContinue = control === "send" && conversation.state === "paused" && !hasDraft && !submitDisabled && !busy && !uploading && !controlBusy && !reconnecting;
     const canSend = hasDraft && !submitDisabled && !staleSelection && !busy && !uploading && !controlBusy && !reconnecting && conversation.state !== "deleted" && (control === "send" || control === "pause");
-    const resumeConversation = async () => {
-        if (!onControl || !canContinue) return;
-        setSubmittingControl(true);
-        setError(undefined);
-        try {
-            await onControl("resume");
-            setAcknowledgedRevision(conversation.revision);
-        }
-        catch (failure) {
-            if (!/REVISION_CONFLICT/.test(failure instanceof Error ? failure.message : String(failure))) setError(conversationErrorMessage(failure));
-        }
-        finally { setSubmittingControl(false); }
-    };
     const toggleControl = async () => {
         if (!onControl || controlBusy || control !== "pause") return;
         setSubmittingControl(true);
@@ -146,6 +132,7 @@ export function ConversationComposer({ client, conversation, text, onText, optio
         finally { setSubmittingControl(false); }
     };
     const send = async () => {
+        if (!canSend) return;
         setError(undefined);
         try {
             const result = parseConversationComposer(text, conversation, { ...options, participantIds: explicitIds, retryMessageId, messageOnly });
@@ -242,18 +229,15 @@ export function ConversationComposer({ client, conversation, text, onText, optio
   </div>
     <Group gap="xs" className="composer-send-actions">
       {liveContext && <ContextRing entries={allContextUsages(conversation)} currentId={liveContext.participantId} label={contextHint}/>}
-      {control === "pause" && hasDraft && <MessageActionButton action="send" label="发送消息" primary disabled={!canSend} onClick={() => void send()}/>}
       {control === "restoring"
         ? <MessageActionButton action="send" label="正在继续会话" primary disabled loading onClick={() => {}}/>
         : control === "send"
-        ? conversation.state === "paused" && !hasDraft
-            ? controlBusy
-                ? <MessageActionButton action="send" label="正在继续会话" primary disabled loading onClick={() => {}}/>
-                : <MessageActionButton action="send" label="继续会话" primary disabled={!canContinue} onClick={() => void resumeConversation()}/>
-            : <MessageActionButton action="send" label={submitLabel} primary disabled={!canSend} loading={busy} onClick={() => void send()}/>
+        ? <MessageActionButton action="send" label={submitLabel} primary disabled={!canSend} loading={busy} onClick={() => void send()}/>
         : control === "pause" ? controlBusy
             ? <MessageActionButton action="pause" label="正在暂停" primary disabled loading onClick={() => {}}/>
-            : <MessageActionButton action="pause" label="暂停当前会话的全部成员" primary disabled={busy || reconnecting} onClick={() => void toggleControl()}/>
+            : hasDraft
+                ? <MessageActionButton action="send" label="发送消息" primary disabled={!canSend} onClick={() => void send()}/>
+                : <MessageActionButton action="pause" label="暂停当前会话的全部成员" primary disabled={busy || reconnecting} onClick={() => void toggleControl()}/>
         : control === "stopping" ? <MessageActionButton action="pause" label="正在停止" primary disabled loading onClick={() => {}}/>
         : <Button disabled>{controlLabels[control]}</Button>}
     </Group>

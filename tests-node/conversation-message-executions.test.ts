@@ -450,7 +450,17 @@ test("layered execution budgets reject aggregate counters that disagree with the
   assert.equal(ConversationExecutionSchema.safeParse({ ...base, budget: { ...budget, maxCalls: 5 } }).success, false);
 });
 
-test("targeted resume allowance expands the named member bucket without growing another member", () => {
+test("an allowance for a member without a bucket grants exactly the requested calls", () => {
+  const execution: any = { budget: { calls: 3, maxCalls: 3, elapsedMs: 0, maxDurationMs: 1000,
+    coordinator: { limit: 1, charged: 1, reserved: 0 },
+    members: [{ participantId: "a", limit: 1, charged: 1, reserved: 0 }, { participantId: "b", limit: 1, charged: 1, reserved: 0 }] } };
+  assert.equal(expandExecutionCallBucket(execution, 1, memberBucket("c")), "expanded");
+  assert.equal(execution.budget.members.find((bucket: any) => bucket.participantId === "c").limit, 1);
+  assert.equal(execution.budget.maxCalls, 4, "the global cap grows only by the requested call");
+  assert.equal(execution.budget.maxCalls, 1 + execution.budget.members.reduce((sum: number, bucket: any) => sum + bucket.limit, 0));
+});
+
+test("targeted resume allowance expands an existing member bucket without growing another member", () => {
   const command = ConversationCommandSchema.parse({ kind: "execution.control", executionId: "x", action: "resume", expectedExecutionRevision: 0,
     allowance: { calls: 2, durationMs: 0, target: { kind: "member", participantId: "b" } } });
   assert.deepEqual(command.kind === "execution.control" && command.allowance?.target, { kind: "member", participantId: "b" });
@@ -464,6 +474,19 @@ test("targeted resume allowance expands the named member bucket without growing 
   assert.equal(execution.budget.coordinator.limit, 1, "the coordinator bucket is unchanged");
   assert.equal(execution.budget.members.find((bucket: any) => bucket.participantId === "a").limit, 1);
   assert.equal(execution.budget.members.find((bucket: any) => bucket.participantId === "b").limit, 3);
+});
+
+test("targeted resume allowance for a participant without a bucket grants only the requested calls", () => {
+  const execution: any = { id: "x", rootMessageId: "root", ownerParticipantId: "a", revision: 0, state: "waiting", waitingReason: "budget",
+    budget: { calls: 3, maxCalls: 3, elapsedMs: 0, maxDurationMs: 300000, coordinator: { limit: 1, charged: 1, reserved: 0 },
+      members: [{ participantId: "a", limit: 1, charged: 1, reserved: 0 }, { participantId: "b", limit: 1, charged: 1, reserved: 0 }] },
+    delegations: [], resultMessageId: null, closingMessageId: null };
+  const value: any = { executions: [execution], participants: [{ id: "a", name: "A" }, { id: "b", name: "B" }, { id: "c", name: "C" }], turns: [], transport: { messages: [] } };
+  controlMessageExecution(value, "x", "resume", 0, { calls: 1, durationMs: 0, target: { kind: "member", participantId: "c" } });
+  assert.equal(execution.budget.maxCalls, 4, "one requested call adds one global call, not the default bucket allowance");
+  assert.equal(execution.budget.members.find((bucket: any) => bucket.participantId === "c").limit, 1);
+  assert.equal(execution.budget.members.find((bucket: any) => bucket.participantId === "a").limit, 1);
+  assert.equal(execution.budget.members.find((bucket: any) => bucket.participantId === "b").limit, 1);
 });
 
 test("prepare failures keep only sanitized classification and mark only transient system errors retryable", () => {
