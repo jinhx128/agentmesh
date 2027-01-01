@@ -17,8 +17,8 @@ import { ConversationClient, type Workspace } from "../packages/sdk/src/client.j
 import { requestRuntimeService } from "../packages/runtime/src/service/client.js";
 import { WorkspaceNavigation, type SidebarConversation } from "../apps/studio-web/src/features/workspaces/WorkspaceNavigation.js";
 import { WorkspaceStartupScreen, WorkspaceView, activityUpdatePending, includeConversationWorkspaces, latestActivityTimestamp } from "../apps/studio-web/src/features/workspaces/WorkspaceClient.js";
-import { ActivityRecordDetail, allActivityRecordRoutes, detailArtifactStatus, formatAgentDisplayName, formatAgentLabel, formatWorkflowDisplayName, loadAllActivityRecords, tokenUsageLabel, WorkspaceActivityRecords, promptSourceLabel, type ActivityRecordView } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
-import { SPREADSHEET_MIME, WorkspaceFilePreview, parseDelimitedPreview, parseSpreadsheetPreview, syntaxLanguage } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
+import { ActivityRecordDetail, allActivityRecordRoutes, detailArtifactStatus, formatAgentDisplayName, formatAgentLabel, formatWorkflowDisplayName, loadAllActivityRecords, RecordAttachmentPreviewPanel, recordDetailAttachments, tokenUsageLabel, WorkspaceActivityRecords, promptSourceLabel, type ActivityRecordView } from "../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js";
+import { FilePreviewContent, SPREADSHEET_MIME, WorkspaceFilePreview, parseDelimitedPreview, parseSpreadsheetPreview, syntaxLanguage } from "../apps/studio-web/src/features/workspaces/WorkspaceFilePreview.js";
 import { AttachmentPreview } from "../apps/studio-web/src/features/workspaces/AttachmentPreview.js";
 import { WorkspaceSettingsView } from "../apps/studio-web/src/features/workspaces/WorkspaceSettingsView.js";
 import { MemberEditor, MemberRoster, NewConversation } from "../apps/studio-web/src/features/workspaces/NewConversation.js";
@@ -219,7 +219,7 @@ test("workspace conversation ui scenarios", groupedScenarios([
   assert.doesNotMatch(html, /class="workspace-new" disabled/);
   assert.doesNotMatch(html, /打开工作空间|workspace-section-label/);
   assert.doesNotMatch(html, /创建协作群|单次/);
-  assert.deepEqual(allActivityRecordRoutes, ["/api/v1/calls", "/api/v1/runs", "/api/calls?scope=all", "/api/runs?scope=all"]);
+  assert.deepEqual(allActivityRecordRoutes, ["/api/v1/calls", "/api/v1/runs"]);
   assert.notEqual(conversationDraftKey("workspace-a", "same"), conversationDraftKey("workspace-b", "same"));
   for (const kind of ["connection", "authentication", "permit", "capability", "timeout"]) assert.ok(deliveryExplanation(kind).length > 5);
   assert.match(deliveryExplanation("unknown"), /核对/);
@@ -811,15 +811,21 @@ test("workspace conversation ui scenarios", groupedScenarios([
   assert.match(source, /aria-label=\{previewVisible \? "收起文件预览" : "展开文件预览"\}/);
   const toolbar = source.slice(source.indexOf('<div className="workspace-toolbar">'), source.indexOf('</div>}', source.indexOf('<div className="workspace-toolbar">')));
   assert.ok(toolbar.indexOf("{previewToggle}") < toolbar.indexOf("{fileToggle}"), "预览按钮排在目录按钮前面");
+  assert.match(source, /const previewHeaderAction = compactTitlebar && previewVisible[\s\S]*?<div className="workspace-file-header-actions">\{previewToggle\}\{!treeOpen && fileToggle\}<\/div>/, "the preview toggle lives in the preview header and the folder toggle joins it only when the file pane is closed");
   assert.match(source, /const panelWithHeader = compactTitlebar && treeOpen && isValidElement\(panelContent\)[\s\S]*?headerAction: fileToggle/);
-  assert.match(source, /<WorkspaceFilePreview headerAction=\{compactTitlebar \? previewToggle : null\} style=\{compactTitlebar \? \{ gridColumn: previewColumn, gridRow: "1 \/ -1" \}/);
+  assert.match(source, /<WorkspaceFilePreview headerAction=\{previewHeaderAction\} style=\{compactTitlebar \? \{ gridColumn: previewColumn, gridRow: "1 \/ -1" \}/);
   assert.match(source, /hidden=\{!treeOpen\} style=\{treeOpen && compactTitlebar \? \{ gridColumn: filesColumn, gridRow: "1 \/ -1" \}/);
   assert.doesNotMatch(source, /className="workspace-topbar workspace-topbar-(?:preview|files)"/);
-  assert.match(source, /\{!previewVisible && previewToggle\}[\s\S]*?\{!treeOpen && fileToggle\}/);
+  assert.match(source, /\{!previewVisible && previewToggle\}[\s\S]*?\{!previewVisible && !treeOpen && fileToggle\}/, "closed toggles sit in the conversation topbar");
+  assert.doesNotMatch(source, /workspace-titlebar-toggles|data-right-panel|rightPanel/, "toggles no longer float over unrelated panel headers");
   const filesPanel = readFileSync("apps/studio-web/src/features/workspaces/WorkspaceFilesPanel.tsx", "utf8");
   assert.match(filesPanel, /workspace-file-tree-header[\s\S]*workspace-file-search[\s\S]*\{headerAction\}/);
   const workspaceCss = readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css", "utf8");
   assert.match(workspaceCss, /is-compact-titlebar \.workspace-file-search \.mantine-TextInput-input\{height:28px/);
+  assert.match(workspaceCss, /\.workspace-app\.is-compact-titlebar \.workspace-topbar\{[^}]*padding:0 10px 0 18px/, "topbar buttons keep the same right offset as panel headers");
+  assert.match(workspaceCss, /\.workspace-file-header-actions\{display:flex;align-items:center;gap:8px;flex:none;margin-right:10px\}/, "preview header toggles match the topbar spacing and right offset");
+  assert.match(workspaceCss, /\.workspace-file-tree-header\{[^}]*padding:0 9px/);
+  assert.match(workspaceCss, /\.workspace-file-tree-header>\.workspace-topbar-action\{flex:none;margin-right:1px\}/, "folder toggle keeps the same right edge as the topbar toggle");
   assert.doesNotMatch(source, /<DetailPanelIcon collapsed=\{!previewVisible\}\/>/);
   assert.match(renderToStaticMarkup(React.createElement(PreviewIcon)), /<svg[^>]*viewBox="0 0 22 22"/);
 }],
@@ -895,7 +901,7 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(css,/\.workspace-settings-page \.settings-sidebar>\.mantine-Tabs-list \.mantine-Tabs-tab\{[^}]*cursor:default\}/,"settings sidebar tabs do not show a hand cursor");
 }],
   ["activity records use a compact master list and expose call/run filters", ()=>{
- const records=[{id:'call-a',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'Review implementation',workspaceLabel:'agentmesh',createdAt:'2026-11-08T01:02:03Z',agentLabel:'codex-cli · gpt-5.5',legacy:true},{id:'run-a',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'Release workflow',workspaceLabel:'agentmesh',createdAt:'2026-11-07T01:02:03Z',legacy:true}];
+ const records=[{id:'call-a',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'Review implementation',workspaceLabel:'agentmesh',createdAt:'2026-11-08T01:02:03Z',agentLabel:'codex-cli · gpt-5.5'},{id:'run-a',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'Release workflow',workspaceLabel:'agentmesh',createdAt:'2026-11-07T01:02:03Z'}];
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records,onOpenConversation:()=>{}})));
  assert.match(html,/运行记录/);assert.match(html,/Review implementation/);assert.match(html,/>Call</);assert.match(html,/>Run</);
  assert.match(html,/workspace-record-kind-control/,"Call/Run 筛选使用紧凑胶囊样式");
@@ -930,7 +936,7 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.equal(tokenUsageLabel(null,75),"输入 未知\u00a0\u00a0输出 75 Token");
 }],
   ["activity records group by day and keep each day to five rows until expanded", ()=>{
- const sameDay=Array.from({length:120},(_,index)=>({id:`call-${index}`,kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:`Record ${index}`,createdAt:'2026-11-08T01:02:03Z',legacy:true}));
+ const sameDay=Array.from({length:120},(_,index)=>({id:`call-${index}`,kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:`Record ${index}`,createdAt:'2026-11-08T01:02:03Z'}));
  const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(WorkspaceActivityRecords,{client:{} as any,records:sameDay,onOpenConversation:()=>{}})));
  assert.equal((html.match(/aria-label="删除运行记录 /g)??[]).length,5,'each day previews five rows');
  assert.match(html,/workspace-record-date-header/);assert.match(html,/workspace-record-date-header[\s\S]*<small[^>]*>120<\/small>/);
@@ -950,28 +956,6 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.doesNotMatch(css,/is-folded[^{]*\{[^}]*background:var\(--studio-n-0\)/,"collapsed record date groups keep their header color");
  assert.match(css,/\.workspace-record-row-wrap:hover \.workspace-record-row-time[^}]*opacity:0/,"hovering a record row swaps the time for the delete action");
  assert.match(css,/\.workspace-record-row-wrap \.workspace-record-row-leading\{[^}]*padding:6px 10px\}/,"record row time aligns with the delete button slot on the right");
-}],
-  ["call detail restores the full 0.3.x metadata and renders prompt/output as Markdown", ()=>{
- const record={id:'call-1',kind:'call' as const,workspaceId:'w',conversationId:null,status:'success',title:'复核接口',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-05T00:00:00Z',legacy:true};
- const detail={schema_version:1,call:{id:'call-1',title:'复核接口',workspace:{id:'w',label:'agentmesh',path:'/ws',current:true},agent_id:'a-1',adapter:'claude-code',model:'opus-4.7',status:'success',cwd:'/ws',created_at:'2026-12-05T00:00:00Z',started_at:'2026-12-05T00:00:00Z',completed_at:'2026-12-05T00:02:10Z',duration_ms:130000,heartbeat_at:null,prompt_source:'inline',prompt_ref:null,output_ref:null,output_path:null,exit_code:0,error_kind:'none',error_summary:null,redaction_state:'not_applied',redactions_applied:[],related_files:[],related_run_ids:['run-9'],related_call_ids:[],tokens_in:1218654,tokens_out:2780,result_status:'accepted',comparison_group_id:null,replaced_by_call_id:null,unsupported_schema:false,warnings:[]},
-  prompt:{present:true,path:'prompt.md',content:'# 需求\n\n- 第一项',truncated:false,sha256:null,redaction_state:null,authoritative:true},
-  output:{present:true,path:'output.md',content:'## 结论\n\n1. 通过',truncated:false,sha256:null,redaction_state:null,authoritative:true},
-  stderr:{present:false,path:null,content:'',truncated:false,sha256:null,redaction_state:null,authoritative:false},
-  result_events:[],warnings:[{code:'dangling_output_path',message:'输出路径不存在',path:'/ws/out.md'}]};
- const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record,state:{status:'ready',call:detail as any},onOpenConversation:()=>{}})));
- assert.match(html,/<h1>需求<\/h1>/,'prompt markdown renders as HTML headings');
- assert.match(html,/<li>第一项<\/li>/,'prompt markdown renders lists');
- assert.match(html,/<h2>结论<\/h2>/);assert.match(html,/<li>通过<\/li>/);
- assert.match(html,/<dt>CLI 工具<\/dt><dd>claude-code<\/dd>/);assert.match(html,/opus-4\.7/);assert.doesNotMatch(html,/<dt>用途<\/dt>/,"用途不再作为用户可见维度");assert.match(html,/Prompt 来源<\/dt><dd[^>]*>直接输入/);assert.match(html,/2分10秒/);
- assert.match(html,/输入<\/dt><dd[^>]*title="1,218,654"[^>]*>1\.2M Token</);assert.match(html,/输出<\/dt><dd[^>]*title="2,780"[^>]*>2\.8K Token</);assert.match(html,/关联 Run/);assert.match(html,/run-9/);
- assert.match(html,/dangling_output_path/);
- assert.match(html,/class="wsc-run-brief" aria-label="调用概览"/,"legacy records still show a task/process/result overview from metadata");
- assert.match(html,/<dt>任务<\/dt><dd title="复核接口">复核接口<\/dd>/);
- assert.match(html,/<dt>过程<\/dt><dd title="耗时 2分10秒，退出码 0">耗时 2分10秒，退出码 0<\/dd>/);
- assert.match(html,/<dt>结果<\/dt><dd title="已完成，详见输出">已完成，详见输出<\/dd>/);
- assert.match(html,/Prompt、Output 与 Stderr/,"成功的 Call 也保留 Stderr 产物标签");
- assert.match(html,/没有 Stderr 记录/);
- assert.match(html,/\d+(?:\.\d+)? (?:B|KB|MB) · prompt\.md/,"产物标题旁显示文件大小");
 }],
   ["modern call detail shows a structured summary and falls back to task/process/result without hiding the overview", ()=>{
  const record={id:'call-summary',kind:'call' as const,workspaceId:'w',conversationId:null,status:'completed',title:'接口复核',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-28T09:00:00Z',result:{stdout:'',stderr:'',exitCode:0}};
@@ -1025,7 +1009,119 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.doesNotMatch(html,/workspace-record-related"><span>附件/,"staged attachments are not repeated as a standalone chip");
  assert.match(html,/class="studio-web-link studio-workspace-file-link" href="file:\/\/\/Users\/zz\/\.local\/share\/agentmesh\/client-v1\/activity\/w\/calls\/call-att\/attachments\/7\.webp"/,"attachment path inside the prompt is clickable");
  assert.match(html,/href="file:\/\/\/Users\/zz\/\.local\/share\/agentmesh\/client-v1\/activity\/w\/calls\/call-att\/attachments\/screen%20shot\.webp"/,"attachment paths with spaces stay fully clickable");
- assert.match(readFileSync("apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.tsx","utf8"),/encoding=base64/,"attachment previews load binary image data");
+ assert.match(readFileSync("apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.tsx","utf8"),/encoding[=:]\s*"?base64/,"attachment previews load binary image data");
+}],
+  ["call and run details open attachments from the header toggle into an ordered right-side preview column", ()=>{
+ const callRecord={id:'call-att-row',kind:'call' as const,workspaceId:'w',conversationId:null,status:'completed',title:'附图讨论',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-28T09:00:00Z'};
+ const attachments=[
+  {name:'shot.webp',path:'attachments/shot.webp',mime_type:'image/webp',size:1200,sha256:'a'.repeat(64)},
+  ...Array.from({length:8},(_,index)=>({name:`需求文档-${index+1}.pdf`,path:`attachments/需求文档-${index+1}.pdf`,mime_type:'application/pdf',size:2048+index})),
+ ];
+ const callDetail={call:{title:'附图讨论',status:'success',attachments},prompt:{text:'问题',truncated:false,size:20}};
+ const callHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record:callRecord,state:{status:'ready',modern:callDetail as any},onOpenConversation:()=>{}})));
+ const callBrief=callHtml.match(/class="wsc-run-brief" aria-label="调用概览"[\s\S]*?<\/section>/)?.[0]??"";
+ assert.doesNotMatch(callBrief,/<dt>附件<\/dt>|record-attachments|record-attachment-chip|record-attachment-thumb/,"overview cards no longer list attachments");
+ const callMore=callHtml.match(/class="call-summary-more-list"[\s\S]*?<\/dl>/)?.[0]??"";
+ assert.doesNotMatch(callMore,/<dt>附件<\/dt>/,"the more-info popover no longer repeats attachment names");
+ const toggle=React.createElement('button',{type:'button',className:'workspace-topbar-action workspace-topbar-icon record-attachment-toggle','aria-label':'展开附件预览',title:'展开附件预览','aria-expanded':false});
+ assert.match(callHtml,/<dt>附件<\/dt><dd>9 个<\/dd>/,"Call summary shows the attachment count in the top facts row");
+ const callFacts=callHtml.match(/<dl class="call-summary-row">[\s\S]*?<\/dl>/)?.[0]??"";
+ assert.match(callFacts,/<dt>工作空间<\/dt>[\s\S]*?<dt>附件<\/dt><dd>9 个<\/dd>/,"Call attachment count sits right after the workspace");
+ const toggledHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record:callRecord,state:{status:'ready',modern:callDetail as any},onOpenConversation:()=>{},previewToggle:toggle})));
+ assert.match(toggledHtml,/class="call-summary-actions">[\s\S]*record-attachment-toggle/,"the detail header carries the attachment preview toggle");
+ assert.match(toggledHtml,/<dt>附件<\/dt><dd>9 个<\/dd>/,"the toggle keeps the summary attachment count");
+ const emptyHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record:{...callRecord,id:'call-empty'},state:{status:'ready',modern:{call:{title:'无附件',status:'success'},prompt:{text:'问题',truncated:false,size:20}} as any},onOpenConversation:()=>{}})));
+ assert.doesNotMatch(emptyHtml,/<dt>附件<\/dt>/,"records without attachments render no attachment row");
+ assert.deepEqual(recordDetailAttachments(callRecord,{status:'ready',modern:callDetail as any}).map(item=>item.name),attachments.map(item=>item.name),"call attachments keep manifest order");
+
+ const runRecord={id:'run-att-row',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'带附件运行',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-28T09:00:00Z'};
+ const runAttachment={name:'需求.pdf',path:'attachments/需求.pdf',mime_type:'application/pdf',size:4096};
+ const runDetail={
+  runStatus:{run_status:'completed',title:'带附件运行',stages:['review'],stage_nodes:[{id:'review',type:'review',occurrence:1}],stage_status:{review:'completed'},stage_assignments:{review:['a-1']},stage_attempts:{review:[{lane_id:'review:a-1',primary_agent:'a-1',actual_agent:'a-1',attempt:1,status:'completed'}]},stage_summaries:{review:[{version:1,task:'审查',outcome:'通过',process:'核对附件',source:'stage',origin:'producer',status:'completed',node_id:'review',agent_id:'a-1'}]},attachments:[runAttachment]},
+  artifacts:[{key:'attachments',name:'attachments',path:'attachments.md',kind:'attachment',stage:'run'},{key:'request',name:'request',path:'request.md',kind:'request',stage:'run'}],
+  events:[],
+ };
+ const runHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{client:{} as any,record:runRecord,state:{status:'ready',modern:runDetail as any},onOpenConversation:()=>{}})));
+ const runBrief=runHtml.match(/class="wsc-run-brief is-panel" aria-label="运行概览"[\s\S]*?<\/section>/)?.[0]??"";
+ assert.doesNotMatch(runBrief,/<dt>附件<\/dt>|record-attachments|record-attachment-chip/,"run overview shares the attachment-free card");
+ assert.deepEqual(recordDetailAttachments(runRecord,{status:'ready',modern:runDetail as any}).map(item=>item.name),['需求.pdf'],"run attachments are listed from status.json");
+ assert.deepEqual(recordDetailAttachments(callRecord,{status:'loading'}),[],"attachments stay hidden until detail loads");
+ const runFacts=runHtml.match(/<dl class="run-facts-row">[\s\S]*?<\/dl>/)?.[0]??"";
+ assert.match(runFacts,/<dt>工作空间<\/dt>[\s\S]*?<dt>附件<\/dt><dd>1 个<\/dd>/,"Run summary shows the attachment count after the workspace");
+ assert.doesNotMatch(runHtml,/wsc-stage-detail-attachments|含附件 1 个/,"stage cards no longer repeat the attachment count");
+ assert.match(runHtml,/title="attachments · 附件清单与摘录（模型视角） · 运行"/,"the attachments artifact is labelled as the model-facing manifest");
+ const source=readFileSync("apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.tsx","utf8");
+ assert.match(source,/const collection = record\.kind === "call" \? "calls" : "runs"/,"previews and downloads address both calls and runs");
+ assert.doesNotMatch(source,/record\.legacy \? `\/api\//,"record attachment URLs use only the current API endpoint");
+ assert.doesNotMatch(source,/record\.legacy \? "attachments"/,"record attachments have no legacy endpoint fallback");
+ assert.match(source,/if \(state\.status !== "ready" \|\| !state\.modern\) return \[\]/,"attachment previews only read modern record details");
+ assert.match(source,/const recordAttachmentKey = \(record: AttachmentRecordIdentity, attachment: CallAttachmentMeta\) =>[\s\S]*?record\.workspaceId[\s\S]*?record\.kind[\s\S]*?record\.id[\s\S]*?record\.createdAt[\s\S]*?attachment\.sha256[\s\S]*?attachment\.size/,"attachment preview cache keys include workspace, record time and attachment version");
+ assert.match(source,/const key = recordAttachmentKey\(record, attachment\);[\s\S]*?recordAttachmentImageCache\.get\(key\)/,"image preview cache shares the versioned attachment key");
+ assert.match(source,/const attachmentCachePrefix = \(record: Pick<ActivityRecordView, "workspaceId" \| "kind" \| "id">\)/,"deleted records purge attachment caches by record prefix");
+ assert.match(source,/for \(const key of recordAttachmentImageCache\.keys\(\)\) if \(key\.startsWith\(prefix\)\) recordAttachmentImageCache\.delete\(key\)/,"image cache entries are cleared when a record is deleted");
+ assert.match(source,/const epoch = attachmentEpoch\.current;[\s\S]*?const current = \(\) => attachmentEpoch\.current === epoch && attachmentRequests\.current\.has\(tab\.key\)/,"preview completions verify their generation and request are still current");
+ assert.match(source,/if \(recordAttachmentImageCache\.get\(key\) === pending\) recordAttachmentImageCache\.delete\(key\)/,"a failed image request only removes its own cache entry");
+ assert.match(source,/selected\?\.createdAt/,"detail loading and attachment tabs refresh when the record version changes");
+ assert.match(source,/recordAttachmentKey\(selectedAttachmentRecord, attachment\)/,"preview tabs use the versioned attachment key");
+ assert.doesNotMatch(source,/legacy: selected\.legacy === true|legacy: true, createdAt: (?:call|run)\./,"record attachment requests carry no legacy flag");
+ assert.doesNotMatch(source,/legacyAttachmentMatch|readLegacyAttachment|prepareLegacyAttachmentRevealPath/,"legacy attachment compatibility is removed");
+ assert.match(source,/preview: "1"/,"record attachments request the same extracted preview as conversation files");
+ assert.match(source,/locate: "1"/,"reveal resolves a safe copy path on the runtime instead of exposing private activity storage");
+ assert.doesNotMatch(source,/recordAttachmentDownloadUrl|下载附件原始文件|>下载附件</,"record attachment previews no longer render a download button");
+ assert.match(source,/FilePreviewContent preview=\{preview\}/,"record attachment previews reuse the conversation file preview renderer");
+ assert.match(source,/ATTACHMENT_IMAGE_PREVIEW_MAX_BYTES = 16 \* 1024 \* 1024/,"image previews stop at the server base64 limit");
+ assert.match(source,/onOpenAttachment=\{openAttachment\}/,"record details open attachments in the page-level right preview column");
+ assert.match(source,/const selectedAttachments = selected && detailKeyRef\.current === selectedRecordKey \? recordDetailAttachments\(selected, detail\) : \[\]/,"the preview column lists all attachments of the selected record only after its detail loads");
+ assert.match(source,/const attachmentTabs = allAttachmentTabs\.filter\(tab => !closedAttachmentKeys\.includes\(tab\.key\)\)/,"open attachments keep their manifest order");
+ assert.match(source,/aria-label=\{attachmentPreviewVisible \? "收起附件预览" : "展开附件预览"\}/,"the toggle mirrors the conversation preview button labels");
+ assert.match(source,/disabled=\{!selectedAttachments\.length\}/,"the toggle is disabled when the record has no attachments");
+ assert.match(source,/previewToggle=\{attachmentPreviewVisible \? undefined : attachmentToggle\}/,"the toggle moves from the detail header into the preview header when open");
+ assert.match(source,/RecordAttachmentPreviewPanel client=\{client\} headerAction=\{attachmentToggle\} tabs=\{attachmentTabs\} activeKey=\{activeTabKey\}/,"the records page renders a right-side preview column with header action");
+ assert.match(source,/locate: "1"/,"reveal resolves a safe copy path on the runtime instead of exposing private activity storage");
+ assert.match(source,/desktop_reveal_workspace_file/,"reveal uses the desktop Finder/Folder reveal command like conversation files");
+ assert.match(source,/\/Mac\/i\.test\(navigator\.platform\) \? "在访达中显示" : "在文件夹中显示"/,"reveal label follows the desktop platform like the workspace file preview");
+ assert.match(source,/has-preview/,"the shell adds a third column only while attachments are open");
+ assert.doesNotMatch(source,/RecordAttachmentList|RecordAttachmentThumbnail|RecordAttachmentChip|RecordAttachmentModalBody|useRecordAttachmentPreview/,"the overview attachment list and modal preview are gone");
+ const sheetHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(FilePreviewContent,{preview:{path:'销售.xlsx',size:120,hash:'h',version:'v',mimeType:SPREADSHEET_MIME,text:'## 销售数据\n订单编号\t产品\nORD-001\t智能手表',truncated:false,binary:true},contentKey:'xlsx'})));
+ assert.match(sheetHtml,/aria-label="表格预览"/,"shared preview renders extracted spreadsheet sheets");
+ assert.match(sheetHtml,/ORD-001/);
+ const previewSource=readFileSync("apps/studio-web/src/features/workspaces/WorkspaceFilePreview.tsx","utf8");
+ assert.match(previewSource,/export function FilePreviewContent/);
+ assert.match(previewSource,/export function FileTabIcon/,"the records preview column reuses the file tab icons");
+ const panelRecord={id:'run-att-panel',kind:'run' as const,workspaceId:'w'};
+ const panelAttachment={name:'销售.xlsx',path:'attachments/销售.xlsx',mime_type:SPREADSHEET_MIME,size:120,sha256:'a'.repeat(64)};
+ const panelTabs=[
+   {key:'run:run-att-panel:attachments/销售.xlsx',title:'销售.xlsx',record:panelRecord,attachment:panelAttachment,state:'ready' as const,preview:{path:'销售.xlsx',size:120,hash:'h',version:'v',mimeType:SPREADSHEET_MIME,text:'## 销售数据\n订单编号\t产品\nORD-001\t智能手表',truncated:false,binary:true}},
+   {key:'run:run-att-panel:attachments/需求.pdf',title:'需求.pdf',record:panelRecord,attachment:{name:'需求.pdf',path:'attachments/需求.pdf',mime_type:'application/pdf',size:200},state:'loading' as const},
+ ];
+ const panelHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(RecordAttachmentPreviewPanel,{
+  client:{} as any,
+  desktopCapability:true,
+  tabs:panelTabs,
+  activeKey:'run:run-att-panel:attachments/销售.xlsx',onActivate:()=>{},onClose:()=>{},
+  headerAction:React.createElement('button',{type:'button',className:'workspace-topbar-action workspace-topbar-icon record-attachment-toggle','aria-label':'收起附件预览','aria-expanded':true}),
+ })));
+ assert.match(panelHtml,/class="workspace-file-preview record-attachment-preview-panel" aria-label="附件预览"/,"the preview column follows the conversation file preview layout");
+ assert.match(panelHtml,/role="tab" aria-selected="true"[^>]*><span class="workspace-file-tab-type is-sheet"[\s\S]*?<span class="workspace-file-tab-title">销售\.xlsx<\/span>/,"open attachments appear as tabs with type icons");
+ assert.ok(panelHtml.indexOf('workspace-file-tab-title">销售.xlsx')<panelHtml.indexOf('workspace-file-tab-title">需求.pdf'),"tabs keep the manifest order");
+ assert.match(panelHtml,/aria-label="关闭 销售\.xlsx"/,"tabs can be closed from the preview column");
+ assert.match(panelHtml,/aria-label="收起附件预览"/,"the preview header keeps the collapse toggle like conversation");
+ assert.doesNotMatch(panelHtml,/download=1|下载附件/,"the preview column no longer offers a download action");
+ assert.match(panelHtml,/aria-label="表格预览"/,"the right column renders extracted spreadsheets");
+ assert.match(panelHtml,/ORD-001/);
+ assert.match(panelHtml,/在(?:访达|文件夹)中显示/,"the panel offers Finder/Folder reveal like conversation previews");
+ const browserPanelHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(RecordAttachmentPreviewPanel,{client:{} as any,tabs:panelTabs,activeKey:'run:run-att-panel:attachments/销售.xlsx',onActivate:()=>{},onClose:()=>{}})));
+ assert.doesNotMatch(browserPanelHtml,/在(?:访达|文件夹)中显示/,"browser-hosted Studio does not offer a Desktop reveal action without Tauri IPC");
+ const truncatedPanelHtml=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(RecordAttachmentPreviewPanel,{client:{} as any,desktopCapability:true,tabs:[{...panelTabs[0]!,preview:{...panelTabs[0]!.preview!,truncated:true}}],activeKey:panelTabs[0]!.key,onActivate:()=>{},onClose:()=>{}})));
+ assert.match(truncatedPanelHtml,/已截断/,"truncated document and markdown previews surface the cut-off in the attachment header");
+ assert.doesNotMatch(panelHtml,/复制暂存路径/,"the staged-path copy button is removed from the preview actions");
+ const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
+ assert.match(css,/\.record-attachment-preview-panel \.workspace-file-preview-header\{height:44px;min-height:44px\}/,"the attachment preview header matches the 44px conversation topbar");
+ assert.match(css,/\.record-attachment-preview-panel \.workspace-file-preview-header>\.workspace-topbar-action\{margin-right:22px\}/,"the toggle keeps the same right offset after moving into the preview header");
+ assert.match(css,/\.record-attachment-toggle:disabled\{/,"the attachment toggle greys out when disabled");
+ assert.match(css,/\.workspace-record-detail-body \.call-summary-headline,\.workspace-record-detail-body \.run-summary-headline\{box-sizing:border-box;height:44px;min-height:44px/,"call and run detail top bands share the conversation topbar height");
+ assert.match(css,/\.workspace-record-detail-column>header\{box-sizing:border-box;height:44px;min-height:44px/,"recovery center detail headers share the same height");
+ assert.match(css,/\.workspace-record-detail-body \.call-summary-title dd,\.workspace-record-detail-body \.run-summary-title dd,\.workspace-record-detail-title\{font-size:var\(--studio-fs-xl\);font-weight:700;line-height:1\.4;letter-spacing:-\.25px;color:var\(--studio-n-9\)\}/,"call, run and recovery titles share the conversation topbar typography");
 }],
   ["modern call detail unwraps JSON output, keeps stderr available, and gives ID/title/directory two columns", ()=>{
  const record={id:'call-2',kind:'call' as const,workspaceId:'w',conversationId:null,status:'completed',title:'预设讨论',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-18T01:59:29Z',result:{stdout:JSON.stringify({schema_version:2,call_id:'call-2',status:'success',result_status:'accepted',exit_code:0,output:'## 结论\n\n- 保留 Agent'}),stderr:'',exitCode:0}};
@@ -1095,26 +1191,13 @@ test("workspace conversation ui scenarios", groupedScenarios([
   assert.match(detail(missing, {}), /<dt>状态<\/dt><dd title="结果未知" data-tone="muted">/);
   assert.doesNotMatch(detail(stale, { call: { status: "running" } }), /仍在执行/);
 }],
-  ["activity detail tolerates legacy Call timeouts and malformed modern Run stages", () => {
-  const record = { id: "old", kind: "call" as const, workspaceId: "w", conversationId: null, status: "timed_out", legacy: true };
-  const preview = { present: false, content: "" };
+  ["activity detail tolerates malformed modern Run stages", () => {
+  const record = { id: "old", kind: "run" as const, workspaceId: "w", conversationId: null, status: "completed" };
   const render = (record: ActivityRecordView, state: React.ComponentProps<typeof ActivityRecordDetail>["state"]) =>
     renderToStaticMarkup(React.createElement(MantineProvider, {}, React.createElement(ActivityRecordDetail, {
       client: {} as any, record, state, onOpenConversation() {},
     })));
-  assert.match(render(record, { status: "ready", call: {
-    call: { id: "old", status: "timed_out", adapter: "test", cwd: "/tmp", workspace: { label: "w", path: "/tmp" }, result_status: "unprocessed" },
-    prompt: preview, output: preview, stderr: preview, result_events: [], warnings: [],
-  } as any }), /<dt>状态<\/dt><dd title="已超时" data-tone="danger">/);
-  const timedOutWithOutput = render(record, { status: "ready", call: {
-    call: { id: "old", status: "timed_out", adapter: "test", cwd: "/tmp", workspace: { label: "w", path: "/tmp" }, result_status: "unprocessed" },
-    prompt: { present: false, content: "" },
-    output: { present: true, path: "output.md", content: "我会只读核对", truncated: false },
-    stderr: { present: true, path: "stderr.txt", content: "WARN partial", truncated: false },
-    result_events: [], warnings: [],
-  } as any });
-  assert.equal((timedOutWithOutput.match(/调用超时，以下为超时前捕获的部分输出，可能不完整。/g) ?? []).length, 1, "partial-output note only appears on the Output tab");
-  const html = render({ ...record, kind: "run", legacy: false, status: "completed" }, {
+  const html = render(record, {
     status: "ready", modern: { runStatus: { run_status: "success", stages: {} } } as any,
   });
   assert.match(html, /<dt>运行状态<\/dt><dd title="结果未知" data-tone="muted">/);
@@ -1490,6 +1573,8 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(css,/\.call-summary-title dd\{[^}]*font-size:20px/,"Call headline title size matches Run");
  assert.match(css,/\.call-summary-title dd\{[^}]*color:#17171C/,"Call headline title color matches Run");
  assert.match(css,/\.call-summary-headline\{[^}]*gap:16px/,"Call headline spacing matches Run");
+ assert.match(css,/\.call-summary-row>div\.is-wide\{flex:0 1 auto\}/,"Workspace hugs its text so the attachment count sits right after it");
+ assert.match(css,/\.call-summary-row>div\.call-summary-result\{align-items:center;margin-left:auto\}/,"Call result badge stays pinned to the right edge");
  assert.match(css,/\.call-summary-row\{[^}]*gap:6px 20px/,"Call fact row spacing matches Run");
  assert.match(css,/\.run-facts-row>div\.is-duration dd\{[^}]*color:#7047FF/,"Run elapsed time matches Call duration emphasis");
  assert.match(css,/\.run-facts-members dd\{[^}]*flex-wrap:wrap/,"Run member chips wrap instead of overflowing");
@@ -1497,9 +1582,12 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(css,/\.run-participant\{[^}]*font-size:11px/,"Run member chips are smaller than the surrounding facts");
  assert.match(css,/\.wsc-run-brief-rows>div\{[^}]*grid-template-columns:max-content minmax\(0,1fr\)/,"Call/Run overview labels size to content so the value sits close");
  assert.match(css,/\.wsc-stage-meta-line\{[^}]*border-bottom:1px solid #F3F2F7/,"Stage executor meta is separated from details by a divider");
- assert.match(css,/\.wsc-stage-flow-wrap\{[^}]*flex:1 0 auto/,"Stage flow wrapper stretches with the tab panel");
+ assert.match(css,/\.workspace-record-detail-body\{padding-bottom:14px\}/,"detail body keeps a slim bottom gutter");
+ assert.match(css,/\.wsc-stage-flow-wrap\{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1;min-height:0\}/,"Stage flow fills the panel height so the stage card border stays visible without adding extra bottom spacing");
  assert.match(css,/\.wsc-stage-flow\{[^}]*justify-content:flex-start/,"Stage flow keeps stages aligned to the left instead of centering");
- assert.match(css,/\.wsc-stage-detail\{[^}]*flex:0 0 auto/,"Stage detail card hugs its content instead of leaving blank filler space");
+ assert.match(css,/\.wsc-stage-detail\{[^}]*flex:1 1 auto;[^}]*min-height:0;padding:12px 14px 0;border:1px solid #ECECF3;border-radius:10px;background:#fff;overflow:auto\}/,"Stage detail keeps its rounded border fixed while its content scrolls like Call artifacts");
+ assert.match(css,/\.wsc-stage-flow-scroll\{flex:none;min-width:0;overflow-x:auto/,"Stage flow navigation keeps its natural height when stage detail content is long");
+ assert.match(css,/\.run-section-panel:has\(>\.wsc-stage-flow-wrap\)\{overflow:hidden\}/,"Stage tab panel delegates scrolling to the stage detail card");
  assert.match(css,/\.wsc-stage-detail-purpose\{[^}]*font-size:12px/,"Stage purpose is displayed as a compact line");
  assert.match(css,/\.wsc-stage-detail-brief>div\{[^}]*align-items:baseline/,"Stage brief aligns task and result labels with their values");
  assert.match(css,/\.run-disclosure-chevron\{[^}]*transform:translate\(-2\.5px,0\) rotate\(-45deg\)/,"closed disclosure chevron is optically centered");
@@ -1524,7 +1612,6 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.doesNotMatch(callLoading,/运行中/,"the list's stale running status is not shown while loading");
  const callRecord={id:'call-synced',kind:'call' as const,workspaceId:'w',conversationId:null,status:'running',title:'已成功调用'};
  assert.equal(detailArtifactStatus(callRecord,{modern:{call:{status:'success'}}}),"success","loaded detail status overrides the stale list snapshot");
- assert.equal(detailArtifactStatus(callRecord,{call:{call:{status:'failed'}} as any}),"failed");
  assert.equal(detailArtifactStatus({...callRecord,kind:'run'},{modern:{runStatus:{run_status:'completed'}} as any}),"completed");
  assert.equal(detailArtifactStatus(callRecord,{modern:{}}),undefined);
 }],
@@ -1977,28 +2064,6 @@ test("workspace conversation ui scenarios", groupedScenarios([
  const css=readFileSync("apps/studio-web/src/features/workspaces/workspace-client.css","utf8");
  assert.match(css,/\.run-artifact-nav\{[^}]*overflow-y:auto/,"artifact navigation scrolls independently");
 }],
-  ["legacy run detail keeps repeated stage nodes, summaries, and workflow metadata", ()=>{
- const record={id:'legacy-run',kind:'run' as const,workspaceId:'w',conversationId:null,status:'completed',title:'旧版重复审查',workspaceLabel:'agentmesh',workspacePath:'/ws',createdAt:'2026-12-28T01:00:00Z',legacy:true};
- const summary=(agent_id:string,outcome:string)=>({version:1,task:'审查',outcome,process:'核对',source:'stage',generated_at:'2026-12-28T01:01:00Z',source_ref:`reviews/${agent_id}.md`,node_id:'review',agent_id});
- const run={
-  run_id:'legacy-run',title:'旧版重复审查',run_status:'completed',workflow:'w-review-twice',stages:['review','review'],
-  stage_nodes:[{id:'review_1',type:'review',occurrence:1},{id:'review_2',type:'review',occurrence:2}],
-  stage_status:{review_1:'completed',review_2:'completed'},stage_timing:[{stage:'review_1',duration_ms:10,attempt_count:1},{stage:'review_2',duration_ms:20,attempt_count:1}],
-  stage_assignments:{review_1:['a-1'],review_2:['a-2']},stage_attempts:{},
-  stage_summaries:{review_1:[summary('a-1','第一次审查')],review_2:[summary('a-2','第二次审查')]},
-  workspace:{id:'w',label:'agentmesh',path:'/ws'},created_at:'2026-12-28T01:00:00Z',updated_at:'2026-12-28T01:02:00Z',
- };
- const html=renderToStaticMarkup(React.createElement(MantineProvider,{},React.createElement(ActivityRecordDetail,{
-  client:{} as any,record,state:{status:'ready',run:{summary:run,status:{},events:[],artifacts:[],run_actions:{state:'completed',actions:[]},review_release:{} as any} as any},onOpenConversation:()=>{},
- })));
- assert.match(html,/<button[^>]*aria-selected="true"[^>]*data-stage-id="review_1"/);
- assert.match(html,/<button[^>]*aria-selected="false"[^>]*data-stage-id="review_2"/);
- assert.match(html,/第一次审查/);
- assert.match(html,/第二次审查/);
- assert.match(html,/<dt>工作流 ID<\/dt><dd title="w-review-twice">w-review-twice<\/dd>/);
- const source=readFileSync("apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.tsx","utf8");
- assert.match(source,/\["工作流名称", formatWorkflowDisplayName\(run\.workflow, workflowNames\)\]/);
-}],
   ["single effective member hides role labels while historical multi-member rounds keep them", ()=>{
  const conversation:any={id:'c',workspaceId:'w',title:'成员退出',state:'active',primaryParticipantId:'a',participants:[
   {id:'a',name:'Alice',enabled:true,sessionEpoch:1,profileId:'p'},
@@ -2046,7 +2111,7 @@ test("workspace conversation ui scenarios", groupedScenarios([
  assert.match(recordsSource, /document\.visibilityState !== "hidden"/);
  assert.match(recordsSource, /delay = active\(\) \? Math\.min\(30000, Math\.round\(delay \* 1\.5\)\) : 30000/);
  assert.match(clientSource, /if \(document\.visibilityState === "hidden"\)/);
- assert.match(recordsSource, /\[client, selected\?\.workspaceId, selected\?\.kind, selected\?\.id, selected\?\.status, selected\?\.outcome\?\.status\]/);
+ assert.match(recordsSource, /\[client, selected\?\.workspaceId, selected\?\.kind, selected\?\.id, selected\?\.createdAt, selected\?\.status, selected\?\.outcome\?\.status\]/);
  assert.match(recordsSource, /const sameRecord = detailKeyRef\.current === key;/);
  assert.match(clientSource, /if \(currentInflight && !\(mode === "show" && currentInflight\.mode === "refresh"\)\) return currentInflight\.promise;/);
  assert.match(clientSource, /recordsInFlight\.current\?\.token === token/);

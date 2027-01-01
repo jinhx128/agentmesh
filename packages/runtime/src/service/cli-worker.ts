@@ -3,7 +3,7 @@ import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { ConversationStorage } from "../conversations/storage.js";
 import { ActivityError, createActivityJournal, type ActivityRequest } from "./activity.js";
-import { readActivityArtifact, readActivityArtifactBase64 } from "./artifacts.js";
+import { prepareActivityArtifactRevealPath, readActivityArtifact, readActivityArtifactBase64, readActivityAttachmentPreview } from "./artifacts.js";
 import { startInvocationProcess, type InvocationProcessResult } from "../invocations/process.js";
 import { assertNoLegacyWriters, inspectLegacyWriters } from "../invocations/legacy-writers.js";
 import type { RuntimeCliWorkerCommand, RuntimeCliWorkerResult, RuntimeWorkImpact } from "./types.js";
@@ -170,10 +170,28 @@ export function createRuntimeCliWorkerHandler(options: RuntimeCliWorkerOptions):
         const kind = artifactRoute[1] === "calls" ? "call" : "run";
         const records = await journal.records(kind, workspaceId, artifactRoute[2]);
         if (!records.length) { json(response, 404, { code: "NOT_FOUND" }); return true; }
-        try { json(response, 200, url.searchParams.get("encoding") === "base64"
-          ? readActivityArtifactBase64(await store.activityRoot(workspaceId), kind, artifactRoute[2], relative)
-          : readActivityArtifact(await store.activityRoot(workspaceId), kind, artifactRoute[2], relative, { full: url.searchParams.get("full") === "1" })); }
-        catch (error) { json(response, (error as NodeJS.ErrnoException).code === "ENOENT" ? 404 : 400, { code: (error as NodeJS.ErrnoException).code === "ENOENT" ? "NOT_FOUND" : "INVALID_ARTIFACT" }); }
+        try {
+          const authority = await store.activityRoot(workspaceId);
+          if (url.searchParams.get("locate") === "1") {
+            json(response, 200, { path: prepareActivityArtifactRevealPath(authority, kind, artifactRoute[2], relative) });
+            return true;
+          }
+          if (url.searchParams.get("preview") === "1") {
+            json(response, 200, await readActivityAttachmentPreview(authority, kind, artifactRoute[2], relative, {
+              name: url.searchParams.get("name") ?? undefined,
+              mimeType: url.searchParams.get("mimeType") ?? undefined,
+            }));
+            return true;
+          }
+          json(response, 200, url.searchParams.get("encoding") === "base64"
+          ? readActivityArtifactBase64(authority, kind, artifactRoute[2], relative)
+          : readActivityArtifact(authority, kind, artifactRoute[2], relative, { full: url.searchParams.get("full") === "1" })); }
+        catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          const invalid = error instanceof Error && error.message === "INVALID_ARTIFACT";
+          const status = code === "ENOENT" ? 404 : invalid ? 400 : 500;
+          json(response, status, { code: status === 404 ? "NOT_FOUND" : status === 400 ? "INVALID_ARTIFACT" : "ARTIFACT_READ_FAILED" });
+        }
         return true;
       }
       if (recordsRoute && request.method === "GET" && journal) {

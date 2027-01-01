@@ -17,6 +17,10 @@ export interface StudioRequestHandlerOptions {
   workspaceRegistryPath?: string;
   generalSettingsPath?: string;
   discovery: StudioDiscovery;
+  /** Current runtime client authority root used for active Run deletion guards. */
+  activityAuthorityRoot?: string;
+  /** Override for tests or hosts that resolve active Runs themselves. */
+  activeAgentDeletionRefusal?: (agentId: string) => string | undefined | Promise<string | undefined>;
 }
 
 export interface RouteContext {

@@ -5,8 +5,6 @@ try {
   let value: unknown;
   if (workerData.kind === "conversationTools") value = (await import("@agentmesh/runtime/src/conversations/tools.js")).conversationTools();
   else if (workerData.kind === "conversationToolModels") value = (await import("@agentmesh/runtime/src/conversations/tools.js")).conversationToolModels(workerData.input.toolId);
-  else if (workerData.kind === "runs") value = (await import("./packet-browser.js")).listStudioRunIndex(workerData.input);
-  else if (workerData.kind === "calls") value = (await import("./calls-browser.js")).listStudioCalls(workerData.input);
   else if (workerData.kind === "catalog") value = (await import("./catalog.js")).readStudioCatalog(workerData.input);
   else if (workerData.kind === "agents") value = (await import("./agent-lifecycle.js")).readStudioAgents(workerData.input);
   else if (workerData.kind === "settings") value = (await import("./advanced-settings.js")).readStudioAdvancedSettings(workerData.input);

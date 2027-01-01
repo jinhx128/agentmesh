@@ -44,6 +44,8 @@ test("file browsing is bounded and excludes private metadata, nested links and h
         assert.equal(MAX_PREVIEW_BYTES, 64 * 1024 * 1024);
         assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/conversations/c/files?operation=preview&path=a.xlsx")), 75_000);
         assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/conversations/c/files?operation=attachment&attachmentId=a")), 75_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/runs/run-1/artifacts?workspaceId=w&path=attachments/a.pdf&preview=1")), 75_000);
+        assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/calls/call-1/artifacts?workspaceId=w&path=attachments/a.png&encoding=base64")), 10_000);
         assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/conversations/c/files?operation=root")), 10_000);
         assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/agents"), "POST"), 300_000);
         assert.equal(desktopRuntimeHeaderTimeoutMs(new URL("http://127.0.0.1/api/v1/agents/a-1"), "PUT"), 300_000);

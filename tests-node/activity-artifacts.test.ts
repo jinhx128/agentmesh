@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdtempSync, mkdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { readActivityArtifact, readActivityArtifactBase64 } from "../packages/runtime/src/service/artifacts.js";
-import { completeCallRecord, createCallRecord } from "../packages/runtime/src/calls/history.js";
-import { readStudioCall } from "../packages/app-server/src/calls-browser.js";
+import { prepareActivityArtifactRevealPath, publishRevealCopy, readActivityArtifact, readActivityArtifactBase64, readActivityAttachmentPreview } from "../packages/runtime/src/service/artifacts.js";
 import { writeFileAtomic } from "../packages/runtime/src/packet/io.js";
 import { secureActivityTree } from "../packages/runtime/src/service/activity.js";
+import { MAX_ATTACHMENT_FILE_BYTES, MAX_ATTACHMENT_TOTAL_BYTES } from "../packages/runtime/src/attachments.js";
 
 test("activity artifacts return a bounded preview by default and full stderr on request", () => {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-activity-artifact-")));
@@ -48,20 +47,62 @@ test("staged call attachments can be read as base64 previews without escaping th
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("legacy studio call detail returns complete stderr when full is requested", () => {
-  const workspace = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-legacy-call-full-")));
+test("staged record attachments preview text, spreadsheets and documents like conversation files", async () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-activity-preview-")));
   try {
-    const call = createCallRecord({ workspace, cwd: workspace, agentId: "a", adapter: "command", promptSource: "inline", promptContent: "ask" });
-    const stderr = "e".repeat(40_000) + "STDERR_TAIL_MARKER";
-    completeCallRecord(call, { status: "success", stdout: "ok", stderr });
-    const preview = readStudioCall(call.record.id, { cwd: workspace });
-    assert.equal(preview.stderr.truncated, true);
-    const full = readStudioCall(call.record.id, { cwd: workspace, full: true });
-    assert.equal(full.stderr.truncated, false);
-    assert.equal(full.stderr.content, stderr);
-  } finally { rmSync(workspace, { recursive: true, force: true }); }
+    const dir = path.join(root, "runs", "run-1", "attachments");
+    mkdirSync(path.join(root, "runs"), { mode: 0o700 });
+    mkdirSync(path.join(root, "runs", "run-1"), { mode: 0o700 });
+    mkdirSync(dir, { mode: 0o700 });
+    copyFileSync("tests-node/fixtures/documents/sales-preview.xlsx", path.join(dir, "sales-preview.xlsx"));
+    chmodSync(path.join(dir, "sales-preview.xlsx"), 0o600);
+    writeFileSync(path.join(dir, "notes.md"), "# 标题\n\n正文", { mode: 0o600 });
+    const sheet = await readActivityAttachmentPreview(root, "run", "run-1", "attachments/sales-preview.xlsx", { name: "sales-preview.xlsx", mimeType: "application/octet-stream" });
+    assert.equal(sheet.mimeType, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    assert.equal(sheet.binary, true);
+    assert.match(sheet.text!, /## 销售数据/);
+    assert.match(sheet.text!, /ORD-001/);
+    const markdown = await readActivityAttachmentPreview(root, "run", "run-1", "attachments/notes.md", { name: "notes.md", mimeType: "text/markdown" });
+    assert.equal(markdown.text, "# 标题\n\n正文");
+    assert.equal(markdown.truncated, false);
+    await assert.rejects(() => readActivityAttachmentPreview(root, "run", "run-1", "../other/attachments/x"), /INVALID_ARTIFACT/);
+    const revealed = prepareActivityArtifactRevealPath(root, "run", "run-1", "attachments/notes.md");
+    assert.notEqual(path.dirname(revealed), dir, "reveal copies stay outside the private authority tree so Finder metadata cannot break storage validation");
+    assert.equal(path.basename(revealed), "notes.md");
+    assert.equal(readFileSync(revealed, "utf8"), "# 标题\n\n正文");
+    assert.equal(statSync(revealed).mode & 0o077, 0, "revealed copies stay private to the current user");
+    assert.throws(() => prepareActivityArtifactRevealPath(root, "run", "run-1", "../other/attachments/x"), /INVALID_ARTIFACT/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("repeated reveal keeps user-edited copies and never leaves partial copies", () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-activity-reveal-")));
+  try {
+    const dir = path.join(root, "runs", "run-reveal", "attachments");
+    mkdirSync(path.join(root, "runs"), { mode: 0o700 });
+    mkdirSync(path.join(root, "runs", "run-reveal"), { mode: 0o700 });
+    mkdirSync(dir, { mode: 0o700 });
+    const original = "原始内容\n", edited = "用户修改后的内容\n";
+    writeFileSync(path.join(dir, "notes.md"), original, { mode: 0o600 });
+    const first = prepareActivityArtifactRevealPath(root, "run", "run-reveal", "attachments/notes.md");
+    assert.equal(path.basename(first), "notes.md");
+    assert.equal(readFileSync(first, "utf8"), original);
+    writeFileSync(first, edited);
+    const second = prepareActivityArtifactRevealPath(root, "run", "run-reveal", "attachments/notes.md");
+    assert.notEqual(second, first, "an edited reveal copy is not overwritten");
+    assert.equal(readFileSync(first, "utf8"), edited, "the user's edited copy stays intact");
+    assert.equal(readFileSync(second, "utf8"), original, "the repeat reveal gets an intact source copy");
+    assert.match(path.basename(second), /^notes-[0-9a-f]{8}\.md$/);
+    assert.equal(prepareActivityArtifactRevealPath(root, "run", "run-reveal", "attachments/notes.md"), second, "identical content reuses the content-addressed copy");
+    assert.deepEqual(readdirSync(path.dirname(second)).filter(name => name.startsWith(".copy-")), [], "temporary copies are cleaned up");
+    assert.equal(readdirSync(dir).includes(".DS_Store"), false, "Finder metadata never appears in private storage");
+    writeFileSync(path.join(dir, "notes.md"), "更新后的附件\n", { mode: 0o600 });
+    const changed = prepareActivityArtifactRevealPath(root, "run", "run-reveal", "attachments/notes.md");
+    assert.notEqual(changed, first);
+    assert.notEqual(changed, second);
+    assert.equal(readFileSync(changed, "utf8"), "更新后的附件\n");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
 
 test("only the exact CLI call envelope is unwrapped, preserving business JSON output", async () => {
   const { unwrapCallOutput } = await import("../apps/studio-web/src/features/workspaces/WorkspaceActivityRecords.js");
@@ -71,19 +112,6 @@ test("only the exact CLI call envelope is unwrapped, preserving business JSON ou
   assert.equal(unwrapCallOutput(business), business);
   const partial = JSON.stringify({ schema_version: 2, output: "keep", summary: "business" });
   assert.equal(unwrapCallOutput(partial), partial);
-});
-
-test("legacy studio call full output is still bounded to 32 MiB", () => {
-  const workspace = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-legacy-call-limit-")));
-  try {
-    const call = createCallRecord({ workspace, cwd: workspace, agentId: "a", adapter: "command", promptSource: "inline", promptContent: "ask" });
-    const limit = 32 * 1024 * 1024;
-    writeFileSync(path.join(call.callDir, "stderr.txt"), Buffer.alloc(limit + 16, 72));
-    const full = readStudioCall(call.record.id, { cwd: workspace, full: true });
-    assert.equal(full.stderr.truncated, true);
-    assert.equal(full.stderr.content.length, limit);
-    assert.ok(full.stderr.content.startsWith("HHHH"));
-  } finally { rmSync(workspace, { recursive: true, force: true }); }
 });
 
 test("AgentMesh atomically written and agent-produced activity artifacts stay private", () => {
@@ -103,4 +131,23 @@ test("AgentMesh atomically written and agent-produced activity artifacts stay pr
     symlinkSync(atomic, path.join(runDir, "alias"));
     assert.throws(() => secureActivityTree(runDir), /UNSAFE_ACTIVITY_ARTIFACT/);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("reveal copy rejects a source shortened before the expected length and leaves no partial file", () => {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), "am-activity-short-read-")));
+  try {
+    const source = path.join(root, "source.md"), targetDir = path.join(root, "target");
+    writeFileSync(source, "ab", { mode: 0o600 });
+    mkdirSync(targetDir, { mode: 0o700 });
+    const fd = openSync(source, "r");
+    try {
+      assert.throws(() => publishRevealCopy(fd, 5, targetDir, "source.md"), /INVALID_ARTIFACT/);
+    } finally { closeSync(fd); }
+    assert.deepEqual(readdirSync(targetDir), [], "no partial copy or temporary file remains");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("attachment input limits stay bounded at 32 MiB per file and 256 MiB total", () => {
+  assert.equal(MAX_ATTACHMENT_FILE_BYTES, 32 * 1024 * 1024);
+  assert.equal(MAX_ATTACHMENT_TOTAL_BYTES, 256 * 1024 * 1024);
 });

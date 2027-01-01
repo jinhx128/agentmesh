@@ -1,6 +1,6 @@
 # AgentMesh
 
-AgentMesh 是一个本地优先的多 Agent 协作工具，当前版本 **2.1.12**。它把已经安装在电脑上的
+AgentMesh 是一个本地优先的多 Agent 协作工具，当前版本 **2.1.13**。它把已经安装在电脑上的
 Codex CLI、Claude Code CLI、Antigravity CLI、OpenCode CLI 和自定义 shell command 注册成可复用的
 agents，提供两种主要工作方式：
 
@@ -82,7 +82,7 @@ node dist-node/packages/cli/src/cli.js version --json
 ### Desktop Studio（macOS）
 
 从 GitHub Releases 下载对应版本的 `AgentMesh_<version>_aarch64.dmg`（当前为
-`AgentMesh_2.1.12_aarch64.dmg`），打开 DMG 后将 `AgentMesh.app` 拖入 Applications。
+`AgentMesh_2.1.13_aarch64.dmg`），打开 DMG 后将 `AgentMesh.app` 拖入 Applications。
 
 - 面向 macOS 12+、Apple Silicon（aarch64）。
 - 应用使用 `AgentMesh Team Signing` 自签证书签名，**未 notarize**，首次打开如被 Gatekeeper
@@ -110,7 +110,7 @@ agentmesh doctor --json
 或使用 Release tarball：
 
 ```bash
-npm install -g https://github.com/jinhx128/agentmesh/releases/download/v2.1.12/agentmesh-2.1.12.tgz
+npm install -g https://github.com/jinhx128/agentmesh/releases/download/v2.1.13/agentmesh-2.1.13.tgz
 ```
 
 CLI 更新也可以通过 Release tarball 覆盖全局安装：

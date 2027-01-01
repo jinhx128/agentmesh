@@ -12,6 +12,15 @@ export interface RecentUpdateRelease {
 /** Concise, offline copy of the newest releases; full history lives on GitHub Releases. */
 export const RECENT_UPDATES: RecentUpdateRelease[] = [
   {
+    version: "2.1.13",
+    items: [
+      { tag: "优化", text: "移除旧版 Call/Run 记录接口、旧前端客户端与兼容逻辑，运行记录统一使用当前活动记录接口" },
+      { tag: "修复", text: "运行记录附件预览增加缓存失效与版本校验，删除记录后不会回写旧内容，重复定位不覆盖用户编辑副本" },
+      { tag: "修复", text: "定位拷贝校验完整性并防止半成品发布；浏览器访问隐藏访达定位，附件截断、删除运行中与记录不存在提示更准确" },
+      { tag: "优化", text: "Agent 删除保护改用当前 runtime 活动记录，Desktop 代理移除旧记录路由并接入文档预览超时" },
+    ],
+  },
+  {
     version: "2.1.12",
     items: [
       { tag: "新增", text: "会话继续只恢复当前请求根，可显式继续历史请求或恢复队列；结果未确认的请求支持人工结束并保留证据" },

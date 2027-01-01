@@ -26,6 +26,7 @@ export interface StudioServerOptions {
   integrations?: StudioIntegrationOptions;
   workspaceRegistryPath?: string;
   generalSettingsPath?: string;
+  activityAuthorityRoot?: string;
 }
 
 export interface StartedStudioServer {
@@ -63,6 +64,7 @@ export function createStudioServer(options: StudioServerOptions = {}): Server {
         integrations: options.integrations,
         workspaceRegistryPath: options.workspaceRegistryPath,
         generalSettingsPath: options.generalSettingsPath,
+        activityAuthorityRoot: options.activityAuthorityRoot,
         discovery,
       })).catch(error => onError(response, error));
     } catch (error) {
@@ -88,6 +90,7 @@ export function startStudioServer(options: StudioServerOptions & {
     integrations: options.integrations,
     workspaceRegistryPath: options.workspaceRegistryPath,
     generalSettingsPath: options.generalSettingsPath,
+    activityAuthorityRoot: options.activityAuthorityRoot,
   });
   return new Promise((resolve, reject) => {
     server.once("error", reject);

@@ -7,8 +7,8 @@ import {
   type StudioAgentUpdateRequest,
 } from "../agent-lifecycle.js";
 import { isRecord, readJsonBody, requireMethod, sendJson } from "../http-utils.js";
-import { listStudioRuns, readStudioRun } from "../packet-browser.js";
 import { lifecycleStatusCode, rejectGlobalResourceScopeBody, rejectGlobalResourceScopeQuery } from "./resource-scope.js";
+import { runtimeActiveAgentDeletionRefusal } from "../active-agent-guard.js";
 import type { RouteContext, RouteResult } from "./context.js";
 
 export function handleAgentRoutes({ request, response, url, options }: RouteContext): RouteResult {
@@ -99,26 +99,29 @@ export function handleAgentRoutes({ request, response, url, options }: RouteCont
         return;
       }
       const agentId = decodeURIComponent(agentMatch[1]);
-      const refusal = activeAgentDeletionRefusal(agentId, cwd);
-      if (refusal) {
-        sendJson(response, 409, { error: refusal });
-        return;
-      }
-      return runStudioAgentLifecycleOperation({
-        action: "delete",
-        agentId,
-      }, {
-        cwd,
-        ...(options.configPath ? { configPath: options.configPath } : {}),
-      })
-        .then((operation) => {
-          sendJson(response, lifecycleStatusCode(operation.status), operation);
+      const refusalPromise = options.activeAgentDeletionRefusal?.(agentId)
+        ?? (options.activityAuthorityRoot ? runtimeActiveAgentDeletionRefusal(options.activityAuthorityRoot, agentId) : undefined);
+      return Promise.resolve(refusalPromise).then((refusal) => {
+        if (refusal) {
+          sendJson(response, 409, { error: refusal });
+          return;
+        }
+        return runStudioAgentLifecycleOperation({
+          action: "delete",
+          agentId,
+        }, {
+          cwd,
+          ...(options.configPath ? { configPath: options.configPath } : {}),
         })
-        .catch((error) => {
-          sendJson(response, 400, {
-            error: error instanceof Error ? error.message : String(error),
+          .then((operation) => {
+            sendJson(response, lifecycleStatusCode(operation.status), operation);
+          })
+          .catch((error) => {
+            sendJson(response, 400, {
+              error: error instanceof Error ? error.message : String(error),
+            });
           });
-        });
+      });
     }
     if (request.method === "PUT") {
       const agentId = decodeURIComponent(agentMatch[1]);
@@ -145,38 +148,6 @@ export function handleAgentRoutes({ request, response, url, options }: RouteCont
     }
     sendJson(response, 405, { error: "method not allowed" });
     return;
-  }
-  return false;
-}
-
-function activeAgentDeletionRefusal(agentId: string, cwd: string): string | undefined {
-  for (const run of listStudioRuns({ cwd, scope: "current" })) {
-    if (!["pending", "running", "awaiting_current"].includes(run.run_status)) {
-      continue;
-    }
-    try {
-      const detail = readStudioRun(run.run_id, { cwd, eventLimit: 0 });
-      if (summaryReferencesAgent(detail.summary, agentId)) {
-        return `agent ${agentId} is assigned to active run ${run.run_id}; stop or finish that run before deleting the agent`;
-      }
-    } catch {
-      continue;
-    }
-  }
-  return undefined;
-}
-
-function summaryReferencesAgent(summary: unknown, agentId: string): boolean {
-  if (!isRecord(summary)) {
-    return false;
-  }
-  const assignments = summary.stage_assignments;
-  if (isRecord(assignments)) {
-    for (const value of Object.values(assignments)) {
-      if (Array.isArray(value) && value.includes(agentId)) {
-        return true;
-      }
-    }
   }
   return false;
 }

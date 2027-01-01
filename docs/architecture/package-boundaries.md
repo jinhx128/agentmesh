@@ -52,7 +52,7 @@ steps remain in the root plan.
 | --- | --- |
 | Core purity and import direction | Boundary check script plus `npm test`. |
 | Single write kernel | App Server mutation tests, CLI mutation tests, and no `app-server -> cli` production spawn grep. |
-| Studio assets | `npm run build:studio-frontend`, Studio CLI/API tests, and local smoke on `/`, `/assets/*`, `/api/calls`. |
+| Studio assets | `npm run build:studio-frontend`, Studio CLI/API tests, and local smoke on `/`, `/assets/*`, `/api/v1/calls`. |
 | Prompt input | Adapter invocation tests and call history tests for file prompt evidence. |
 | Distribution shape | `npm run build`, `npm test`, `npm pack --dry-run`, clean install smoke. |
 | Desktop bootstrap | Desktop smoke, auth/origin tests, process-argv token check. |

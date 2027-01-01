@@ -97,7 +97,7 @@ export function syntaxLanguage(path: string): { id: string; label: string } | un
   return language && hljs.getLanguage(language.id) ? language : undefined;
 }
 
-function FileTabIcon({ path }: { path: string }) {
+export function FileTabIcon({ path }: { path: string }) {
   const extension = extensionOf(path);
   const kind = ["xlsx", "xls", "csv", "tsv"].includes(extension) ? "sheet"
     : ["docx", "doc"].includes(extension) ? "word"
@@ -201,6 +201,34 @@ function DelimitedPreview({ name, text, delimiter }: { name: string; text: strin
   return <SpreadsheetGrid sheets={[{ name, ...sheet }]} showTabs={false}/>;
 }
 
+export type WorkspaceFilePreviewKind = "image" | "spreadsheet" | "document" | "markdown" | "delimited" | "code" | "unsupported";
+
+export function filePreviewKind(preview: WorkspaceFilePreviewData): WorkspaceFilePreviewKind {
+  const extension = extensionOf(preview.path);
+  return preview.data ? "image" : preview.mimeType === SPREADSHEET_MIME || extension === "xlsx" ? "spreadsheet"
+    : DOCUMENT_MIMES.has(preview.mimeType) || ["pdf", "docx"].includes(extension) ? "document"
+    : ["md", "markdown", "mdx"].includes(extension) ? "markdown"
+    : ["csv", "tsv"].includes(extension) ? "delimited"
+    : preview.text !== null ? "code" : "unsupported";
+}
+
+export function filePreviewBodyClass(preview: WorkspaceFilePreviewData): string {
+  const kind = filePreviewKind(preview);
+  return kind === "spreadsheet" || kind === "delimited" ? " is-spreadsheet" : kind === "code" ? " is-code" : kind === "document" || kind === "markdown" ? " is-document" : "";
+}
+
+/** Renders extracted text, spreadsheets, Markdown, highlighted code or images the same way for workspace files and record attachments. */
+export function FilePreviewContent({ preview, contentKey }: { preview: WorkspaceFilePreviewData; contentKey?: string }) {
+  const kind = filePreviewKind(preview), extension = extensionOf(preview.path);
+  return kind === "image" ? <ImageZoom src={`data:${preview.mimeType};base64,${preview.data}`} alt={preview.path} buttonClassName="workspace-file-image-zoom" className="workspace-file-image-zoom-img"/>
+    : kind === "spreadsheet" && preview.text !== null ? <SpreadsheetPreview key={contentKey} text={preview.text}/>
+    : kind === "delimited" && preview.text !== null ? <DelimitedPreview key={contentKey} name={preview.path.split("/").at(-1) ?? "表格"} text={preview.text} delimiter={extension === "tsv" ? "\t" : ","}/>
+    : kind === "markdown" && preview.text !== null ? <MarkdownPreview text={preview.text}/>
+    : kind === "document" && preview.text !== null ? <DocumentPreview text={preview.text} kind={extension === "pdf" ? "PDF" : "Word"}/>
+    : kind === "code" && preview.text !== null ? <CodePreview key={contentKey} path={preview.path} text={preview.text} size={preview.size} truncated={preview.truncated}/>
+    : <Text size="sm" c="dimmed">{preview.reason ?? "暂不支持预览此文件格式。"}</Text>;
+}
+
 export interface WorkspaceFilePreviewTab {
   key: string;
   title: string;
@@ -233,12 +261,7 @@ export function WorkspaceFilePreview({ tabs, activeKey, onActivate, onClose, onC
     catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
     finally { setBusy(undefined); }
   };
-  const preview = active.preview, extension = extensionOf(preview.path);
-  const kind = preview.data ? "image" : preview.mimeType === SPREADSHEET_MIME || extension === "xlsx" ? "spreadsheet"
-    : DOCUMENT_MIMES.has(preview.mimeType) || ["pdf", "docx"].includes(extension) ? "document"
-    : ["md", "markdown", "mdx"].includes(extension) ? "markdown"
-    : ["csv", "tsv"].includes(extension) ? "delimited"
-    : preview.text !== null ? "code" : "unsupported";
+  const preview = active.preview, kind = filePreviewKind(preview);
   return <section className="workspace-file-preview" style={style} aria-label="文件预览">
     <header className="workspace-file-preview-header" data-tauri-drag-region>
       <div className="workspace-file-tabs" role="tablist" aria-label="已打开文件">
@@ -250,14 +273,8 @@ export function WorkspaceFilePreview({ tabs, activeKey, onActivate, onClose, onC
       {headerAction}
     </header>
     {kind !== "code" && <div className="workspace-file-preview-meta"><Text size="xs" truncate title={preview.path}>{preview.path}</Text><Text size="xs">{formatFileSize(preview.size)}{preview.truncated ? " · 已截断" : ""}</Text></div>}
-    <div className={`workspace-file-preview-body${kind === "spreadsheet" || kind === "delimited" ? " is-spreadsheet" : kind === "code" ? " is-code" : kind === "document" || kind === "markdown" ? " is-document" : ""}`}>
-      {kind === "image" ? <ImageZoom src={`data:${preview.mimeType};base64,${preview.data}`} alt={preview.path} buttonClassName="workspace-file-image-zoom" className="workspace-file-image-zoom-img"/>
-        : kind === "spreadsheet" && preview.text !== null ? <SpreadsheetPreview key={active.key} text={preview.text}/>
-        : kind === "delimited" && preview.text !== null ? <DelimitedPreview key={active.key} name={preview.path.split("/").at(-1) ?? "表格"} text={preview.text} delimiter={extension === "tsv" ? "\t" : ","}/>
-        : kind === "markdown" && preview.text !== null ? <MarkdownPreview text={preview.text}/>
-        : kind === "document" && preview.text !== null ? <DocumentPreview text={preview.text} kind={extension === "pdf" ? "PDF" : "Word"}/>
-        : kind === "code" && preview.text !== null ? <CodePreview key={active.key} path={preview.path} text={preview.text} size={preview.size} truncated={preview.truncated}/>
-        : <Text size="sm" c="dimmed">{preview.reason ?? "暂不支持预览此文件格式。"}</Text>}
+    <div className={`workspace-file-preview-body${filePreviewBodyClass(preview)}`}>
+      <FilePreviewContent preview={preview} contentKey={active.key}/>
     </div>
     {error && <Alert color="red">{error}</Alert>}
     <Group className="workspace-file-preview-actions" gap="xs"><Button size="xs" variant="light" loading={busy === "reference"} disabled={!active.reference || !!busy || referenced} onClick={() => void run("reference")}>{referenced ? "已引用" : "引用到消息"}</Button><Button size="xs" variant="subtle" loading={busy === "reveal"} disabled={!active.reveal || !!busy} onClick={() => void run("reveal")}>{active.revealLabel ?? "在文件夹中显示"}</Button></Group>

@@ -1,9 +1,8 @@
-import type {
-  StudioCallResultStatus,
-  StudioCallStatus,
-} from "../api/calls.js";
-import type { StudioRunStatus } from "../api/runs.js";
 import type { StudioSkillTargetReport } from "../api/integrations.js";
+
+type StudioCallStatus = "running" | "success" | "failed" | "aborted" | "timeout" | "stale";
+type StudioCallResultStatus = "unprocessed" | "accepted" | "rejected" | "superseded";
+type StudioRunStatus = "pending" | "running" | "awaiting_current" | "completed" | "failed" | "timed_out" | "aborted";
 
 const UNKNOWN_STATUS = "未知状态";
 

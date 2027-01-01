@@ -998,10 +998,10 @@
 .call-summary-facts{display:flex;flex-direction:column;gap:7px;padding:10px 12px;border:1px solid var(--studio-n-2);border-radius:var(--studio-radius-control);background:var(--studio-n-0)}
 .call-summary-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:5px 22px;margin:0}
 .call-summary-row>div{display:inline-flex;align-items:baseline;gap:5px;min-width:0}
-.call-summary-row>div.is-wide{flex:1 1 200px}
+.call-summary-row>div.is-wide{flex:0 1 auto}
 .call-summary-row dt{font-size:var(--studio-fs-xs);font-weight:600;color:var(--studio-n-6);white-space:nowrap}
 .call-summary-row dd{margin:0;min-width:0;font-size:var(--studio-fs-sm);font-weight:550;color:var(--studio-n-9);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.call-summary-row>div.call-summary-result{align-items:center}
+.call-summary-row>div.call-summary-result{align-items:center;margin-left:auto}
 .call-summary-row .call-summary-result dd{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.4;background:#EEF0F5;color:#6B7280;white-space:nowrap}
 .call-summary-row .call-summary-result dd[data-tone="success"]{background:var(--studio-ok-0);color:var(--studio-ok-8)}
 .call-summary-row .call-summary-result dd[data-tone="danger"]{background:var(--studio-danger-0);color:var(--studio-danger-7)}
@@ -1308,8 +1308,9 @@
 
 /* Compact macOS titlebar: a single top row for the active conversation title and actions, content below. */
 .workspace-app.is-compact-titlebar .workspace-client{grid-template-rows:44px minmax(0,1fr)}
-.workspace-app.is-compact-titlebar .workspace-topbar{min-width:0;display:flex;align-items:center;gap:8px;height:44px;padding:0 12px 0 18px;background:#fff;border-bottom:1px solid var(--studio-n-2)}
+.workspace-app.is-compact-titlebar .workspace-topbar{min-width:0;display:flex;align-items:center;gap:8px;height:44px;padding:0 10px 0 18px;background:#fff;border-bottom:1px solid var(--studio-n-2)}
 .workspace-app.is-compact-titlebar .workspace-topbar-files,.workspace-app.is-compact-titlebar .workspace-topbar-preview{justify-content:flex-end;padding-right:10px}
+.workspace-file-header-actions{display:flex;align-items:center;gap:8px;flex:none;margin-right:10px}
 .workspace-app.is-compact-titlebar .conversation-topbar{grid-template-columns:minmax(0,1fr);grid-template-areas:"members";}
 .workspace-app.is-compact-titlebar .conversation-heading{display:none}
 .workspace-topbar-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--studio-fs-md);font-weight:650;color:var(--studio-n-9)}
@@ -1317,6 +1318,7 @@
 .workspace-topbar-action:hover{background:var(--studio-n-1);color:var(--studio-p-9)}
 .workspace-topbar-action:focus-visible{outline:2px solid var(--studio-p-6);outline-offset:2px}
 .workspace-topbar-icon{width:28px;padding:0}
+.workspace-topbar-icon>svg{display:block}
 .workspace-topbar-icon[aria-expanded="true"]{background:var(--studio-n-2);color:var(--studio-p-7)}
 
 /* Keep the app rail pinned to the window's top-left corner across all views. */
@@ -1832,7 +1834,7 @@
 }
 
 /* Detail body keeps only a slim bottom gutter under the artifact panel. */
-.workspace-record-detail-body{padding-bottom:20px}
+.workspace-record-detail-body{padding-bottom:14px}
 
 /* Call detail matches the Run summary surface: clean canvas, full-width headline, aligned spacing. */
 .workspace-record-detail-column:has(.call-summary){background:#fff}
@@ -1870,7 +1872,18 @@
 .workspace-record-markdown .md-severity.is-nit{background:#EEF0F5;color:#6B7280}
 .workspace-record-markdown code{padding:1px 6px;border-radius:5px;background:#F1EEFF;color:#5B3FD1;font-family:"SFMono-Regular","Cascadia Code","Liberation Mono",Menlo,monospace;font-size:0.9em}
 .workspace-record-markdown pre code{padding:0;background:transparent;color:inherit}
-.workspace-record-attachment-preview{margin:0;max-height:70vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.55;color:#3B3A52}
+/* Record attachment preview column and the 44px top bands shared with conversation. */
+.record-attachment-preview-panel{height:100%;min-height:0;border-left:1px solid var(--studio-n-2)}
+.record-attachment-preview-panel .workspace-file-preview-header{height:44px;min-height:44px}
+.record-attachment-preview-panel .workspace-file-preview-header>.workspace-topbar-action{margin-right:22px}
+.record-attachment-toggle:disabled{background:var(--studio-n-0);border-color:var(--studio-n-2);color:var(--studio-n-4);opacity:.55}
+.workspace-record-detail-body{padding-top:0}
+.workspace-record-detail-body .call-summary-headline,.workspace-record-detail-body .run-summary-headline{box-sizing:border-box;height:44px;min-height:44px;align-items:center;padding-top:0;padding-bottom:0;overflow:hidden}
+.workspace-record-detail-body .call-summary-title dd,.workspace-record-detail-body .run-summary-title dd{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.workspace-record-detail-body .call-summary-title dd,.workspace-record-detail-body .run-summary-title dd,.workspace-record-detail-title{font-size:var(--studio-fs-xl);font-weight:700;line-height:1.4;letter-spacing:-.25px;color:var(--studio-n-9)}
+.workspace-record-detail-body .call-summary-actions,.workspace-record-detail-body .run-summary-actions{flex-wrap:nowrap;gap:8px}
+.workspace-record-detail-column>header{box-sizing:border-box;height:44px;min-height:44px;align-items:center;padding-top:0;padding-bottom:0;gap:12px;overflow:hidden}
+.workspace-record-detail-title{margin-bottom:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Stderr reads as a lightweight log viewer: line numbers, muted timestamps, warning/error badges. */
 .workspace-record-log{flex:1;min-height:0;overflow:auto;padding:8px 0;background:#fff;color:#3F3F4E;font:12px/1.75 "SFMono-Regular","Cascadia Code","Liberation Mono",Menlo,monospace}
@@ -2052,8 +2065,8 @@
 @media(max-width:900px){
   .stage-artifact-drawer-content{flex:0 0 100vw!important;width:100vw!important}
 }
-.wsc-stage-flow-wrap{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1 0 auto}
-.wsc-stage-flow-scroll{min-width:0;overflow-x:auto;padding:8px 2px 7px;border-top:1px solid #ECECF3;border-bottom:1px solid #ECECF3;scrollbar-width:thin}
+.wsc-stage-flow-wrap{display:flex;flex-direction:column;gap:8px;min-width:0;flex:1;min-height:0}
+.wsc-stage-flow-scroll{flex:none;min-width:0;overflow-x:auto;padding:8px 2px 7px;border-top:1px solid #ECECF3;border-bottom:1px solid #ECECF3;scrollbar-width:thin}
 .wsc-stage-flow{display:flex;align-items:stretch;width:max-content;min-width:100%;justify-content:flex-start;gap:0}
 .wsc-stage-flow-link{position:relative;flex:0 0 22px;align-self:center;height:2px;background:repeating-linear-gradient(90deg,#D9D8E6 0 4px,transparent 4px 8px)}
 .wsc-stage-flow-link::after{content:"";position:absolute;right:0;top:50%;transform:translateY(-50%);border-left:5px solid #D9D8E6;border-top:3.5px solid transparent;border-bottom:3.5px solid transparent}
@@ -2082,8 +2095,9 @@
 .wsc-stage-flow-duration{flex:none;font-size:9.5px;color:#8B8B9A;font-variant-numeric:tabular-nums;white-space:nowrap}
 .wsc-stage-flow-name{flex:1;width:auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:500;line-height:1.35;color:#2B2A3F}
 .wsc-stage-flow-meta{width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:9.5px;line-height:1.35;color:#9A9AAB}
-.wsc-stage-detail{display:flex;flex-direction:column;flex:0 0 auto;gap:8px;min-width:0;padding:12px 14px;border:1px solid #ECECF3;border-radius:10px;background:#fff}
+.wsc-stage-detail{display:flex;flex-direction:column;flex:1 1 auto;gap:8px;min-width:0;min-height:0;padding:12px 14px 0;border:1px solid #ECECF3;border-radius:10px;background:#fff;overflow:auto}
 .wsc-stage-detail[hidden]{display:none}
+.wsc-stage-detail>.wsc-stage-events-section{padding-bottom:12px}
 .wsc-stage-meta-line{padding-bottom:8px;border-bottom:1px solid #F3F2F7}
 .wsc-stage-meta-line+.wsc-stage-section{border-top:0}
 .wsc-stage-detail-head{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
@@ -2179,6 +2193,7 @@ button.wsc-stage-artifact-card:hover .wsc-stage-artifact-open,
 .run-section-tabs-wrap{display:flex;flex-direction:column;gap:10px;min-width:0;flex:1;min-height:0}
 .run-section-panel{display:flex;flex-direction:column;min-width:0;min-height:0;flex:1;overflow:auto}
 .run-section-panel:has(>.run-diagnostics-list){overflow:hidden}
+.run-section-panel:has(>.wsc-stage-flow-wrap){overflow:hidden}
 .run-section-panel[hidden]{display:none}
 .run-section-panel>.run-artifact-browser{flex:1;min-height:0}
 .run-diagnostics-list{display:flex;flex-direction:column;flex:1;min-height:0;border:1px solid #ECECF3;border-radius:12px;background:#fff;overflow:auto}

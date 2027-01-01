@@ -135,10 +135,9 @@ async function startCliStudio(workspace: string): Promise<{
   });
 }
 
-test("CLI proxy and standalone legacy fixture keep separate authenticated sessions", async () => {
+test("CLI proxy and standalone keep separate authenticated sessions", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writeRun(workspace, "legacy-fixture-run");
   const cliStudio = await startCliStudio(workspace);
   const standalone = await startStandaloneStudioFixture({ workspace, workspaceRegistryPath: path.join(workspace, "registry.json"), port: 0, token: "legacy-fixture-token" });
   try {
@@ -147,14 +146,13 @@ test("CLI proxy and standalone legacy fixture keep separate authenticated sessio
     const headers = { authorization: "Bearer " + launch.searchParams.get("token") };
     const conversations = await fetch(origin + "/api/v1/conversations", { headers });
     assert.equal(conversations.status, 200); assert.deepEqual(await conversations.json(), { conversations: [] });
-    assert.equal((await fetch(origin + "/api/runs")).status, 401);
-    const observedRuns = await fetch(origin + "/api/runs", { headers });
-    assert.equal(observedRuns.status, 200);
-    assert.equal((await observedRuns.json()).runs[0].run_id, "legacy-fixture-run");
-    assert.equal((await fetch(standalone.serverUrl + "/api/runs", { headers })).status, 401);
+    assert.equal((await fetch(origin + "/api/compatibility")).status, 401);
+    const originCompatibility = await fetch(origin + "/api/compatibility", { headers });
+    assert.equal(originCompatibility.status, 200);
+    assert.equal((await fetch(standalone.serverUrl + "/api/compatibility", { headers })).status, 401);
     assert.equal((await fetch(origin + "/api/v1/conversations", { headers: { cookie: "agentmesh_studio_token=legacy-fixture-token" } })).status, 401);
-    const legacyRuns = await fetch(standalone.serverUrl + "/api/runs", { headers: { cookie: "agentmesh_studio_token=legacy-fixture-token" } });
-    assert.equal(legacyRuns.status, 200); assert.equal((await legacyRuns.json()).runs[0].run_id, "legacy-fixture-run");
+    const standaloneCompatibility = await fetch(standalone.serverUrl + "/api/compatibility", { headers: { cookie: "agentmesh_studio_token=legacy-fixture-token" } });
+    assert.equal(standaloneCompatibility.status, 200);
   } finally { await standalone.stop(); await cliStudio.stop(); }
 });
 

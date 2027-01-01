@@ -620,7 +620,6 @@ test("App Server package owns HTTP APIs and does not spawn CLI write paths", () 
     "server.ts",
     "mutations.ts",
     "agent-lifecycle.ts",
-    "calls-browser.ts",
     "packet-browser.ts",
     "catalog.ts",
   ]) {
@@ -636,7 +635,7 @@ test("App Server package owns HTTP APIs and does not spawn CLI write paths", () 
       `${file} must not call CLI or child_process`,
     );
   }
-  for (const file of ["mutations.ts", "agent-lifecycle.ts", "calls-browser.ts"]) {
+  for (const file of ["mutations.ts", "agent-lifecycle.ts"]) {
     const content = readFileSync(path.join(appServerSrc, file), { encoding: "utf-8" });
     assert.match(content, /@agentmesh\/runtime/);
     assert.doesNotMatch(content, /node:child_process|from ["']child_process["']/);

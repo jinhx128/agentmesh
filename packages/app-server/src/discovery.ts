@@ -1,6 +1,4 @@
 import { Worker } from "node:worker_threads";
-import type { StudioReadOptions, StudioRunIndex } from "./packet-browser.js";
-import type { listStudioCalls, StudioCallIndex } from "./calls-browser.js";
 import type { StudioCatalog, StudioCatalogOptions } from "./catalog.js";
 import type { StudioAgentListPayload } from "./agent-lifecycle.js";
 import type { StudioAdvancedSettingsPayload } from "./advanced-settings.js";
@@ -12,8 +10,6 @@ import type { ConversationTool, ConversationToolModels } from "@agentmesh/runtim
 export interface StudioDiscoveryInputs {
   conversationTools: Record<string, never>;
   conversationToolModels: { toolId: string };
-  runs: StudioReadOptions;
-  calls: NonNullable<Parameters<typeof listStudioCalls>[0]>;
   catalog: StudioCatalogOptions;
   agents: StudioCatalogOptions;
   settings: StudioCatalogOptions;
@@ -23,7 +19,6 @@ export interface StudioDiscoveryInputs {
 }
 interface StudioDiscoveryResults {
   conversationTools: { tools: ConversationTool[] }; conversationToolModels: ConversationToolModels;
-  runs: StudioRunIndex; calls: StudioCallIndex;
   catalog: StudioCatalog; agents: StudioAgentListPayload; settings: StudioAdvancedSettingsPayload;
   integrations: StudioIntegrationsReport;
   permitRecovery: Awaited<ReturnType<InvocationResourcePermits["inspectRecovery"]>>;

@@ -27,7 +27,7 @@ export interface DesktopRuntimeProxyOptions {
 }
 const MAX_BODY = 1024 * 1024;
 const MAX_ASSET = 16 * 1024 * 1024;
-const APPLICATION_ROUTE = /^\/api\/(?:v1\/(?:workspaces|conversations|calls|runs|agents|settings|workflows|reviewer-sessions|update)(?:\/|$)|(?:runs|calls|catalog|compatibility|mutations)(?:\/|$)|recovery\/permits(?:\/(?:release|stop))?$|desktop\/integrations(?:\/|$))/;
+const APPLICATION_ROUTE = /^\/api\/(?:v1\/(?:workspaces|conversations|calls|runs|agents|settings|workflows|reviewer-sessions|update)(?:\/|$)|(?:catalog|compatibility|mutations)(?:\/|$)|recovery\/permits(?:\/(?:release|stop))?$|desktop\/integrations(?:\/|$))/;
 const DEFAULT_RUNTIME_HEADER_TIMEOUT_MS = 10_000;
 const DOCUMENT_PREVIEW_HEADER_TIMEOUT_MS = 75_000;
 // Agent create/update/delete run model discovery and readiness probes before replying:
@@ -43,6 +43,9 @@ function isAgentLifecycleWriteRoute(pathname: string): boolean {
 /** Slow routes carry their own server-side deadline; the proxy must not time out first. */
 export function desktopRuntimeHeaderTimeoutMs(target: URL, method = "GET"): number {
   if (target.pathname.endsWith("/files") && ["preview", "attachment"].includes(target.searchParams.get("operation") ?? "")) {
+    return DOCUMENT_PREVIEW_HEADER_TIMEOUT_MS;
+  }
+  if (/^\/api\/v1\/(?:calls|runs)\/[^/]+\/artifacts$/.test(target.pathname) && target.searchParams.get("preview") === "1") {
     return DOCUMENT_PREVIEW_HEADER_TIMEOUT_MS;
   }
   if (["POST", "PUT", "DELETE"].includes(method) && isAgentLifecycleWriteRoute(target.pathname)) {

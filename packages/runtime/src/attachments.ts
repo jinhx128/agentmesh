@@ -24,8 +24,8 @@ import { conversationImageMime } from "./file-content/image-type.js";
 import { agentMeshDataPath } from "./home.js";
 
 export const MAX_ATTACHMENT_COUNT = 32;
-export const MAX_ATTACHMENT_FILE_BYTES = 256 * 1024 * 1024;
-export const MAX_ATTACHMENT_TOTAL_BYTES = 512 * 1024 * 1024;
+export const MAX_ATTACHMENT_FILE_BYTES = 32 * 1024 * 1024;
+export const MAX_ATTACHMENT_TOTAL_BYTES = 256 * 1024 * 1024;
 export const ATTACHMENT_PROMPT_BUDGET_BYTES = 64 * 1024;
 export const ATTACHMENT_PER_FILE_BUDGET_BYTES = 64 * 1024;
 export const ATTACHMENT_IMPORT_TTL_MS = 60 * 60 * 1000;

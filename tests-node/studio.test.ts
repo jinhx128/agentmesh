@@ -20,16 +20,6 @@ import path from "node:path";
 import test from "node:test";
 
 import {
-  markCallResult,
-  CALLS_RELATIVE_DIR,
-  completeCallRecord,
-  createCallRecord,
-  listCallResultEvents,
-  type DirectCallRecord,
-  readCallRecord,
-} from "../packages/runtime/src/calls/history.js";
-import { registerWorkspace } from "../packages/runtime/src/workspaces/registry.js";
-import {
   listStudioRuns,
   readStudioArtifactPreview,
   readStudioRun,
@@ -51,9 +41,9 @@ import {
   studioMutationCommand,
 } from "../packages/app-server/src/mutations.js";
 import { createStudioServer } from "../packages/app-server/src/server.js";
-import { deleteStudioActivity } from "../packages/app-server/src/activity-deletion.js";
 import { studioWorkflowLifecycleCommand } from "../packages/app-server/src/workflow-lifecycle.js";
 import { currentPacketStatus } from "./helpers/current-packet-status.js";
+import { createActivityJournal } from "../packages/runtime/src/service/activity.js";
 import { groupedScenarios } from "./helpers/grouped-tests.js";
 
 function makeWorkspace(): string {
@@ -301,18 +291,6 @@ function writeWorkflowSource(workspace: string, workflowId = "studio-created-wor
     ].join("\n"),
   );
   return workflowPath;
-}
-
-function writeCallRecordPatch(
-  callDir: string,
-  patch: Partial<DirectCallRecord>,
-): DirectCallRecord {
-  const record = {
-    ...readCallRecord(callDir),
-    ...patch,
-  };
-  writeFileSync(path.join(callDir, "call.json"), `${JSON.stringify(record, null, 2)}\n`);
-  return record;
 }
 
 test("studio scenarios", groupedScenarios([
@@ -761,52 +739,6 @@ test("studio scenarios", groupedScenarios([
   const preview = readStudioArtifactPreview("verify-run", "verification", { cwd: workspace });
   assert.match(preview.content, /Tests passed/);
 }],
-  ["Studio server exposes read-only packet browser endpoints", async () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writeRun(
-    workspace,
-    "server-run",
-    { run_status: "awaiting_current", title: "浏览运行记录" },
-    [
-      {
-        schema_version: 1,
-        timestamp: "2026-05-14T00:00:00.000Z",
-        event: "run.created",
-      },
-    ],
-  );
-  const { server, url } = await listen(createStudioServer({ cwd: workspace }));
-  test.after(() => server.close());
-
-  const html = await fetchText(`${url}/`);
-  assert.match(html, /AgentMesh/);
-  assert.doesNotMatch(html, /AgentMesh Studio/);
-
-  const runs = await fetchJson(`${url}/api/runs?scope=current`) as {
-    runs: Array<{ run_id: string; title?: string }>;
-  };
-  assert.deepEqual(runs.runs.map((run) => run.run_id), ["server-run"]);
-  assert.equal(runs.runs[0].title, "浏览运行记录");
-
-  const detail = await fetchJson(`${url}/api/runs/server-run?event_offset=0&event_limit=1`) as {
-    summary: { run_status: string };
-    events: Array<{ event: string }>;
-    events_page: { offset: number; limit: number; total: number };
-    artifacts: Array<{ name: string }>;
-    review_release: { findings: { present: boolean } };
-  };
-  assert.equal(detail.summary.run_status, "awaiting_current");
-  assert.deepEqual(detail.events.map((event) => event.event), ["run.created"]);
-  assert.deepEqual(detail.events_page, { offset: 0, limit: 1, total: 1 });
-  assert.deepEqual(detail.artifacts.map((artifact) => artifact.name), ["plan", "request"]);
-  assert.equal(detail.review_release.findings.present, false);
-
-  const preview = await fetchJson(`${url}/api/runs/server-run/artifacts/request`) as {
-    content: string;
-  };
-  assert.match(preview.content, /server-run/);
-}],
   ["Studio exposes and mutates only safe local reviewer session summaries", async () => {
   const workspace = makeWorkspace();
   const restoreHome = isolateHome(workspace);
@@ -815,68 +747,12 @@ test("studio scenarios", groupedScenarios([
     rmSync(workspace, { recursive: true, force: true });
   });
   const sessionRef = seedStudioReviewerSession();
-  writeRun(
-    workspace,
-    "session-run",
-    {
-      run_status: "awaiting_current",
-      current_stage: "decide",
-      stages: ["review", "decide"],
-      stage_status: { review: "completed", decide: "planned" },
-      stage_timing: { review: { attempt_count: 1 }, decide: { attempt_count: 0 } },
-      stage_attempts: {
-        review: [{
-          lane_id: "review:a-reviewer",
-          primary_agent: "a-reviewer",
-          requested_agent: "a-reviewer",
-          actual_agent: "a-reviewer",
-          lane_attempt: 1,
-          attempt: 1,
-          timeout_seconds: 240,
-          status: "completed",
-          session_mode: "resumed",
-          session_ref: sessionRef,
-          hermetic: false,
-          non_hermetic_reason: "session_resume",
-          registry_write: true,
-        }],
-        decide: [],
-      },
-    },
-    [{
-      schema_version: 1,
-      timestamp: "2026-07-19T00:00:00.000Z",
-      event: "reviewer_session.resumed",
-      session_ref: sessionRef,
-      hermetic: false,
-    }],
-  );
   const { server, url } = await listen(createStudioServer({
     cwd: workspace,
     authToken: "studio-session-token",
   }));
   test.after(() => server.close());
   const headers = { authorization: "Bearer studio-session-token" };
-
-  const detailResponse = await fetch(`${url}/api/runs/session-run`, { headers });
-  assert.equal(detailResponse.status, 200, await detailResponse.clone().text());
-  const detailText = await detailResponse.text();
-  const detail = JSON.parse(detailText) as {
-    summary: { reviewer_sessions?: Array<Record<string, unknown>> };
-  };
-  assert.deepEqual(detail.summary.reviewer_sessions?.map((session) => Object.keys(session).sort()), [[
-    "agent_id",
-    "expires_at",
-    "hermetic",
-    "host_kind",
-    "last_used_at",
-    "mode",
-    "session_ref",
-  ]]);
-  assert.equal(detail.summary.reviewer_sessions?.[0]?.session_ref, sessionRef);
-  assert.equal(detail.summary.reviewer_sessions?.[0]?.hermetic, false);
-  assert.doesNotMatch(detailText, new RegExp(STUDIO_PROVIDER_SESSION_SECRET));
-  assert.doesNotMatch(detailText, /provider_session_id|registry_key|scope_ref/i);
 
   const unauthenticated = await fetch(`${url}/api/v1/reviewer-sessions/${sessionRef}`, {
     method: "DELETE",
@@ -911,682 +787,9 @@ test("studio scenarios", groupedScenarios([
   assert.equal(purgedPayload.status, "purged");
   assert.ok(purgedPayload.removed >= 1);
 }],
-  ["Studio server aggregates runs from registered workspaces", async () => {
-  const currentWorkspace = makeWorkspace();
-  const remoteWorkspace = makeWorkspace();
-  test.after(() => {
-    rmSync(currentWorkspace, { recursive: true, force: true });
-    rmSync(remoteWorkspace, { recursive: true, force: true });
-  });
-  const restoreHome = isolateHome(currentWorkspace);
-  try {
-    writeRun(
-      currentWorkspace,
-      "current-run",
-      {
-        run_status: "running",
-        current_stage: "plan",
-        stage_status: { plan: "running", decide: "planned" },
-        created_at: "2026-06-10T08:00:00.000Z",
-        updated_at: "2026-06-10T08:01:00.000Z",
-      },
-      [
-        {
-          schema_version: 1,
-          timestamp: "2026-06-10T08:00:00.000Z",
-          event: "run.created",
-        },
-      ],
-    );
-    writeRun(
-      remoteWorkspace,
-      "remote-run",
-      {
-        run_status: "awaiting_current",
-        current_stage: "decide",
-        stage_status: { plan: "completed", decide: "planned" },
-        created_at: "2026-06-10T09:00:00.000Z",
-        updated_at: "2026-06-10T09:01:00.000Z",
-      },
-      [
-        {
-          schema_version: 1,
-          timestamp: "2026-06-10T09:00:00.000Z",
-          event: "run.created",
-        },
-        {
-          schema_version: 1,
-          timestamp: "2026-06-10T09:01:00.000Z",
-          event: "stage.completed",
-          stage: "plan",
-        },
-      ],
-    );
-    const remoteEntry = registerWorkspace(remoteWorkspace, {
-      label: "Remote Runs",
-      now: "2026-06-10T09:02:00.000Z",
-    });
-
-    const { server, url } = await listen(createStudioServer({ cwd: currentWorkspace }));
-    try {
-      const index = await fetchJson(`${url}/api/runs`) as {
-        runs: Array<{
-          run_id: string;
-          workspace: { id: string; label: string; path: string; current: boolean };
-        }>;
-        workspaces: Array<{ id: string; current: boolean }>;
-        diagnostics: unknown[];
-      };
-      assert.deepEqual(index.runs.map((run) => run.run_id), ["remote-run", "current-run"]);
-      assert.equal(index.runs[0].workspace.id, remoteEntry.id);
-      assert.equal(index.runs[0].workspace.label, "Remote Runs");
-      assert.equal(index.runs[0].workspace.path, realpathSync(remoteWorkspace));
-      assert.equal(index.runs[0].workspace.current, false);
-      assert.equal(index.runs[1].workspace.current, true);
-      assert.equal(index.runs.some((run) => Object.hasOwn(run, "title")), false);
-      assert.equal(index.workspaces.length, 2);
-      assert.deepEqual(index.diagnostics, []);
-
-      const localOnlyDetail = await fetch(`${url}/api/runs/remote-run`);
-      assert.equal(localOnlyDetail.status, 404);
-      assert.match(await localOnlyDetail.text(), /run not found/);
-
-      const detail = await fetchJson(
-        `${url}/api/runs/remote-run?workspace_id=${remoteEntry.id}&event_offset=0&event_limit=2`,
-      ) as {
-        summary: { run_id: string; workspace: { id: string }; latest_event: string };
-        events: Array<{ event: string }>;
-      };
-      assert.equal(detail.summary.workspace.id, remoteEntry.id);
-      assert.equal(detail.summary.latest_event, "stage.completed");
-      assert.deepEqual(detail.events.map((event) => event.event), ["run.created", "stage.completed"]);
-
-      const preview = await fetchJson(
-        `${url}/api/runs/remote-run/artifacts/request?workspace_id=${remoteEntry.id}`,
-      ) as { content: string };
-      assert.match(preview.content, /remote-run/);
-    } finally {
-      server.close();
-    }
-  } finally {
-    restoreHome();
-  }
-}],
-  ["Studio server deletes only the selected AgentMesh run or call directory", async () => {
-  const workspace = makeWorkspace();
-  const remoteWorkspace = makeWorkspace();
-  const externalRoot = makeWorkspace();
-  test.after(() => {
-    rmSync(workspace, { recursive: true, force: true });
-    rmSync(remoteWorkspace, { recursive: true, force: true });
-    rmSync(externalRoot, { recursive: true, force: true });
-  });
-  const restoreHome = isolateHome(workspace);
-
-  try {
-    const runDir = writeRun(workspace, "delete-run", {
-      related_call_ids: ["cross-linked-call"],
-      output_path: path.join(externalRoot, "run-output.md"),
-    }, []);
-    mkdirSync(path.join(runDir, "nested", "evidence"), { recursive: true });
-    writeFileSync(path.join(runDir, "nested", "evidence", "result.md"), "managed evidence\n");
-    const preservedRunDir = writeRun(workspace, "preserved-run", {}, []);
-    const externalRunOutput = path.join(externalRoot, "run-output.md");
-    const userSource = path.join(workspace, "src", "owned-by-user.ts");
-    mkdirSync(path.dirname(userSource), { recursive: true });
-    writeFileSync(externalRunOutput, "external run output\n");
-    writeFileSync(userSource, "export const userOwned = true;\n");
-
-    const linkedCall = createCallRecord({
-      workspace,
-      cwd: workspace,
-      agentId: "reviewer",
-      adapter: "command",
-      promptSource: "inline",
-      promptContent: "linked call",
-    });
-    writeCallRecordPatch(linkedCall.callDir, { related_run_ids: ["delete-run"] });
-
-    const externalCallOutput = path.join(workspace, "outputs", "call-output.md");
-    mkdirSync(path.dirname(externalCallOutput), { recursive: true });
-    writeFileSync(externalCallOutput, "external call output\n");
-    const deletedCall = createCallRecord({
-      workspace,
-      cwd: workspace,
-      agentId: "worker",
-      adapter: "command",
-      promptSource: "inline",
-      promptContent: "delete this call record only",
-    });
-    completeCallRecord(deletedCall, {
-      status: "success",
-      stdout: "done\n",
-      outputFile: externalCallOutput,
-    });
-    mkdirSync(path.join(deletedCall.callDir, "nested"), { recursive: true });
-    writeFileSync(path.join(deletedCall.callDir, "nested", "managed.txt"), "managed\n");
-
-    const remoteEntry = registerWorkspace(remoteWorkspace, {
-      registryPath: path.join(workspace, ".home", ".config", "agentmesh", "workspaces.json"),
-      label: "Remote Delete Target",
-      now: "2026-06-10T09:00:00.000Z",
-    });
-    const localTarget = writeRun(workspace, "targeted-run", {}, []);
-    const remoteTarget = writeRun(remoteWorkspace, "targeted-run", {}, []);
-
-    const escapedRun = writeRun(externalRoot, "escaped-run", {}, []);
-    symlinkSync(escapedRun, path.join(workspace, ".agentmesh", "runs", "symlink-run"));
-
-    const { server, url } = await listen(createStudioServer({ cwd: workspace }));
-    test.after(() => server.close());
-
-    const deleteRun = await fetch(`${url}/api/runs/delete-run`, { method: "DELETE" });
-    assert.equal(deleteRun.status, 200, await deleteRun.clone().text());
-    assert.deepEqual(await deleteRun.json(), {
-      deleted: true,
-      kind: "run",
-      id: "delete-run",
-      workspace_id: (await fetchJson(`${url}/api/runs`) as { workspaces: Array<{ id: string; current: boolean }> })
-        .workspaces.find((entry) => entry.current)?.id,
-    });
-    assert.equal(existsSync(runDir), false);
-    assert.equal(existsSync(preservedRunDir), true);
-    assert.equal(existsSync(linkedCall.callDir), true);
-    assert.equal(readFileSync(externalRunOutput, "utf-8"), "external run output\n");
-    assert.equal(readFileSync(userSource, "utf-8"), "export const userOwned = true;\n");
-
-    const deleteCall = await fetch(`${url}/api/calls/${encodeURIComponent(deletedCall.record.id)}`, {
-      method: "DELETE",
-    });
-    assert.equal(deleteCall.status, 200, await deleteCall.text());
-    assert.equal(existsSync(deletedCall.callDir), false);
-    assert.equal(existsSync(linkedCall.callDir), true);
-    assert.equal(readFileSync(externalCallOutput, "utf-8"), "external call output\n");
-
-    const targeted = await fetch(
-      `${url}/api/runs/targeted-run?workspace_id=${encodeURIComponent(remoteEntry.id)}`,
-      { method: "DELETE" },
-    );
-    assert.equal(targeted.status, 200, await targeted.text());
-    assert.equal(existsSync(remoteTarget), false);
-    assert.equal(existsSync(localTarget), true);
-
-    for (const [requestPath, expectedStatus] of [
-      ["/api/runs/missing-run", 404],
-      ["/api/calls/missing-call", 404],
-      ["/api/runs/%2E%2E%2Fescape", 400],
-      ["/api/calls/%2E%2E%2Fescape", 400],
-      ["/api/runs/%E0%A4%A", 400],
-      ["/api/runs/symlink-run", 400],
-      ["/api/runs/preserved-run?workspace_id=missing-workspace", 404],
-    ] as const) {
-      const response = await fetch(`${url}${requestPath}`, { method: "DELETE" });
-      assert.equal(response.status, expectedStatus, `${requestPath}: ${await response.text()}`);
-    }
-    assert.equal(existsSync(escapedRun), true);
-    assert.equal(existsSync(preservedRunDir), true);
-  } finally {
-    restoreHome();
-  }
-}],
-  ["Studio deletion rejects a symlinked AgentMesh management root", async () => {
-  const workspace = makeWorkspace();
-  const externalRoot = makeWorkspace();
-  test.after(() => {
-    rmSync(workspace, { recursive: true, force: true });
-    rmSync(externalRoot, { recursive: true, force: true });
-  });
-  const externalRun = writeRun(externalRoot, "outside-run", {}, []);
-  mkdirSync(path.join(workspace, ".agentmesh"), { recursive: true });
-  symlinkSync(path.join(externalRoot, ".agentmesh", "runs"), path.join(workspace, ".agentmesh", "runs"));
-
-  const { server, url } = await listen(createStudioServer({ cwd: workspace }));
-  test.after(() => server.close());
-  const response = await fetch(`${url}/api/runs/outside-run`, { method: "DELETE" });
-  assert.equal(response.status, 400, await response.text());
-  assert.equal(existsSync(externalRun), true);
-}],
-  ["Studio deletion rejects a symlinked .agentmesh ancestor without deleting external data", async () => {
-  const workspace = makeWorkspace();
-  const externalRoot = makeWorkspace();
-  test.after(() => {
-    rmSync(workspace, { recursive: true, force: true });
-    rmSync(externalRoot, { recursive: true, force: true });
-  });
-  const externalRun = writeRun(externalRoot, "outside-ancestor-run", {}, []);
-  symlinkSync(path.join(externalRoot, ".agentmesh"), path.join(workspace, ".agentmesh"));
-
-  const { server, url } = await listen(createStudioServer({ cwd: workspace }));
-  test.after(() => server.close());
-  const response = await fetch(`${url}/api/runs/outside-ancestor-run`, { method: "DELETE" });
-  assert.equal(response.status, 400, await response.text());
-  assert.equal(existsSync(externalRun), true);
-  assert.equal(readFileSync(path.join(externalRun, "request.md"), "utf-8"), "# Request\n\noutside-ancestor-run\n");
-}],
-  ["Studio deletion fails closed when .agentmesh is replaced after target fd open", () => {
-  const workspace = makeWorkspace();
-  const externalRoot = makeWorkspace();
-  test.after(() => {
-    rmSync(workspace, { recursive: true, force: true });
-    rmSync(externalRoot, { recursive: true, force: true });
-  });
-  const managedRun = writeRun(workspace, "root-swap-run", {}, []);
-  const externalRun = writeRun(externalRoot, "root-swap-run", {}, []);
-  const agentmesh = path.join(workspace, ".agentmesh");
-  const originalAgentmesh = path.join(workspace, ".agentmesh-original");
-  let hookCalled = false;
-
-  const options = {
-    cwd: workspace,
-    afterTargetOpen: () => {
-      hookCalled = true;
-      renameSync(agentmesh, originalAgentmesh);
-      symlinkSync(path.join(externalRoot, ".agentmesh"), agentmesh);
-    },
-  } as Parameters<typeof deleteStudioActivity>[2] & { afterTargetOpen: () => void };
-
-  assert.throws(
-    () => deleteStudioActivity("run", "root-swap-run", options),
-    /changed during deletion|could not be cleaned safely|anchor is unavailable/,
-  );
-  assert.equal(hookCalled, true);
-  assert.equal(existsSync(path.join(originalAgentmesh, "runs", "root-swap-run")), true);
-  assert.equal(existsSync(managedRun), true, "the replacement path resolves to the preserved external run");
-  assert.equal(existsSync(externalRun), true);
-  assert.equal(readFileSync(path.join(externalRun, "request.md"), "utf-8"), "# Request\n\nroot-swap-run\n");
-}],
-  ["Studio deletion never recursively removes a replacement installed before final rmdir", () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const managedRun = writeRun(workspace, "final-rmdir-swap", {}, []);
-  const emptiedOriginal = path.join(workspace, ".agentmesh", "runs", "final-rmdir-swap-original");
-  const replacementSentinel = path.join(managedRun, "external-sentinel.txt");
-  let hookCalled = false;
-
-  const options = {
-    cwd: workspace,
-    beforeFinalRmdir: () => {
-      hookCalled = true;
-      renameSync(managedRun, emptiedOriginal);
-      mkdirSync(managedRun);
-      writeFileSync(replacementSentinel, "must survive\n");
-    },
-  } as Parameters<typeof deleteStudioActivity>[2] & { beforeFinalRmdir: () => void };
-
-  assert.throws(
-    () => deleteStudioActivity("run", "final-rmdir-swap", options),
-    /changed during deletion|could not remove empty directory safely/,
-  );
-  assert.equal(hookCalled, true);
-  assert.equal(readFileSync(replacementSentinel, "utf-8"), "must survive\n");
-  assert.deepEqual(readdirSync(emptiedOriginal), []);
-}],
-  ["Studio activity deletion uses an inherited directory fd without shell or recursive target-path removal", () => {
-  const runtimeSource = readFileSync(
-    path.resolve("packages/runtime/src/fs/anchored-directory.ts"),
-    "utf-8",
-  );
-  const appServerSource = readFileSync(
-    path.resolve("packages/app-server/src/activity-deletion.ts"),
-    "utf-8",
-  );
-  assert.match(runtimeSource, /openSync\([\s\S]*O_DIRECTORY[\s\S]*O_NOFOLLOW/);
-  assert.match(runtimeSource, /fstatSync/);
-  assert.match(runtimeSource, /spawnSync\(process\.execPath/);
-  assert.match(runtimeSource, /const ANCHORED_DELETE_TIMEOUT_MS = 15_000/);
-  assert.match(runtimeSource, /cwd:\s*targetPath/);
-  assert.match(runtimeSource, /timeout:\s*ANCHORED_DELETE_TIMEOUT_MS/);
-  assert.doesNotMatch(runtimeSource, /mkdtempSync|renameSync\(target|rmSync\(quarantine/);
-  assert.doesNotMatch(runtimeSource, /shell:\s*true|execSync|\/bin\/(?:sh|bash)/);
-  assert.match(appServerSource, /cleanAnchoredDirectory/);
-  assert.doesNotMatch(appServerSource, /node:child_process|spawnSync|process\.execPath/);
-}],
-  ["Studio server exposes read-only direct call index and details", async () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const callsDir = path.join(workspace, CALLS_RELATIVE_DIR);
-  const restoreHome = isolateHome(workspace);
-
-  try {
-    const adopted = createCallRecord({
-    workspace,
-    cwd: workspace,
-    agentId: "caller",
-    adapter: "command",
-    model: "gpt-test",
-    promptSource: "inline",
-    promptContent: "Summarize the API contract.",
-  });
-  completeCallRecord(adopted, {
-    status: "success",
-    stdout: "# Result\n\nCall output evidence.\n",
-    stderr: "",
-    result: {
-      stdout: "# Result\n\nCall output evidence.\n",
-      stderr: "",
-      exitCode: 0,
-      timing: {
-        config_load_ms: 0,
-        adapter_spawn_ms: 0,
-        agent_total_ms: 1,
-        total_ms: 1,
-      },
-    },
-  });
-  writeCallRecordPatch(adopted.callDir, {
-    created_at: "2026-05-17T02:00:00.000Z",
-    started_at: "2026-05-17T02:00:00.000Z",
-    completed_at: "2026-05-17T02:00:01.000Z",
-    heartbeat_at: "2026-05-17T02:00:01.000Z",
-    related_files: ["apps/studio/src/server.ts"],
-    related_run_ids: ["run-linked"],
-    related_call_ids: ["call-linked"],
-  });
-  markCallResult({
-    callDir: adopted.callDir,
-    status: "accepted",
-    updatedByEntrypoint: "studio-test",
-    reason: "covered by server API test",
-    updatedAt: "2026-05-17T02:10:00.000Z",
-  });
-
-  const stale = createCallRecord({
-    workspace,
-    cwd: workspace,
-    agentId: "slow-agent",
-    adapter: "command",
-    promptSource: "inline",
-    promptContent: "still running",
-  });
-  writeCallRecordPatch(stale.callDir, {
-    title: undefined,
-    created_at: "2026-05-17T01:00:00.000Z",
-    started_at: "2026-05-17T01:00:00.000Z",
-    heartbeat_at: "1970-01-01T00:00:00.000Z",
-  });
-
-  const newer = createCallRecord({
-    workspace,
-    cwd: workspace,
-    agentId: "future-agent",
-    adapter: "command",
-    promptSource: "inline",
-    promptContent: "future schema",
-  });
-  writeCallRecordPatch(newer.callDir, {
-    schema_version: 99,
-    status: "success",
-    created_at: "2026-05-16T10:00:00.000Z",
-    completed_at: "2026-05-16T10:00:01.000Z",
-    heartbeat_at: "2026-05-16T10:00:01.000Z",
-  });
-
-  const outputFile = path.join(workspace, "outputs", "missing-call.md");
-  mkdirSync(path.dirname(outputFile), { recursive: true });
-  writeFileSync(outputFile, "external output before deletion\n");
-  const dangling = createCallRecord({
-    workspace,
-    cwd: workspace,
-    agentId: "file-agent",
-    adapter: "command",
-    promptSource: "inline",
-    promptContent: "write an external output",
-  });
-  completeCallRecord(dangling, {
-    status: "success",
-    stdout: "external output before deletion\n",
-    outputFile,
-  });
-  rmSync(outputFile, { force: true });
-  writeCallRecordPatch(dangling.callDir, {
-    created_at: "2026-05-15T09:00:00.000Z",
-    completed_at: "2026-05-15T09:00:01.000Z",
-    heartbeat_at: "2026-05-15T09:00:01.000Z",
-  });
-
-  mkdirSync(path.join(callsDir, "tmp-writing"), { recursive: true });
-  mkdirSync(path.join(workspace, "docs", "reviews"), { recursive: true });
-  writeFileSync(
-    path.join(workspace, "docs", "reviews", "fake-call.md"),
-    JSON.stringify({ id: "review-only", status: "success" }),
-  );
-
-  const adoptedPromptBefore = readFileSync(path.join(adopted.callDir, "prompt.md"), "utf-8");
-  const adoptedOutputBefore = readFileSync(path.join(adopted.callDir, "output.md"), "utf-8");
-  const staleRecordBefore = readFileSync(path.join(stale.callDir, "call.json"), "utf-8");
-  const newerRecordBefore = readFileSync(path.join(newer.callDir, "call.json"), "utf-8");
-
-  const { server, url } = await listen(createStudioServer({ cwd: workspace }));
-  test.after(() => server.close());
-
-  const index = await fetchJson(`${url}/api/calls`) as {
-    total: number;
-    calls: Array<{
-      id: string;
-      title?: string;
-      status: string;
-      result_status: string;
-      read_only?: boolean;
-      unsupported_schema?: boolean;
-      schema_warning?: string;
-    }>;
-    groups: Array<{
-      date: string;
-      calls: Array<{ id: string }>;
-    }>;
-  };
-  assert.equal(index.total, 4);
-  assert.deepEqual(
-    index.calls.map((call) => call.id),
-    [adopted.record.id, stale.record.id, newer.record.id, dangling.record.id],
-  );
-  assert.equal(index.calls[0].title, adopted.record.title);
-  assert.deepEqual(index.groups.map((group) => group.date), [
-    "2026-05-17",
-    "2026-05-16",
-    "2026-05-15",
-  ]);
-  assert.deepEqual(index.groups[0].calls.map((call) => call.id), [
-    adopted.record.id,
-    stale.record.id,
-  ]);
-  assert.equal(index.calls.find((call) => call.id === stale.record.id)?.status, "stale");
-  assert.equal(Object.hasOwn(index.calls.find((call) => call.id === stale.record.id) ?? {}, "title"), false);
-  const newerSummary = index.calls.find((call) => call.id === newer.record.id);
-  assert.equal(newerSummary?.read_only, true);
-  assert.equal(newerSummary?.unsupported_schema, true);
-  assert.match(newerSummary?.schema_warning ?? "", /newer than supported/);
-  assert.equal(index.calls.some((call) => call.id === "review-only"), false);
-  assert.equal(index.calls.some((call) => call.id === "tmp-writing"), false);
-  assert.equal(readFileSync(path.join(stale.callDir, "call.json"), "utf-8"), staleRecordBefore);
-  assert.equal(readFileSync(path.join(newer.callDir, "call.json"), "utf-8"), newerRecordBefore);
-
-  const detail = await fetchJson(`${url}/api/calls/${encodeURIComponent(adopted.record.id)}`) as {
-    call: {
-      id: string;
-      result_status: string;
-      related_files: string[];
-      related_run_ids: string[];
-      related_call_ids: string[];
-    };
-    prompt: { present: boolean; path: string | null; content: string; truncated: boolean };
-    output: { present: boolean; path: string | null; content: string; truncated: boolean };
-    stderr: { present: boolean; path: string | null; content: string; truncated: boolean };
-    result_events: Array<{ status: string; reason: string | null }>;
-    warnings: Array<{ code: string; message: string; path?: string }>;
-  };
-  assert.equal(detail.call.id, adopted.record.id);
-  assert.equal(detail.call.result_status, "accepted");
-  assert.deepEqual(detail.call.related_files, ["apps/studio/src/server.ts"]);
-  assert.deepEqual(detail.call.related_run_ids, ["run-linked"]);
-  assert.deepEqual(detail.call.related_call_ids, ["call-linked"]);
-  assert.equal(detail.prompt.present, true);
-  assert.equal(detail.prompt.path, "prompt.md");
-  assert.match(detail.prompt.content, /Summarize the API contract/);
-  assert.equal(detail.prompt.truncated, false);
-  assert.equal(detail.output.present, true);
-  assert.equal(detail.output.path, "output.md");
-  assert.match(detail.output.content, /Call output evidence/);
-  assert.equal(detail.stderr.present, false);
-  assert.deepEqual(detail.result_events.map((event) => event.status), ["accepted"]);
-  assert.deepEqual(detail.warnings, []);
-  assert.equal(readFileSync(path.join(adopted.callDir, "prompt.md"), "utf-8"), adoptedPromptBefore);
-  assert.equal(readFileSync(path.join(adopted.callDir, "output.md"), "utf-8"), adoptedOutputBefore);
-
-  const danglingDetail = await fetchJson(`${url}/api/calls/${encodeURIComponent(dangling.record.id)}`) as {
-    call: { output_path: string | null };
-    output: { present: boolean; path: string | null; content: string };
-    warnings: Array<{ code: string; path?: string }>;
-  };
-  assert.equal(danglingDetail.call.output_path, "outputs/missing-call.md");
-  assert.equal(danglingDetail.output.present, false);
-  assert.equal(danglingDetail.output.path, "outputs/missing-call.md");
-  assert.equal(danglingDetail.output.content, "");
-  assert.deepEqual(
-    danglingDetail.warnings.map((warning) => [warning.code, warning.path]),
-    [["dangling_output_path", "outputs/missing-call.md"]],
-  );
-
-  const missing = await fetch(`${url}/api/calls/missing-call`);
-  assert.equal(missing.status, 404);
-  assert.match(await missing.text(), /call not found/);
-
-    const invalid = await fetch(`${url}/api/calls/bad%2fid`);
-    assert.equal(invalid.status, 400);
-    assert.match(await invalid.text(), /invalid call id/);
-  } finally {
-    restoreHome();
-  }
-}],
-  ["Studio server aggregates direct calls from registered workspaces", async () => {
-  const currentWorkspace = makeWorkspace();
-  const remoteWorkspace = makeWorkspace();
-  test.after(() => {
-    rmSync(currentWorkspace, { recursive: true, force: true });
-    rmSync(remoteWorkspace, { recursive: true, force: true });
-  });
-  const restoreHome = isolateHome(currentWorkspace);
-  try {
-    const current = createCallRecord({
-      workspace: currentWorkspace,
-      cwd: currentWorkspace,
-      agentId: "current-agent",
-      adapter: "command",
-      promptSource: "inline",
-      promptContent: "current prompt",
-      createdAt: "2026-06-10T08:00:00.000Z",
-    });
-    completeCallRecord(current, {
-      status: "success",
-      stdout: "current output\n",
-    });
-    writeCallRecordPatch(current.callDir, {
-      created_at: "2026-06-10T08:00:00.000Z",
-      started_at: "2026-06-10T08:00:00.000Z",
-      completed_at: "2026-06-10T08:00:01.000Z",
-      heartbeat_at: "2026-06-10T08:00:01.000Z",
-    });
-
-    const remote = createCallRecord({
-      workspace: remoteWorkspace,
-      cwd: remoteWorkspace,
-      agentId: "remote-agent",
-      adapter: "command",
-      promptSource: "inline",
-      promptContent: "remote prompt",
-      createdAt: "2026-06-10T09:00:00.000Z",
-    });
-    completeCallRecord(remote, {
-      status: "success",
-      stdout: "remote output\n",
-    });
-    writeCallRecordPatch(remote.callDir, {
-      created_at: "2026-06-10T09:00:00.000Z",
-      started_at: "2026-06-10T09:00:00.000Z",
-      completed_at: "2026-06-10T09:00:01.000Z",
-      heartbeat_at: "2026-06-10T09:00:01.000Z",
-    });
-    const remoteEntry = registerWorkspace(remoteWorkspace, {
-      label: "Remote Workspace",
-      now: "2026-06-10T09:01:00.000Z",
-    });
-
-    const { server, url } = await listen(createStudioServer({ cwd: currentWorkspace }));
-    try {
-      const index = await fetchJson(`${url}/api/calls`) as {
-        calls: Array<{
-          id: string;
-          workspace: { id: string; label: string; path: string; current: boolean };
-        }>;
-        workspaces: Array<{ id: string; current: boolean }>;
-        diagnostics: unknown[];
-      };
-
-      assert.deepEqual(index.calls.map((call) => call.id), [remote.record.id, current.record.id]);
-      assert.equal(index.calls[0].workspace.id, remoteEntry.id);
-      assert.equal(index.calls[0].workspace.label, "Remote Workspace");
-      assert.equal(index.calls[0].workspace.path, realpathSync(remoteWorkspace));
-      assert.equal(index.calls[0].workspace.current, false);
-      assert.equal(index.calls[1].workspace.current, true);
-      assert.equal(index.workspaces.length, 2);
-      assert.deepEqual(index.diagnostics, []);
-
-      const localOnlyDetail = await fetch(`${url}/api/calls/${remote.record.id}`);
-      assert.equal(localOnlyDetail.status, 404);
-      assert.match(await localOnlyDetail.text(), /call not found/);
-
-      const remoteDetail = await fetchJson(
-        `${url}/api/calls/${remote.record.id}?workspace_id=${remoteEntry.id}`,
-      ) as { call: { workspace: { id: string } }; output: { content: string } };
-      assert.equal(remoteDetail.call.workspace.id, remoteEntry.id);
-      assert.match(remoteDetail.output.content, /remote output/);
-    } finally {
-      server.close();
-    }
-  } finally {
-    restoreHome();
-  }
-}],
-  ["Studio exposes call history as read-only and cannot decide call results", async () => {
-  const workspace = makeWorkspace();
-  test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  const created = createCallRecord({
-    workspace,
-    cwd: workspace,
-    agentId: "reviewer",
-    adapter: "command",
-    promptSource: "inline",
-    promptContent: "review this",
-  });
-  completeCallRecord(created, { status: "success", stdout: "review output\n" });
-  const { server, url } = await listen(createStudioServer({ cwd: workspace }));
-  test.after(() => server.close());
-
-  const response = await fetch(`${url}/api/calls/${created.record.id}/result`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "mark", status: "accepted" }),
-  });
-
-  assert.equal(response.status, 404);
-  assert.equal(readCallRecord(created.callDir).result_status, "unprocessed");
-  assert.equal(existsSync(path.join(created.callDir, "result-events.jsonl")), false);
-}],
   ["Studio server can serve a built Vite frontend without taking over APIs", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writeRun(
-    workspace,
-    "built-asset-run",
-    { run_status: "running", current_stage: "plan", stage_status: { plan: "running", decide: "planned" } },
-    [
-      {
-        schema_version: 1,
-        timestamp: "2026-05-14T00:00:00.000Z",
-        event: "run.created",
-      },
-    ],
-  );
   const assetDir = path.join(workspace, "frontend-dist");
   mkdirSync(path.join(assetDir, "assets"), { recursive: true });
   writeFileSync(
@@ -1634,10 +837,9 @@ test("studio scenarios", groupedScenarios([
   const escaped = await fetch(`${url}/assets/%2e%2e/index.html`);
   assert.equal(escaped.status, 404);
 
-  const runs = await fetchJson(`${url}/api/runs?scope=current`) as {
-    runs: Array<{ run_id: string }>;
-  };
-  assert.deepEqual(runs.runs.map((run) => run.run_id), ["built-asset-run"]);
+  const missingApi = await fetch(`${url}/api/does-not-exist`);
+  assert.equal(missingApi.status, 404);
+  assert.match(missingApi.headers.get("content-type") ?? "", /application\/json/);
 }],
   ["Studio frontend API client owns token headers cookie fallback and redacted errors", async () => {
   const requests: Array<{ url: string; init: RequestInit }> = [];
@@ -1859,7 +1061,7 @@ test("studio scenarios", groupedScenarios([
   const serverSource = ["server.ts", ...readdirSync(path.join(appServerSrc, "routes")).map((file) => path.join("routes", file))]
     .map((file) => readFileSync(path.join(appServerSrc, file), { encoding: "utf-8" }))
     .join("\n");
-  for (const route of ["/api/runs", "/api/catalog", "/api/mutations", "/api/compatibility"]) {
+  for (const route of ["/api/catalog", "/api/mutations", "/api/compatibility"]) {
     assert.match(serverSource, new RegExp(route.replaceAll("/", "\\/")));
   }
   assert.doesNotMatch(serverSource, /\/api\/files|\/api\/command|\/api\/shell/);
@@ -2026,7 +1228,9 @@ test("studio scenarios", groupedScenarios([
       "",
     ].join("\n"),
   );
-  const { server, url } = await listen(createStudioServer({ cwd: workspace }));
+  const authorityRoot = path.join(makeWorkspace(), "client-v1");
+  test.after(() => rmSync(path.dirname(authorityRoot), { recursive: true, force: true }));
+  const { server, url } = await listen(createStudioServer({ cwd: workspace, activityAuthorityRoot: authorityRoot }));
   test.after(() => server.close());
 
   const agents = await fetchJson(`${url}/api/v1/agents`) as {
@@ -2128,25 +1332,24 @@ test("studio scenarios", groupedScenarios([
     "studio-agent",
   ]);
 
-  writeRun(
-    workspace,
-    "active-run",
-    {
+  const journal = createActivityJournal(authorityRoot);
+  await journal.execute({ command: "run.create", args: ["--run-id", "active-run"], cwd: workspace, requestId: "active-run" }, async (_request: unknown, authority: string) => {
+    const runDir = path.join(authority, "runs", "active-run");
+    mkdirSync(runDir, { recursive: true, mode: 0o700 });
+    writeFileSync(path.join(runDir, "status.json"), JSON.stringify({
+      run_id: "active-run",
       run_status: "running",
       current_stage: "plan",
-      stage_status: { plan: "running", decide: "planned" },
-      stage_assignments: {
-        plan: ["studio-agent"],
-        decide: ["current"],
-      },
-    },
-    [],
-  );
+      stage_assignments: { plan: ["studio-agent"], decide: ["current"] },
+    }), { mode: 0o600 });
+    return { stdout: "", stderr: "", exitCode: 0, truncated: false, status: "completed" as const };
+  });
   const blockedDelete = await fetch(`${url}/api/v1/agents/studio-agent`, {
     method: "DELETE",
   });
-  assert.equal(blockedDelete.status, 409);
-  assert.match(await blockedDelete.text(), /agent studio-agent is assigned to active run active-run/);
+  const blockedText = await blockedDelete.text();
+  assert.equal(blockedDelete.status, 409, blockedText);
+  assert.match(blockedText, /agent studio-agent is assigned to active run active-run/);
 }],
   ["Studio server exposes only retained advanced settings", async () => {
   const workspace = makeWorkspace(); const restoreHome = isolateHome(workspace);

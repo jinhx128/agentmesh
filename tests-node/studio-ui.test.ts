@@ -51,22 +51,8 @@ import {
 } from "../apps/studio-web/src/api/workflows.js";
 import {
   closeStudioReviewerSession,
-  deleteStudioRun,
-  loadStudioArtifactPreview,
-  loadStudioRunDetail,
-  loadStudioRuns,
   purgeExpiredStudioReviewerSessions,
-  type StudioArtifactPreview,
-  type StudioRunDetail,
-  type StudioRunSummary,
-} from "../apps/studio-web/src/api/runs.js";
-import {
-  deleteStudioCall,
-  loadStudioCallDetail,
-  loadStudioCalls,
-  type StudioCallDetail,
-  type StudioCallSummary,
-} from "../apps/studio-web/src/api/calls.js";
+} from "../apps/studio-web/src/api/reviewer-sessions.js";
 import {
   formatLocalDate,
   formatLocalDateTime,
@@ -1582,19 +1568,6 @@ test("studio ui scenarios (part 1)", groupedScenarios([
   assert.match(preferencesSource, /get_desktop_preferences|set_desktop_preferences/);
   assert.doesNotMatch(preferencesSource, /localStorage|sessionStorage|indexedDB/);
 }],
-  ["Studio API clients encode run and call ids", async () => {
-  const calls: string[] = [];
-  const client = createStudioApiClient({ baseUrl: "http://studio.test", fetch: async (url) => { calls.push(new URL(url).pathname); return jsonResponse({}); } });
-  await loadStudioRunDetail(client, "run/with space");
-  await loadStudioCallDetail(client, "call/with space");
-  assert.deepEqual(calls, ["/api/runs/run%2Fwith%20space", "/api/calls/call%2Fwith%20space"]);
-  const fullUrls: string[] = [];
-  const fullClient = createStudioApiClient({ baseUrl: "http://studio.test", fetch: async (url) => { fullUrls.push(String(url)); return jsonResponse({}); } });
-  await loadStudioCallDetail(fullClient, "call-1", "workspace-1", { full: true });
-  const fullUrl = new URL(fullUrls[0]);
-  assert.equal(fullUrl.searchParams.get("workspace_id"), "workspace-1");
-  assert.equal(fullUrl.searchParams.get("full"), "1");
-}],
   ["Studio write operations use shared toast feedback while preserving diagnostics", () => {
   const sources = {
     advanced: readFileSync(path.resolve("apps/studio-web/src/features/settings/AdvancedSettingsPanel.tsx"), "utf-8"),
@@ -1648,16 +1621,9 @@ test("studio ui scenarios (part 1)", groupedScenarios([
     },
   });
 
-  await loadStudioRuns(client);
-  await loadStudioRunDetail(client, "run-1", { eventOffset: 50, eventLimit: 25 });
-  await deleteStudioRun(client, "run-1", "workspace one");
-  await loadStudioArtifactPreview(client, "run-1", "output.md");
   await closeStudioReviewerSession(client, "rs-0123456789abcdef");
   await purgeExpiredStudioReviewerSessions(client);
   await loadStudioCatalog(client);
-  await loadStudioCalls(client);
-  await loadStudioCallDetail(client, "call-1");
-  await deleteStudioCall(client, "call-1", "workspace one");
   await loadStudioAdvancedSettings(client);
   await updateStudioAdvancedSettings(client, { execution_policy: { max_retry_attempts: 2 } });
   await loadStudioAgents(client);
@@ -1682,16 +1648,9 @@ test("studio ui scenarios (part 1)", groupedScenarios([
   await updateStudioGeneralSettings(client, { defaultPermissionMode: "read-only", requestDurationMs: 600000 });
 
   assert.deepEqual(calls.map((call) => `${call.init?.method ?? "GET"} ${new URL(call.url).pathname}`), [
-    "GET /api/runs",
-    "GET /api/runs/run-1",
-    "DELETE /api/runs/run-1",
-    "GET /api/runs/run-1/artifacts/output.md",
     "DELETE /api/v1/reviewer-sessions/rs-0123456789abcdef",
     "POST /api/v1/reviewer-sessions/purge-expired",
     "GET /api/catalog",
-    "GET /api/calls",
-    "GET /api/calls/call-1",
-    "DELETE /api/calls/call-1",
     "GET /api/v1/settings/advanced",
     "PUT /api/v1/settings/advanced",
     "GET /api/v1/agents",
@@ -1707,9 +1666,7 @@ test("studio ui scenarios (part 1)", groupedScenarios([
     "GET /api/v1/settings/general",
     "PUT /api/v1/settings/general",
   ]);
-  assert.equal(new URL(calls[2].url).searchParams.get("workspace_id"), "workspace one");
-  assert.equal(new URL(calls[9].url).searchParams.get("workspace_id"), "workspace one");
-  assert.equal(new URL(calls[13].url).search, "?adapter=claude-code-cli");
+  assert.equal(new URL(calls[6].url).search, "?adapter=claude-code-cli");
   assert.equal((calls[0].init?.headers as Headers).get("authorization"), "Bearer secret-token");
 }],
   ["Agent model option cache loads only the requested Studio tool", async () => {
@@ -2010,180 +1967,6 @@ function renderAgentEditModalWithoutModels(): string {
   }));
 }
 
-function studioRunSummariesFixture(): StudioRunSummary[] {
-  return [
-    {
-      run_id: "run-1",
-      title: "编排发布流程",
-      workspace: {
-        id: "ws-project",
-        label: "project",
-        path: "/workspace/project",
-        current: true,
-      },
-      run_status: "running",
-      workflow: "w-7db15660",
-      latest_event: "stage.started",
-      latest_event_timestamp: "2026-05-18T07:00:00.000Z",
-      created_at: "2026-05-18T06:50:00.000Z",
-      updated_at: "2026-05-18T07:00:00.000Z",
-    },
-    {
-      run_id: "run-2",
-      workspace: {
-        id: "ws-project",
-        label: "project",
-        path: "/workspace/project",
-        current: true,
-      },
-      run_status: "awaiting_current",
-      workflow: "w-9d94d0db",
-      latest_event: "review.completed",
-      latest_event_timestamp: "2026-05-17T07:00:00.000Z",
-      created_at: "2026-05-17T06:50:00.000Z",
-      updated_at: "2026-05-17T07:00:00.000Z",
-    },
-  ];
-}
-
-function studioRunDetailFixture(): StudioRunDetail {
-  return {
-    summary: {
-      ...studioRunSummariesFixture()[0],
-      run_dir: "/workspace/.agentmesh/runs/run-1",
-      stages: ["plan", "execute", "review"],
-      stage_nodes: [
-        { id: "plan", type: "plan", occurrence: 1 },
-        { id: "execute", type: "execute", occurrence: 1 },
-        { id: "review", type: "review", occurrence: 1 },
-      ],
-      stage_status: { plan: "completed", execute: "completed", review: "planned" },
-      current_stage: "review",
-      stage_assignments: {
-        plan: ["planner"],
-        execute: ["worker"],
-        review: ["current"],
-      },
-      stage_invocations: {
-        plan: [{ agent: "planner", kind: "primary" }],
-        execute: [{ agent: "worker", kind: "primary" }],
-        review: [{ agent: "current", kind: "current" }],
-      },
-      stage_attempts: {
-        execute: [{ actual_agent: "worker", exit_code: 0, status: "completed" }],
-      },
-      resolved_context_policy: {
-        required_sources: ["project.toml"],
-        denied_paths: [".agentmesh/runs", "docs/archive", "dist-node", "node_modules"],
-        redact_patterns: ["API_KEY=[A-Za-z0-9]+"],
-        max_bytes: 262144,
-        max_files: 12,
-      },
-      resolved_execution_policy: {
-        source_layers: [{ source: "user", path: "/Users/zz/.config/agentmesh/config.toml" }],
-        require_user_gate: false,
-        allow_auto_dispatch: true,
-        max_retry_attempts: 2,
-        policy_hash: "sha256:fixture",
-      },
-      stage_timing: [
-        {
-          stage: "plan",
-          attempt_count: 1,
-          started_at: "2026-05-18T06:50:00.000Z",
-          completed_at: "2026-05-18T06:55:00.000Z",
-          duration_ms: 300000,
-          exit_code: 0,
-        },
-        {
-          stage: "execute",
-          attempt_count: 2,
-          started_at: "2026-05-18T06:55:00.000Z",
-          completed_at: "2026-05-18T07:00:00.000Z",
-          duration_ms: 300000,
-        },
-      ],
-    },
-    run_actions: {
-      state: "awaiting_current",
-      current_stage: "review",
-      next_stage: "review",
-      actions: [{ action: "attach", stage: "review" }],
-    },
-    events: [
-      {
-        event: "run.created",
-        timestamp: "2026-05-18T06:40:00.000Z",
-        run_id: "run-1",
-        workflow: "w-1",
-        stages: ["plan", "execute"],
-        stage_nodes: [{ id: "plan", type: "plan", occurrence: 1 }],
-      },
-      { event: "stage.started", timestamp: "2026-05-18T06:50:00.000Z", stage: "plan" },
-      { event: "stage.completed", timestamp: "2026-05-18T07:00:00.000Z", stage: "execute", exit_code: 0 },
-      { event: "artifact.written", timestamp: "2026-05-18T07:01:00.000Z", stage: "execute", artifact: "output.md", path: "artifacts/output.md" },
-    ],
-    events_page: {
-      offset: 0,
-      limit: 50,
-      total: 120,
-    },
-    artifacts: [
-      {
-        name: "prompt.md",
-        path: "prompts/execute.md",
-        kind: "prompt",
-        stage: "execute",
-        agent: "codex",
-        written_at: "2026-05-18T06:55:00.000Z",
-      },
-      {
-        name: "output.md",
-        path: "artifacts/output.md",
-        kind: "markdown",
-        stage: "execute",
-        agent: "codex",
-        written_at: "2026-05-18T07:01:00.000Z",
-      },
-    ],
-    review_release: {
-      release_verdict: {
-        value: "needs_decision",
-        diagnostic: "manual approval required",
-      },
-      findings: {
-        present: true,
-        accepted: ["fix run scroll"],
-        rejected: [],
-        needs_decision: ["ship now?"],
-      },
-      raw_reviews: [
-        {
-          reviewer: "cursor",
-          reviewer_label: "Cursor Reviewer",
-          path: ".agentmesh/calls/review.md",
-          content: "LGTM with one question",
-          truncated: false,
-        },
-      ],
-      release_summary: {
-        present: true,
-        path: "release-summary.md",
-        truncated: false,
-        sections: [
-          {
-            heading: "Verification",
-            content: "tests passed",
-            items: ["npm run build"],
-          },
-        ],
-      },
-      skipped_checks: ["full npm test sidecar"],
-      residual_risk: ["manual Safari check"],
-    },
-  };
-}
-
 function studioCatalogFixture(): StudioCatalog {
   return {
     agents: [
@@ -2228,122 +2011,6 @@ function studioCatalogFixture(): StudioCatalog {
     diagnostics: [
       { target: "agents", message: "agent source timed out" },
     ],
-  };
-}
-
-function studioCallSummariesFixture(): StudioCallSummary[] {
-  return [
-    studioCallSummaryFixture(),
-    {
-      ...studioCallSummaryFixture(),
-      schema_version: 99,
-      id: "call-unsupported",
-      status: "stale",
-      unsupported_schema: true,
-      warnings: [{ code: "unsupported_schema", message: "future schema" }],
-    },
-  ];
-}
-
-function studioCallSummaryFixture(): StudioCallSummary {
-  return {
-    schema_version: 1,
-    id: "call-1",
-    title: "审查发布结果",
-    workspace: {
-      id: "ws-project",
-      label: "project",
-      path: "/workspace/project",
-      current: true,
-    },
-    agent_id: "reviewer",
-    adapter: "codex",
-    model: "gpt-5.5",
-    status: "failed",
-    cwd: "/workspace/project",
-    created_at: "2026-05-18T07:00:00.000Z",
-    started_at: "2026-05-18T07:00:00.000Z",
-    completed_at: "2026-05-18T07:02:00.000Z",
-    duration_ms: 120000,
-    heartbeat_at: "2026-05-18T07:02:00.000Z",
-    prompt_source: "inline",
-    prompt_ref: {
-      kind: "file",
-      path: "prompt.md",
-      sha256: "sha256:prompt",
-      redaction_state: "not_applied",
-      authoritative: true,
-    },
-    output_ref: {
-      kind: "file",
-      path: "output.md",
-      sha256: "sha256:output",
-      redaction_state: "not_applied",
-      authoritative: true,
-    },
-    output_path: "output.md",
-    exit_code: 1,
-    error_kind: "process_failed",
-    error_summary: "review failed",
-    redaction_state: "not_applied",
-    redactions_applied: [],
-    related_files: ["apps/studio-web/src/app/App.tsx"],
-    related_run_ids: ["run-1"],
-    related_call_ids: [],
-    tokens_in: 100,
-    tokens_out: 200,
-    result_status: "unprocessed",
-    comparison_group_id: null,
-    replaced_by_call_id: null,
-    unsupported_schema: false,
-    warnings: [{ code: "dangling_output_path", message: "Output path missing", path: "output.md" }],
-  };
-}
-
-function studioCallDetailFixture(): StudioCallDetail {
-  return {
-    schema_version: 1,
-    call: studioCallSummaryFixture(),
-    prompt: {
-      present: true,
-      path: "prompt.md",
-      content: "Please review this change",
-      truncated: false,
-      sha256: "sha256:prompt",
-      redaction_state: "not_applied",
-      authoritative: true,
-    },
-    output: {
-      present: true,
-      path: "output.md",
-      content: "Review output",
-      truncated: false,
-      sha256: "sha256:output",
-      redaction_state: "not_applied",
-      authoritative: true,
-    },
-    stderr: {
-      present: false,
-      path: null,
-      content: "",
-      truncated: false,
-      sha256: null,
-      redaction_state: null,
-      authoritative: null,
-    },
-    result_events: [
-      {
-        schema_version: 1,
-        call_id: "call-1",
-        previous_status: "unprocessed",
-        status: "accepted",
-        updated_at: "2026-05-18T07:03:00.000Z",
-        updated_by_entrypoint: "studio",
-        reason: "useful",
-        replaced_by_call_id: null,
-      },
-    ],
-    warnings: [{ code: "dangling_output_path", message: "Output path missing", path: "output.md" }],
   };
 }
 
@@ -2585,40 +2252,8 @@ function mutationResponseFixture(): StudioMutationResponse {
 }
 
 function apiPayloadFor(pathname: string): unknown {
-  if (pathname === "/api/runs") {
-    return {
-      schema_version: 1,
-      total: studioRunSummariesFixture().length,
-      runs: studioRunSummariesFixture(),
-      workspaces: [studioRunSummariesFixture()[0].workspace],
-      diagnostics: [],
-    };
-  }
-  if (pathname === "/api/runs/run-1") {
-    return studioRunDetailFixture();
-  }
-  if (pathname === "/api/runs/run-1/artifacts/output.md") {
-    return {
-      ...studioRunDetailFixture().artifacts[1],
-      content: "artifact preview",
-      truncated: false,
-    } satisfies StudioArtifactPreview;
-  }
   if (pathname === "/api/catalog") {
     return studioCatalogFixture();
-  }
-  if (pathname === "/api/calls") {
-    return {
-      schema_version: 1,
-      total: 1,
-      calls: studioCallSummariesFixture(),
-      groups: [],
-      workspaces: [studioCallSummaryFixture().workspace],
-      diagnostics: [],
-    };
-  }
-  if (pathname === "/api/calls/call-1") {
-    return studioCallDetailFixture();
   }
   if (pathname === "/api/mutations") {
     return mutationResponseFixture().payload;
@@ -2699,11 +2334,11 @@ test("studio ui scenarios (part 2)", groupedScenarios([
   ["recent updates expose concise release entries and link to the latest GitHub release", () => {
   assert.equal(recentReleaseUrl("1.0.14"), "https://github.com/jinhx128/agentmesh/releases#release-v1.0.14");
   assert.ok(RECENT_UPDATES.length >= 3);
-  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.12", "2.1.11", "2.1.10"]);
+  assert.deepEqual(RECENT_UPDATES.slice(0, 3).map(release => release.version), ["2.1.13", "2.1.12", "2.1.11"]);
   assert.ok(RECENT_UPDATES[1]?.items.length);
   assert.equal(recentReleaseUrl("2.0.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.0.0");
   assert.equal(recentReleaseUrl("2.1.0"), "https://github.com/jinhx128/agentmesh/releases#release-v2.1.0");
-  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.12" }));
+  const html = renderStudioElement(React.createElement(RecentUpdatesButton, { latestVersion: "2.1.13" }));
   assert.match(html, /更新日志/);
   const source = readFileSync("apps/studio-web/src/features/settings/RecentUpdatesButton.tsx", "utf8");
   assert.match(source, /#release-v/);

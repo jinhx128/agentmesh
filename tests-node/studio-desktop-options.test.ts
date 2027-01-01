@@ -383,10 +383,9 @@ test("parseStudioDesktopArgs rejects invalid workspace and port", () => {
   );
 });
 
-test("standalone App Server starts cookie-authenticated and reads runs", async () => {
+test("standalone App Server starts cookie-authenticated and reads compatibility diagnostics", async () => {
   const workspace = makeWorkspace();
   test.after(() => rmSync(workspace, { recursive: true, force: true }));
-  writeRun(workspace, "desktop-run");
   const restoreHome = isolateHome(path.join(workspace, "home"));
   test.after(restoreHome);
 
@@ -455,10 +454,10 @@ test("standalone App Server starts cookie-authenticated and reads runs", async (
   });
   assert.doesNotMatch(JSON.stringify(bootstrapPayload), /test-token/);
 
-  const denied = await fetch(`${started.serverUrl}/api/runs`);
+  const denied = await fetch(`${started.serverUrl}/api/compatibility`);
   assert.equal(denied.status, 401);
 
-  const malformedCookie = await fetch(`${started.serverUrl}/api/runs`, {
+  const malformedCookie = await fetch(`${started.serverUrl}/api/compatibility`, {
     headers: { cookie: "agentmesh_studio_token=%" },
   });
   assert.equal(malformedCookie.status, 401);
@@ -478,15 +477,8 @@ test("standalone App Server starts cookie-authenticated and reads runs", async (
   assert.equal(cookieHealth.status, 200);
   assert.deepEqual(await cookieHealth.json(), { ok: true });
 
-  const queryRuns = await fetch(`${started.serverUrl}/api/runs?token=test-token`);
-  assert.equal(queryRuns.status, 401);
-
-  const cookieRuns = await fetch(`${started.serverUrl}/api/runs`, {
-    headers: { cookie: "agentmesh_studio_token=test-token" },
-  });
-  assert.equal(cookieRuns.status, 200);
-  const payload = await cookieRuns.json() as { runs: Array<{ run_id: string }> };
-  assert.deepEqual(payload.runs.map((run) => run.run_id), ["desktop-run"]);
+  const queryCompatibility = await fetch(`${started.serverUrl}/api/compatibility?token=test-token`);
+  assert.equal(queryCompatibility.status, 401);
 
   const compatibility = await fetch(`${started.serverUrl}/api/compatibility`, {
     headers: { cookie: "agentmesh_studio_token=test-token" },
@@ -518,13 +510,13 @@ test("standalone App Server rejects unsafe host origin and CORS probes", async (
   });
 
   const cookie = "agentmesh_studio_token=origin-token";
-  const invalidHost = await requestRaw(`${started.serverUrl}/api/runs`, {
+  const invalidHost = await requestRaw(`${started.serverUrl}/api/compatibility`, {
     host: "evil.local",
     cookie,
   });
   assert.equal(invalidHost.status, 403);
 
-  const evilOrigin = await requestRaw(`${started.serverUrl}/api/runs`, {
+  const evilOrigin = await requestRaw(`${started.serverUrl}/api/compatibility`, {
     origin: "http://evil.local",
     cookie,
   });
@@ -538,15 +530,13 @@ test("standalone App Server rejects unsafe host origin and CORS probes", async (
   assert.equal(preflight.status, 403);
   assert.equal(preflight.headers["access-control-allow-origin"], undefined);
 
-  const sameOrigin = await fetch(`${started.serverUrl}/api/runs`, {
+  const sameOrigin = await fetch(`${started.serverUrl}/api/compatibility`, {
     headers: {
       origin: started.serverUrl,
       cookie,
     },
   });
   assert.equal(sameOrigin.status, 200);
-  const payload = await sameOrigin.json() as { runs: Array<{ run_id: string }> };
-  assert.deepEqual(payload.runs.map((run) => run.run_id), ["origin-run"]);
   await started.stop();
 });
 
@@ -734,10 +724,10 @@ test("standalone desktop integrations expose no-global CLI status", async () => 
       ["antigravity", "claude", "codex", "opencode"],
     );
 
-    const runs = await fetch(`${started.serverUrl}/api/runs`, {
+    const compatibility = await fetch(`${started.serverUrl}/api/compatibility`, {
       headers: { cookie: "agentmesh_studio_token=integration-token" },
     });
-    assert.equal(runs.status, 200, await runs.text());
+    assert.equal(compatibility.status, 200, await compatibility.text());
   } finally {
     process.env.PATH = previousPath;
     if (previousHome === undefined) {

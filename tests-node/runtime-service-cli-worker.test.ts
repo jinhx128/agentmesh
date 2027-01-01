@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,6 +38,7 @@ test("activity artifact route serves base64 attachment previews and rejects miss
       mkdirSync(path.join(recordDir, "attachments"), { recursive: true, mode: 0o700 });
       writeFileSync(path.join(recordDir, "call.json"), JSON.stringify({ id: recordId }), { mode: 0o600 });
       writeFileSync(path.join(recordDir, "attachments", "7.webp"), bytes, { mode: 0o600 });
+      writeFileSync(path.join(recordDir, "attachments", "notes.txt"), "hello preview", { mode: 0o600 });
       return { stdout: "", stderr: "", exitCode: 0, truncated: false, status: "completed" as const };
     });
     const [record] = await journal.records("call");
@@ -49,6 +50,21 @@ test("activity artifact route serves base64 attachment previews and rejects miss
     assert.equal(body.data, bytes.toString("base64"));
     assert.equal(body.mimeType, "image/webp");
     assert.equal(body.truncated, false);
+    const locate = await fetch(`${handle.endpoint.url}${route}&path=${encodeURIComponent("attachments/notes.txt")}&locate=1`, { headers });
+    assert.equal(locate.status, 200);
+    const locateBody = await locate.json() as { path: string };
+    assert.ok(locateBody.path.includes("agentmesh-attachment-reveal") && !locateBody.path.startsWith(authority), "locate reveals a safe copy outside private activity storage");
+    assert.equal(locateBody.path.endsWith(path.join("calls", record.id, "notes.txt")), true);
+    assert.equal(readFileSync(locateBody.path, "utf8"), "hello preview");
+    assert.equal(existsSync(path.join(authority, "activity", record.workspaceId, "calls", record.id, "attachments", ".DS_Store")), false);
+    assert.equal((await fetch(`${handle.endpoint.url}${route}&path=${encodeURIComponent("../other/attachments/notes.txt")}&locate=1`, { headers })).status, 400);
+    const preview = await fetch(`${handle.endpoint.url}${route}&path=${encodeURIComponent("attachments/notes.txt")}&preview=1&name=notes.txt&mimeType=text/plain`, { headers });
+    assert.equal(preview.status, 200);
+    const previewBody = await preview.json() as { text: string; mimeType: string; truncated: boolean; binary: boolean };
+    assert.equal(previewBody.text, "hello preview");
+    assert.equal(previewBody.mimeType, "text/plain");
+    assert.equal(previewBody.truncated, false);
+    assert.equal(previewBody.binary, false);
     assert.equal((await fetch(`${handle.endpoint.url}/api/v1/calls/call-missing/artifacts?workspaceId=${encodeURIComponent(record.workspaceId)}&path=${encodeURIComponent("attachments/7.webp")}&encoding=base64`, { headers })).status, 404);
     assert.equal((await fetch(`${handle.endpoint.url}${route}&path=${encodeURIComponent("../other/attachments/7.webp")}&encoding=base64`, { headers })).status, 400);
   } finally { await handle.close(); f.cleanup(); }

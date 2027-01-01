@@ -1,21 +1,19 @@
 import { ActionIcon, Alert, Badge, Button, Drawer, Group, Loader, Modal, SegmentedControl, Stack, Text, TextInput } from "@mantine/core";
 import { Fragment, createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { StudioApiClient } from "../../api/client.js";
-import { normalizeStudioApiError } from "../../api/client.js";
-import { deleteStudioCall, loadStudioCallDetail, type StudioCallDetail, type StudioCallSummary } from "../../api/calls.js";
+import { normalizeStudioApiError, StudioApiError } from "../../api/client.js";
 import { loadStudioCatalog } from "../../api/catalog.js";
-import { deleteStudioRun, loadStudioArtifactPreview, loadStudioRunDetail, type StudioRunDetail, type StudioRunEvent, type StudioRunSummary } from "../../api/runs.js";
 import { renderMarkdownBlocks } from "../../app/markdown.js";
 import { filePreviewHref } from "../../app/web-links.js";
 import { showStudioError } from "../../app/mutation-feedback.js";
-import { ImageZoomViewer } from "./ImageZoom.js";
+import { FilePreviewContent, FileTabIcon, filePreviewBodyClass, type WorkspaceFilePreviewData } from "./WorkspaceFilePreview.js";
 import { parse as parseToml } from "smol-toml";
 import { workflowStageDescription, workflowStageLabel } from "../../app/stages.js";
 import { callErrorKindLabel, callResultStatusLabel, callStatusLabel, releaseVerdictLabel, runStatusLabel } from "../../app/status-labels.js";
 import { formatLocalDate, formatLocalDateTime, formatLocalTime } from "../../app/time.js";
-import { ChevronIcon, RefreshIcon, TrashIcon } from "./WorkspaceIcons.js";
+import { AttachmentIcon, ChevronIcon, RefreshIcon, TrashIcon } from "./WorkspaceIcons.js";
 import { WorkspaceBrand } from "./WorkspaceNavigation.js";
-import { NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, clampNavigationWidth, WORKSPACE_RESIZER_WIDTH } from "./storage.js";
+import { clampFilePreviewWidth, FILE_PREVIEW_DEFAULT_WIDTH, FILE_PREVIEW_MAX_WIDTH, FILE_PREVIEW_MIN_WIDTH, NAVIGATION_DEFAULT_WIDTH, NAVIGATION_MAX_WIDTH, NAVIGATION_MIN_WIDTH, clampNavigationWidth, WORKSPACE_RESIZER_WIDTH } from "./storage.js";
 import { formatTokens } from "./context-usage.js";
 import { useSidebarWidth } from "./sidebar-width.js";
 import { formatDurationMs } from "./elapsed.js";
@@ -32,32 +30,17 @@ export interface ActivityRecordView {
   workspaceLabel?: string;
   workspacePath?: string;
   agentLabel?: string;
-  legacy?: boolean;
   result?: { stdout: string; stderr: string; exitCode: number | null; code?: string };
 }
 
-export const allActivityRecordRoutes = ["/api/v1/calls", "/api/v1/runs", "/api/calls?scope=all", "/api/runs?scope=all"] as const;
+export const allActivityRecordRoutes = ["/api/v1/calls", "/api/v1/runs"] as const;
 
 export async function loadAllActivityRecords(client: StudioApiClient): Promise<ActivityRecordView[]> {
-  const [calls, runs, legacyCalls, legacyRuns] = await Promise.all([
+  const [calls, runs] = await Promise.all([
     client.getJson<{ records: ActivityRecordView[] }>(allActivityRecordRoutes[0]),
     client.getJson<{ records: ActivityRecordView[] }>(allActivityRecordRoutes[1]),
-    client.getJson<{ calls: StudioCallSummary[] }>(allActivityRecordRoutes[2]),
-    client.getJson<{ runs: StudioRunSummary[] }>(allActivityRecordRoutes[3]),
   ]);
-  const modern = [...calls.records, ...runs.records].map(record => ({ ...record, legacy: false }));
-  const oldCalls: ActivityRecordView[] = legacyCalls.calls.map(call => ({
-    id: call.id, kind: "call", workspaceId: call.workspace.id, conversationId: null, status: call.status,
-    title: call.title?.trim() || "独立调用", createdAt: call.created_at,
-    workspaceLabel: call.workspace.label, workspacePath: call.workspace.path,
-    agentLabel: [call.agent_id ?? call.adapter, call.model].filter(Boolean).join(" · "), legacy: true,
-  }));
-  const oldRuns: ActivityRecordView[] = legacyRuns.runs.map(run => ({
-    id: run.run_id, kind: "run", workspaceId: run.workspace.id, conversationId: null, status: run.run_status,
-    title: run.title?.trim() || run.workflow || "工作流运行", createdAt: run.created_at,
-    workspaceLabel: run.workspace.label, workspacePath: run.workspace.path, legacy: true,
-  }));
-  return [...modern, ...oldCalls, ...oldRuns].sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""));
+  return [...calls.records, ...runs.records].sort((left, right) => (right.createdAt ?? "").localeCompare(left.createdAt ?? ""));
 }
 
 interface LoadedArtifact { text: string; truncated: boolean; size?: number }
@@ -86,6 +69,7 @@ interface ModernStageAttempt {
   error_kind?: string; permit_wait_ms?: number;
   usage?: { input_total?: number | null; output_total?: number | null; cache_read?: number | null; source?: string };
 }
+type StudioRunEvent = { event?: string; timestamp?: string; stage?: string; agent?: string; [key: string]: unknown };
 interface ModernRunStatus {
   run_status?: string; current_stage?: string; title?: string; workflow?: string; created_at?: string; updated_at?: string;
   stages?: string[]; stage_nodes?: Array<{ id?: string; type?: string; occurrence?: number }>; stage_status?: Record<string, string>;
@@ -143,17 +127,27 @@ export interface ModernRecordDetail {
 export type DetailState =
   | { status: "idle" }
   | { status: "loading" }
-  | { status: "ready"; call?: StudioCallDetail; run?: StudioRunDetail; modern?: ModernRecordDetail; refreshError?: string }
+  | { status: "ready"; modern?: ModernRecordDetail; refreshError?: string }
   | { status: "error"; message: string };
 
-const recordKey = (record: ActivityRecordView) => `${record.kind}:${record.workspaceId}:${record.id}`;
+const recordKey = (record: ActivityRecordView) => `${record.kind}:${record.workspaceId}:${record.id}:${record.createdAt ?? ""}`;
+
+/** Attachments of the selected record in manifest order, used to fill the right preview column. */
+export function recordDetailAttachments(record: ActivityRecordView, state: DetailState): CallAttachmentMeta[] {
+  if (state.status !== "ready" || !state.modern) return [];
+  const list = record.kind === "call" ? state.modern.call?.attachments : state.modern.runStatus?.attachments;
+  return (list ?? []).filter((item): item is CallAttachmentMeta => !!(item?.name || item?.path));
+}
+
+const recordAttachmentKey = (record: AttachmentRecordIdentity, attachment: CallAttachmentMeta) =>
+  `${record.workspaceId}:${record.kind}:${record.id}:${record.createdAt ?? ""}:${attachment.sha256 ?? ""}:${attachment.size ?? ""}:${attachment.path ?? attachment.name ?? attachmentDisplayName(attachment)}`;
+
+const attachmentCachePrefix = (record: Pick<ActivityRecordView, "workspaceId" | "kind" | "id">) =>
+  `${record.workspaceId}:${record.kind}:${record.id}:`;
 
 /** The artifact read by the detail pane is fresher than the list snapshot; reuse it to update the row status dot. */
-export function detailArtifactStatus(record: ActivityRecordView, value: { call?: StudioCallDetail; run?: StudioRunDetail; modern?: ModernRecordDetail }): string | undefined {
-  const status = value.call ? value.call.call.status
-    : value.run ? value.run.summary.run_status
-    : value.modern ? (record.kind === "call" ? value.modern.call?.status : value.modern.runStatus?.run_status)
-    : undefined;
+export function detailArtifactStatus(record: ActivityRecordView, value: { modern?: ModernRecordDetail }): string | undefined {
+  const status = value.modern ? (record.kind === "call" ? value.modern.call?.status : value.modern.runStatus?.run_status) : undefined;
   return typeof status === "string" && status.trim() ? status : undefined;
 }
 
@@ -183,16 +177,15 @@ function recordDateLabel(key: string): string {
 }
 
 
-/** Deletes one record through the route that matches its storage generation. */
 async function deleteActivityRecord(client: StudioApiClient, record: ActivityRecordView): Promise<void> {
-  const response = record.legacy
-    ? record.kind === "run"
-      ? await deleteStudioRun(client, record.id, record.workspaceId)
-      : await deleteStudioCall(client, record.id, record.workspaceId)
-    : await client.deleteJsonWithStatus<{ deleted?: boolean; code?: string }>(`/api/v1/${record.kind === "run" ? "runs" : "calls"}/${encodeURIComponent(record.id)}?workspaceId=${encodeURIComponent(record.workspaceId)}`);
+  const path = `/api/v1/${record.kind === "run" ? "runs" : "calls"}/${encodeURIComponent(record.id)}?workspaceId=${encodeURIComponent(record.workspaceId)}`;
+  const response = await client.deleteJsonWithStatus<{ deleted?: boolean; code?: string; error?: string }>(path);
   if (!response.ok) {
-    const payload = response.payload as { code?: string; error?: string };
-    throw new Error(payload.code ?? payload.error ?? "删除失败，请重试");
+    const payload = response.payload;
+    const message = payload.code === "ACTIVITY_RUNNING" ? "记录仍在运行，无法删除。"
+      : payload.code === "ACTIVITY_NOT_FOUND" || response.status === 404 ? "记录不存在或已被删除。"
+      : payload.error ?? "删除失败，请重试。";
+    throw new StudioApiError({ kind: "http", status: response.status, message, url: path });
   }
 }
 
@@ -229,7 +222,6 @@ function businessStatus(kind: ActivityRecordView["kind"], status: string): strin
 /** Modern activity journals describe the CLI worker. Only the artifact describes the Call or Run outcome. */
 function recordStatus(record: ActivityRecordView, artifactStatus?: string): string {
   const raw = (typeof artifactStatus === "string" ? artifactStatus.trim() : "") || record.outcome?.status?.trim();
-  if (record.legacy) return businessStatus(record.kind, raw || record.status);
   if (!raw) {
     if (record.status === "running") return "starting";
     return record.status === "not_spawned" ? "not_spawned" : "unknown";
@@ -290,11 +282,6 @@ function durationBetween(startedAt?: string, completedAt?: string): string {
 
 function listText(values: string[] | undefined): string {
   return Array.isArray(values) ? values.filter(value => typeof value === "string" && value).join("、") : "";
-}
-
-function attachmentNames(values: Array<{ name?: string }> | undefined): string[] | undefined {
-  const names = (values ?? []).map(item => typeof item?.name === "string" ? item.name : "").filter(Boolean);
-  return names.length ? names : undefined;
 }
 
 function textBytes(value: string): number {
@@ -390,11 +377,19 @@ export function WorkspaceActivityRecords({ client, records, loading = false, err
   const [pendingDelete, setPendingDelete] = useState<ActivityRecordView>(), [deleteBusy, setDeleteBusy] = useState(false), [deleteError, setDeleteError] = useState<string>();
   const [sidebarWidth, setSidebarWidth] = useSidebarWidth();
   const [resizing, setResizing] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [closedAttachmentKeys, setClosedAttachmentKeys] = useState<string[]>([]);
+  const [activeAttachmentKey, setActiveAttachmentKey] = useState<string>();
+  const [attachmentPreviews, setAttachmentPreviews] = useState<Record<string, AttachmentPreviewState>>({});
+  const [previewWidth, setPreviewWidth] = useState(FILE_PREVIEW_DEFAULT_WIDTH);
+  const [resizingPreview, setResizingPreview] = useState(false);
   const [expandedDates, setExpandedDates] = useState<string[]>([]), [viewportWidth, setViewportWidth] = useState(1200);
   const [collapsedDates, setCollapsedDates] = useState<string[]>([]);
   const [refreshing, setRefreshing] = useState(false);
-  const shell = useRef<HTMLDivElement>(null), resizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined);
+  const shell = useRef<HTMLDivElement>(null), resizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined), previewResizeOrigin = useRef<{ x: number; width: number } | undefined>(undefined);
   const detailKeyRef = useRef<string | undefined>(undefined);
+  const attachmentRequests = useRef(new Set<string>());
+  const attachmentEpoch = useRef(0);
   const onRefreshRef = useRef(onRefresh);
   useEffect(() => { onRefreshRef.current = onRefresh; }, [onRefresh]);
   const filtered = useMemo(() => {
@@ -476,7 +471,70 @@ export function WorkspaceActivityRecords({ client, records, loading = false, err
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
+  const selectedRecordKey = selected ? recordKey(selected) : undefined;
+  const selectedAttachmentRecord: AttachmentRecordRef | undefined = selected
+    ? { id: selected.id, kind: selected.kind, workspaceId: selected.workspaceId, createdAt: selected.createdAt }
+    : undefined;
+  const selectedAttachments = selected && detailKeyRef.current === selectedRecordKey ? recordDetailAttachments(selected, detail) : [];
+  const allAttachmentTabs: RecordAttachmentPreviewTab[] = selectedAttachmentRecord
+    ? selectedAttachments.map(attachment => {
+      const key = recordAttachmentKey(selectedAttachmentRecord, attachment);
+      const loaded = attachmentPreviews[key];
+      return { key, title: attachmentDisplayName(attachment), record: selectedAttachmentRecord, attachment, state: loaded?.state ?? "loading", preview: loaded?.preview, error: loaded?.error };
+    })
+    : [];
+  const attachmentTabs = allAttachmentTabs.filter(tab => !closedAttachmentKeys.includes(tab.key));
+  const activeTabKey = attachmentTabs.some(tab => tab.key === activeAttachmentKey) ? activeAttachmentKey : attachmentTabs[0]?.key;
+  const attachmentPreviewVisible = detailVisible && previewOpen && attachmentTabs.length > 0;
+  useEffect(() => { setClosedAttachmentKeys([]); setActiveAttachmentKey(undefined); }, [selectedRecordKey]);
+  useEffect(() => {
+    if (!previewOpen || !activeTabKey) return;
+    const tab = attachmentTabs.find(item => item.key === activeTabKey);
+    if (!tab || attachmentRequests.current.has(tab.key)) return;
+    const epoch = attachmentEpoch.current;
+    attachmentRequests.current.add(tab.key);
+    setAttachmentPreviews(current => current[tab.key]?.state === "ready" ? current : withAttachmentPreviewEntry(current, tab.key, { state: "loading" }));
+    const current = () => attachmentEpoch.current === epoch && attachmentRequests.current.has(tab.key);
+    void loadRecordAttachmentPreview(client, tab.record, tab.attachment)
+      .then(preview => { if (current()) setAttachmentPreviews(state => withAttachmentPreviewEntry(state, tab.key, { state: "ready", preview })); })
+      .catch(error => {
+        if (!current()) return;
+        attachmentRequests.current.delete(tab.key);
+        setAttachmentPreviews(current => withAttachmentPreviewEntry(current, tab.key, { state: "error", error: attachmentErrorMessage(error, "读取附件失败。") }));
+      });
+  }, [previewOpen, activeTabKey, selectedRecordKey, detail, client, closedAttachmentKeys]);
   const fittedListWidth = Math.max(NAVIGATION_MIN_WIDTH, Math.min(sidebarWidth, Math.max(NAVIGATION_MIN_WIDTH, viewportWidth - 360 - WORKSPACE_RESIZER_WIDTH)));
+  const fittedPreviewWidth = clampFilePreviewWidth(Math.min(previewWidth, Math.max(FILE_PREVIEW_MIN_WIDTH, viewportWidth - fittedListWidth - 360 - WORKSPACE_RESIZER_WIDTH)));
+  const previewInGrid = attachmentPreviewVisible && viewportWidth >= 1000;
+  const shellColumns = detailVisible
+    ? previewInGrid ? `${fittedListWidth}px minmax(0,1fr) ${fittedPreviewWidth}px` : `${fittedListWidth}px minmax(0,1fr)`
+    : "minmax(0,1fr)";
+  const openAttachment = useCallback((record: AttachmentRecordRef, attachment: CallAttachmentMeta) => {
+    const key = recordAttachmentKey(record, attachment);
+    setClosedAttachmentKeys(current => current.filter(item => item !== key));
+    setActiveAttachmentKey(key);
+    setPreviewOpen(true);
+  }, []);
+  const closeAttachmentTab = (key: string) => {
+    const index = attachmentTabs.findIndex(tab => tab.key === key), next = attachmentTabs.filter(tab => tab.key !== key);
+    setClosedAttachmentKeys(current => current.includes(key) ? current : [...current, key]);
+    if (activeTabKey === key) setActiveAttachmentKey(next[Math.min(index, next.length - 1)]?.key);
+  };
+  const toggleAttachmentPreview = () => {
+    if (!selectedAttachments.length) return;
+    if (attachmentPreviewVisible) { setPreviewOpen(false); return; }
+    setClosedAttachmentKeys([]);
+    setPreviewOpen(true);
+  };
+  const attachmentToggle = selected ? <button
+    type="button"
+    className="workspace-topbar-action workspace-topbar-icon record-attachment-toggle"
+    aria-label={attachmentPreviewVisible ? "收起附件预览" : "展开附件预览"}
+    title={!selectedAttachments.length ? "当前记录没有附件" : attachmentPreviewVisible ? "收起附件预览" : "展开附件预览"}
+    aria-expanded={attachmentPreviewVisible}
+    disabled={!selectedAttachments.length}
+    onClick={toggleAttachmentPreview}
+  ><AttachmentIcon size={16}/></button> : null;
   useEffect(() => {
     const element = shell.current;
     if (!element) return;
@@ -486,11 +544,11 @@ export function WorkspaceActivityRecords({ client, records, loading = false, err
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
-    if (!resizing) return;
+    if (!resizing && !resizingPreview) return;
     const cursor = document.body.style.cursor, select = document.body.style.userSelect;
     document.body.style.cursor = "col-resize"; document.body.style.userSelect = "none";
     return () => { document.body.style.cursor = cursor; document.body.style.userSelect = select; };
-  }, [resizing]);
+  }, [resizing, resizingPreview]);
   useEffect(() => {
     if (!selected) { detailKeyRef.current = undefined; setDetail({ status: "idle" }); return; }
     let live = true;
@@ -498,11 +556,7 @@ export function WorkspaceActivityRecords({ client, records, loading = false, err
     const sameRecord = detailKeyRef.current === key;
     detailKeyRef.current = key;
     if (!sameRecord) setDetail({ status: "loading" });
-    const promise: Promise<{ call?: StudioCallDetail; run?: StudioRunDetail; modern?: ModernRecordDetail }> = selected.legacy
-      ? selected.kind === "call"
-        ? loadStudioCallDetail(client, selected.id, selected.workspaceId, { full: true }).then(call => ({ call }))
-        : loadStudioRunDetail(client, selected.id, { workspaceId: selected.workspaceId, eventLimit: 100 }).then(run => ({ run }))
-      : loadModernDetail(client, selected).then(modern => ({ modern }));
+    const promise: Promise<{ modern?: ModernRecordDetail }> = loadModernDetail(client, selected).then(modern => ({ modern }));
     void promise.then(value => {
       if (!live) return;
       setDetail({ status: "ready", ...value });
@@ -520,13 +574,21 @@ export function WorkspaceActivityRecords({ client, records, loading = false, err
       else setDetail(current => current.status === "ready" ? { ...current, refreshError: message } : current);
     });
     return () => { live = false; };
-  }, [client, selected?.workspaceId, selected?.kind, selected?.id, selected?.status, selected?.outcome?.status]);
+  }, [client, selected?.workspaceId, selected?.kind, selected?.id, selected?.createdAt, selected?.status, selected?.outcome?.status]);
   const resize = (event: ReactPointerEvent<HTMLDivElement>) => {
     const origin = resizeOrigin.current;
     if (origin) setSidebarWidth(clampNavigationWidth(origin.width + event.clientX - origin.x));
   };
   const stop = (event: ReactPointerEvent<HTMLDivElement>) => {
     resizeOrigin.current = undefined; setResizing(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+  const resizePreview = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const origin = previewResizeOrigin.current;
+    if (origin) setPreviewWidth(clampFilePreviewWidth(origin.width + origin.x - event.clientX));
+  };
+  const stopPreviewResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    previewResizeOrigin.current = undefined; setResizingPreview(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
   };
   const select = (record: ActivityRecordView) => { setSelected(record); };
@@ -536,6 +598,14 @@ export function WorkspaceActivityRecords({ client, records, loading = false, err
     try {
       const record = pendingDelete;
       await deleteActivityRecord(client, record);
+      const prefix = attachmentCachePrefix(record);
+      attachmentEpoch.current += 1;
+      for (const key of recordAttachmentImageCache.keys()) if (key.startsWith(prefix)) recordAttachmentImageCache.delete(key);
+      for (const key of attachmentRequests.current) if (key.startsWith(prefix)) attachmentRequests.current.delete(key);
+      setAttachmentPreviews(current => {
+        const entries = Object.entries(current).filter(([key]) => !key.startsWith(prefix));
+        return entries.length === Object.keys(current).length ? current : Object.fromEntries(entries);
+      });
       if (selected?.id === record.id && selected.kind === record.kind && selected.workspaceId === record.workspaceId) setSelected(undefined);
       onDeleted?.(record);
       setPendingDelete(undefined);
@@ -547,8 +617,8 @@ export function WorkspaceActivityRecords({ client, records, loading = false, err
   };
   return <div
     ref={shell}
-    className={`workspace-record-shell ${detailVisible ? "has-detail" : ""}`}
-    style={{ gridTemplateColumns: detailVisible ? `${fittedListWidth}px minmax(0,1fr)` : "minmax(0,1fr)" }}
+    className={`workspace-record-shell ${detailVisible ? "has-detail" : ""}${attachmentPreviewVisible ? " has-preview" : ""}`}
+    style={{ gridTemplateColumns: shellColumns }}
   >
     <section className="workspace-record-list-column" aria-label="运行记录列表">
       <header className="workspace-record-list-header">
@@ -616,8 +686,27 @@ export function WorkspaceActivityRecords({ client, records, loading = false, err
       onDoubleClick={() => setSidebarWidth(NAVIGATION_DEFAULT_WIDTH)}
       onKeyDown={event => { const next = event.key === "Home" ? NAVIGATION_MIN_WIDTH : event.key === "End" ? NAVIGATION_MAX_WIDTH : event.key === "ArrowLeft" ? fittedListWidth - 20 : event.key === "ArrowRight" ? fittedListWidth + 20 : undefined; if (next !== undefined) { event.preventDefault(); setSidebarWidth(clampNavigationWidth(next)); } }}
     />}
-    {detailVisible && (selected ? <ActivityRecordDetail client={client} record={selected} state={detail} onOpenConversation={onOpenConversation}/>
+    {detailVisible && (selected ? <ActivityRecordDetail client={client} record={selected} state={detail} onOpenConversation={onOpenConversation} onOpenAttachment={openAttachment} previewToggle={attachmentPreviewVisible ? undefined : attachmentToggle}/>
       : <aside className="workspace-record-detail-column workspace-record-detail-empty" aria-label="记录详情面板"><Text c="dimmed" size="sm">从左侧选择一条记录查看详情。</Text></aside>)}
+    {previewInGrid && <div
+      className="workspace-file-resizer"
+      role="separator"
+      tabIndex={0}
+      style={{ position: "absolute", right: fittedPreviewWidth - WORKSPACE_RESIZER_WIDTH / 2, top: 0, bottom: 0, width: WORKSPACE_RESIZER_WIDTH }}
+      aria-label="拖动调整附件预览宽度，双击恢复默认宽度"
+      aria-orientation="vertical"
+      aria-valuemin={FILE_PREVIEW_MIN_WIDTH}
+      aria-valuemax={FILE_PREVIEW_MAX_WIDTH}
+      aria-valuenow={fittedPreviewWidth}
+      title={`拖动调整预览宽度，双击恢复 ${FILE_PREVIEW_DEFAULT_WIDTH}px`}
+      onPointerDown={event => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); previewResizeOrigin.current = { x: event.clientX, width: fittedPreviewWidth }; setResizingPreview(true); }}
+      onPointerMove={resizePreview}
+      onPointerUp={stopPreviewResize}
+      onPointerCancel={stopPreviewResize}
+      onDoubleClick={() => setPreviewWidth(FILE_PREVIEW_DEFAULT_WIDTH)}
+      onKeyDown={event => { const next = event.key === "Home" ? FILE_PREVIEW_MIN_WIDTH : event.key === "End" ? FILE_PREVIEW_MAX_WIDTH : event.key === "ArrowLeft" ? fittedPreviewWidth + 20 : event.key === "ArrowRight" ? fittedPreviewWidth - 20 : undefined; if (next !== undefined) { event.preventDefault(); setPreviewWidth(clampFilePreviewWidth(next)); } }}
+    />}
+    {attachmentPreviewVisible && <RecordAttachmentPreviewPanel client={client} headerAction={attachmentToggle} tabs={attachmentTabs} activeKey={activeTabKey} onActivate={setActiveAttachmentKey} onClose={closeAttachmentTab}/>}
     <Modal opened={!!pendingDelete} onClose={() => { if (!deleteBusy) setPendingDelete(undefined); }} title="删除运行记录" centered size="sm">
       <Stack gap="md">
         <Text size="sm">确定删除「{pendingDelete ? recordTitle(pendingDelete) : ""}」？这条记录的执行状态、输出和相关产物会一并删除，无法恢复。</Text>
@@ -649,31 +738,34 @@ function PendingSummary({ record, action }: { record: ActivityRecordView; action
   </section>;
 }
 
-export function ActivityRecordDetail({ client, record, state, onOpenConversation }: {
+export function ActivityRecordDetail({ client, record, state, onOpenConversation, onOpenAttachment, previewToggle }: {
   client: StudioApiClient;
   record: ActivityRecordView;
   state: DetailState;
   onOpenConversation: (workspaceId: string, conversationId: string) => void;
+  /** Opens the attachment in the right-side preview column instead of a modal. */
+  onOpenAttachment?: (record: AttachmentRecordRef, attachment: CallAttachmentMeta) => void;
+  /** Attachment preview toggle rendered in the detail header while the preview column is closed. */
+  previewToggle?: ReactNode;
 }) {
   const conversationAction = record.conversationId
     ? <Button size="compact-xs" variant="light" onClick={() => onOpenConversation(record.workspaceId, record.conversationId!)}>关联会话</Button>
     : undefined;
+  const action = conversationAction || previewToggle ? <>{conversationAction}{previewToggle}</> : undefined;
   const catalog = useDetailCatalog(client);
   return <aside className="workspace-record-detail-column" aria-label="运行记录详情">
     <DetailCatalogContext.Provider value={catalog}>
       <div className="workspace-record-detail-body">
         {state.status === "loading" && <>
-          <PendingSummary record={record} action={conversationAction}/>
+          <PendingSummary record={record} action={action}/>
           <Group className="workspace-record-detail-loading"><Loader size="sm"/><Text size="sm">读取详情…</Text></Group>
         </>}
         {state.status === "error" && <>
-          <PendingSummary record={record} action={conversationAction}/>
+          <PendingSummary record={record} action={action}/>
           <Alert color="red">{state.message}</Alert>
         </>}
         {state.status === "ready" && state.refreshError && <Alert color="red" role="alert">刷新详情失败：{state.refreshError}</Alert>}
-        {state.status === "ready" && state.call && <LegacyCallDetail detail={state.call} action={conversationAction}/>}
-        {state.status === "ready" && state.run && <LegacyRunDetail client={client} detail={state.run} action={conversationAction}/>}
-        {state.status === "ready" && state.modern && <ModernRecordDetail client={client} record={record} detail={state.modern} action={conversationAction}/>}
+        {state.status === "ready" && state.modern && <ModernRecordDetail client={client} record={record} detail={state.modern} action={action} onOpenAttachment={onOpenAttachment}/>}
       </div>
     </DetailCatalogContext.Provider>
   </aside>;
@@ -702,6 +794,7 @@ type CallSummaryProps = {
   cliTool?: string;
   model: string;
   workspace: string;
+  attachmentCount?: number;
   startedAt: string;
   completedAt: string;
   duration: string;
@@ -716,7 +809,7 @@ type CallSummaryProps = {
   more: MetricItem[];
 };
 
-function CallSummary({ title, statusText, statusTone, agent, cliTool, model, workspace, startedAt, completedAt, duration, resultStatus, resultStatusTone, tokensIn, tokensOut, error, overviewRows, overviewBadge, action, more }: CallSummaryProps) {
+function CallSummary({ title, statusText, statusTone, agent, cliTool, model, workspace, attachmentCount = 0, startedAt, completedAt, duration, resultStatus, resultStatusTone, tokensIn, tokensOut, error, overviewRows, overviewBadge, action, more }: CallSummaryProps) {
   const value = (text: string | undefined) => text?.trim() || "—";
   const tokenText = (count: number | null | undefined) => count == null ? "—" : `${formatTokens(count)} Token`;
   const tokenTitle = (count: number | null | undefined) => count == null ? undefined : tokenNumber.format(count);
@@ -734,6 +827,7 @@ function CallSummary({ title, statusText, statusTone, agent, cliTool, model, wor
         <div><dt>CLI 工具</dt><dd>{value(cliTool)}</dd></div>
         <div className="is-model"><dt>模型</dt><dd>{value(model)}</dd></div>
         <div className="is-wide"><dt>工作空间</dt><dd title={workspace || undefined}>{value(workspace)}</dd></div>
+        {attachmentCount > 0 && <div className="call-summary-attachments"><dt>附件</dt><dd>{attachmentCount} 个</dd></div>}
         <div className="call-summary-result"><dd data-tone={resultStatusTone}>{value(resultStatus)}</dd></div>
       </dl>
       <dl className="call-summary-row">
@@ -994,6 +1088,7 @@ type RunSummaryProps = {
   currentStage?: string;
   nextStage?: string;
   workspace?: string;
+  attachmentCount?: number;
   userGate?: boolean;
   verdict?: { text: string; tone: MetricTone; title?: string };
   createdAt?: string;
@@ -1007,9 +1102,9 @@ type RunSummaryProps = {
 };
 
 /** Run headline mirrors CallSummary: identity and outcome first, execution facts second, metadata in More. */
-function RunSummary({ title, statusText, statusTone: tone, progress, currentStage, nextStage, workspace, userGate, verdict, createdAt, updatedAt, duration, participants, tokens, action, overviewRows, more }: RunSummaryProps) {
+function RunSummary({ title, statusText, statusTone: tone, progress, currentStage, nextStage, workspace, attachmentCount = 0, userGate, verdict, createdAt, updatedAt, duration, participants, tokens, action, overviewRows, more }: RunSummaryProps) {
   const percent = progress && progress.total > 0 ? Math.min(100, Math.round(progress.completed / progress.total * 100)) : 0;
-  const hasPrimary = !!progress?.text || !!currentStage || !!nextStage || !!workspace || !!userGate || !!verdict;
+  const hasPrimary = !!progress?.text || !!currentStage || !!nextStage || !!workspace || !!attachmentCount || !!userGate || !!verdict;
   const hasSecondary = !!createdAt || !!updatedAt || !!duration || !!tokens?.note || tokens?.input !== undefined || tokens?.output !== undefined || more.some(([, value]) => typeof value === "string" && value.length > 0);
   return <section className="run-summary">
     <dl className="run-summary-headline">
@@ -1027,6 +1122,7 @@ function RunSummary({ title, statusText, statusTone: tone, progress, currentStag
         {verdict && <div><dt>发布结论</dt><dd title={verdict.title ?? verdict.text} data-tone={verdict.tone}>{verdict.text}</dd></div>}
         {progress?.text && <div className="run-summary-progress"><dt>阶段进度</dt><dd title={progress.text} data-tone={progress.tone}>{progress.text}<span className="run-progress-track" aria-hidden="true"><span style={{ width: `${percent}%` }}/></span></dd></div>}
         {workspace && <div><dt>工作空间</dt><dd title={workspace}>{workspace}</dd></div>}
+        {attachmentCount > 0 && <div><dt>附件</dt><dd>{attachmentCount} 个</dd></div>}
       </dl>}
       {!!participants?.length && <dl className="run-facts-row run-facts-members">
         <div>
@@ -1998,15 +2094,79 @@ function EventList({ events, emptyText }: { events: StudioRunEvent[]; emptyText:
 }
 
 type CallAttachmentMeta = { name?: string; path?: string; mime_type?: string; size?: number; sha256?: string };
-type CallAttachmentPreviewState =
-  | { status: "loading"; name: string }
-  | { status: "error"; name: string; message: string }
-  | { status: "unsupported"; name: string; message: string }
-  | { status: "ready"; name: string; src?: string; text?: string };
+type AttachmentRecordRef = { id: string; kind: "call" | "run"; workspaceId: string; createdAt?: string };
+type AttachmentRecordIdentity = Pick<ActivityRecordView, "kind" | "id" | "workspaceId" | "createdAt">;
 
 const PREVIEW_IMAGE_MIME = /^image\/(?:png|jpeg|gif|webp|svg\+xml)$/i;
-const PREVIEW_TEXT_MIME = /^(?:text\/|application\/(?:json|xml|yaml|x-yaml|toml|javascript|typescript|x-sh|x-shellscript|sql|markdown)|.+[+/](?:json|xml))/i;
 const IMAGE_FILE_EXT = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+const ATTACHMENT_EXTENSION_MIME: Record<string, string> = {
+  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".heic": "image/heic",
+  ".txt": "text/plain", ".md": "text/markdown", ".markdown": "text/markdown", ".csv": "text/csv", ".tsv": "text/tab-separated-values",
+  ".json": "application/json", ".jsonl": "application/x-ndjson", ".yaml": "application/yaml", ".yml": "application/yaml", ".xml": "application/xml",
+  ".html": "text/html", ".htm": "text/html", ".css": "text/css", ".js": "text/javascript", ".ts": "text/typescript", ".tsx": "text/typescript",
+  ".jsx": "text/javascript", ".py": "text/x-python", ".sh": "application/x-sh", ".log": "text/plain", ".diff": "text/x-diff", ".patch": "text/x-diff",
+  ".pdf": "application/pdf", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".zip": "application/zip", ".gz": "application/gzip", ".tar": "application/x-tar",
+};
+const ATTACHMENT_IMAGE_PREVIEW_MAX_BYTES = 16 * 1024 * 1024;
+
+function attachmentDisplayName(attachment: CallAttachmentMeta): string {
+  return attachment.name || attachment.path?.split("/").at(-1) || "附件";
+}
+
+function attachmentExtension(value: string): string {
+  const match = /\.[A-Za-z0-9]+$/.exec(value);
+  return match ? match[0].toLowerCase() : "";
+}
+
+function attachmentMime(attachment: CallAttachmentMeta): string {
+  const declared = (attachment.mime_type ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (declared && declared !== "application/octet-stream") return declared;
+  return ATTACHMENT_EXTENSION_MIME[attachmentExtension(attachment.path || attachment.name || "")] ?? declared;
+}
+
+function attachmentPreviewKind(attachment: CallAttachmentMeta): "image" | "other" {
+  const mime = attachmentMime(attachment), pathName = attachment.path || attachment.name || "";
+  if (PREVIEW_IMAGE_MIME.test(mime) || IMAGE_FILE_EXT.test(pathName)) return "image";
+  return "other";
+}
+
+function recordAttachmentUrl(record: AttachmentRecordRef, path: string, params: Record<string, string> = {}): string {
+  const collection = record.kind === "call" ? "calls" : "runs";
+  const query = new URLSearchParams({ workspaceId: record.workspaceId, path, ...params });
+  return `/api/v1/${collection}/${encodeURIComponent(record.id)}/artifacts?${query.toString()}`;
+}
+
+function recordAttachmentLocateUrl(record: AttachmentRecordRef, path: string): string {
+  return recordAttachmentUrl(record, path, { locate: "1" });
+}
+
+const recordAttachmentImageCache = new Map<string, Promise<string>>();
+
+function loadRecordAttachmentImage(client: StudioApiClient, record: AttachmentRecordRef, attachment: CallAttachmentMeta, path: string, fallbackMime: string): Promise<string> {
+  const key = recordAttachmentKey(record, attachment);
+  let pending = recordAttachmentImageCache.get(key);
+  if (!pending) {
+    pending = client.getJson<{ data?: string; mimeType?: string; truncated?: boolean; size?: number }>(recordAttachmentUrl(record, path, { encoding: "base64" }))
+      .then(result => {
+        if (result.truncated || (result.size !== undefined && result.size > ATTACHMENT_IMAGE_PREVIEW_MAX_BYTES)) throw new Error("图片超过 16 MB，无法在线预览。");
+        if (!result.data) throw new Error("图片内容为空。");
+        const mimeType = result.mimeType && result.mimeType !== "application/octet-stream" ? result.mimeType : fallbackMime || "image/png";
+        return `data:${mimeType};base64,${result.data}`;
+      })
+      .catch(error => {
+        if (recordAttachmentImageCache.get(key) === pending) recordAttachmentImageCache.delete(key);
+        throw error;
+      });
+    recordAttachmentImageCache.set(key, pending);
+    while (recordAttachmentImageCache.size > 16) {
+      const oldest = recordAttachmentImageCache.keys().next().value;
+      if (oldest === undefined) break;
+      recordAttachmentImageCache.delete(oldest);
+    }
+  }
+  return pending;
+}
 
 /** Rewrites staged attachment paths (which may contain spaces) as Markdown links so they stay clickable in prompts. */
 function linkStagedAttachmentPaths(text: string, attachments: CallAttachmentMeta[] | undefined): string {
@@ -2033,9 +2193,53 @@ function linkStagedAttachmentPaths(text: string, attachments: CallAttachmentMeta
   return next;
 }
 
-/** Clicking a staged attachment path inside the Prompt opens an inline preview instead of a separate attachment list. */
-function useCallAttachmentPreview(client: StudioApiClient, record: { id: string; workspaceId: string }, attachments: CallAttachmentMeta[] | undefined) {
-  const [state, setState] = useState<CallAttachmentPreviewState | null>(null);
+type AttachmentPreviewState = {
+  state: "loading" | "ready" | "error";
+  preview?: WorkspaceFilePreviewData;
+  error?: string;
+};
+
+function withAttachmentPreviewEntry(current: Record<string, AttachmentPreviewState>, key: string, value: AttachmentPreviewState): Record<string, AttachmentPreviewState> {
+  const next = { ...current, [key]: value };
+  for (const oldKey of Object.keys(current)) {
+    if (Object.keys(next).length <= 32) break;
+    if (oldKey !== key) delete next[oldKey];
+  }
+  return next;
+}
+
+type RecordAttachmentPreviewTab = {
+  key: string;
+  title: string;
+  record: AttachmentRecordRef;
+  attachment: CallAttachmentMeta;
+  state: "loading" | "ready" | "error";
+  preview?: WorkspaceFilePreviewData;
+  error?: string;
+};
+
+function attachmentErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message && !/^HTTP |^fetch/i.test(error.message) ? error.message : fallback;
+}
+
+async function loadRecordAttachmentPreview(client: StudioApiClient, record: AttachmentRecordRef, attachment: CallAttachmentMeta): Promise<WorkspaceFilePreviewData> {
+  const name = attachmentDisplayName(attachment);
+  const path = attachment.path;
+  if (!path) throw new Error("这条历史记录没有保存附件路径，无法预览。");
+  const mime = attachmentMime(attachment);
+  if (attachmentPreviewKind(attachment) === "image") {
+    if (attachment.size !== undefined && attachment.size > ATTACHMENT_IMAGE_PREVIEW_MAX_BYTES) throw new Error("图片超过 16 MB，无法在线预览。");
+    const src = await loadRecordAttachmentImage(client, record, attachment, path, mime);
+    const separator = src.indexOf(",");
+    const header = separator > 0 ? src.slice(5, separator) : "";
+    const data = separator > 0 ? src.slice(separator + 1) : "";
+    if (!data) throw new Error("图片内容为空。");
+    return { path: name, size: attachment.size ?? 0, hash: attachment.sha256 ?? "", version: attachment.sha256 ?? "", mimeType: header.replace(/;base64$/, "") || mime || "image/png", text: null, data, truncated: false, binary: true };
+  }
+  return client.getJson<WorkspaceFilePreviewData>(recordAttachmentUrl(record, path, { preview: "1", name, mimeType: mime }));
+}
+
+function useRecordAttachmentLinks(record: AttachmentRecordRef, attachments: CallAttachmentMeta[] | undefined, onOpenAttachment?: (record: AttachmentRecordRef, attachment: CallAttachmentMeta) => void) {
   const onFileLink = useCallback((href: string) => {
     let filePath = "";
     try {
@@ -2045,106 +2249,79 @@ function useCallAttachmentPreview(client: StudioApiClient, record: { id: string;
     } catch { return; }
     const attachment = (attachments ?? []).find(item => typeof item.path === "string" && item.path && (filePath === item.path || filePath.endsWith(`/${item.path}`)));
     if (!attachment?.path) {
-      showStudioError("无法预览这个文件", "这里只支持预览当前 Call 的附件。");
+      showStudioError("无法预览这个文件", "这里只支持预览当前 Call 或 Run 的附件。");
       return;
     }
-    const name = attachment.name || attachment.path.split("/").at(-1) || "附件";
-    const declaredMime = attachment.mime_type ?? "";
-    const isImage = PREVIEW_IMAGE_MIME.test(declaredMime) || IMAGE_FILE_EXT.test(attachment.path);
-    const isText = !isImage && PREVIEW_TEXT_MIME.test(declaredMime);
-    if (!isImage && !isText) {
-      setState({ status: "unsupported", name, message: `暂不支持预览此类型的附件${declaredMime ? `（${declaredMime}）` : ""}。` });
-      return;
-    }
-    const base = `/api/v1/calls/${encodeURIComponent(record.id)}/artifacts?workspaceId=${encodeURIComponent(record.workspaceId)}&path=${encodeURIComponent(attachment.path)}`;
-    setState({ status: "loading", name });
-    const request = isImage
-      ? client.getJson<{ data: string; mimeType?: string; truncated?: boolean }>(`${base}&encoding=base64`).then(result => {
-          if (result.truncated) throw new Error("附件过大，无法预览。");
-          const mimeType = result.mimeType && result.mimeType !== "application/octet-stream" ? result.mimeType : declaredMime || "image/png";
-          return { status: "ready" as const, name, src: `data:${mimeType};base64,${result.data}` };
-        })
-      : client.getJson<{ text: string; truncated?: boolean }>(base).then(result => ({
-          status: "ready" as const, name,
-          text: result.truncated ? `${result.text}\n\n…（内容较长，仅显示前 256 KB）` : result.text,
-        }));
-    void request.then(setState).catch(error => {
-      const message = error instanceof Error && error.message && !/^HTTP |^fetch/i.test(error.message) ? error.message : "读取附件失败。";
-      setState({ status: "error", name, message });
-    });
-  }, [attachments, client, record.id, record.workspaceId]);
-  const close = () => setState(null);
-  let element: ReactNode = null;
-  if (state?.status === "ready" && state.src) element = <ImageZoomViewer opened onClose={close} src={state.src} alt={state.name}/>;
-  else if (state) element = <Modal opened onClose={close} title={state.name} centered size={state.status === "ready" ? "lg" : "sm"}>
-    {state.status === "loading" ? <Group gap="xs"><Loader size="xs"/><Text size="sm" c="dimmed">读取附件…</Text></Group>
-      : state.status === "error" ? <Alert color="red" role="alert">{state.message}</Alert>
-      : state.status === "unsupported" ? <Alert color="gray">{state.message}</Alert>
-      : <pre className="workspace-record-attachment-preview">{state.text}</pre>}
-  </Modal>;
-  return { onFileLink, element };
+    onOpenAttachment?.(record, attachment);
+  }, [attachments, onOpenAttachment, record]);
+  return { onFileLink };
 }
 
-function LegacyCallDetail({ detail, action }: { detail: StudioCallDetail; action?: ReactNode }) {
-  const { agents: agentLabels } = useContext(DetailCatalogContext);
-  const call = detail.call;
-  const status = businessStatus("call", call.status);
-  const exitCode = exitCodeValue(call.exit_code);
-  const errorText = callErrorText(call.error_kind, call.error_summary);
-  const errorTone = callErrorTone(call.error_kind, call.error_summary);
-  const resultLabel = call.result_status ? callResultStatusLabel(call.result_status) ?? "未知" : "";
-  const overviewRows = summaryRows(undefined, callSummaryFallback(call.title ?? "", call, status, errorText));
-  const promptText = detail.prompt.present ? stripAnsi(detail.prompt.content) : "";
-  const outputText = detail.output.present ? stripAnsi(detail.output.content) : "";
-  const stderrText = detail.stderr.present ? stripAnsi(detail.stderr.content) : "";
-  const more: MetricItem[] = [
-    ["Call ID", call.id, 2, undefined, true],
-    ["Agent ID", call.agent_id ?? "", 2, undefined, true],
-    ["执行目录", call.cwd ?? ""],
-    ["Prompt 来源", promptSourceLabel(call.prompt_source)],
-    ["输出路径", call.output_path ?? "", 2, undefined, true],
-    ["Prompt SHA256", shortHash(call.prompt_ref?.sha256), 2, undefined, true],
-    ["Output SHA256", shortHash(call.output_ref?.sha256), 2, undefined, true],
-    ["退出码", exitCode || "未记录", undefined, exitCodeTone(exitCode || "未记录")],
-    ["脱敏", redactionLabel(call.redactions_applied, call.redaction_state)],
-    ["排队耗时", queuedLabel(call.created_at, call.started_at)],
-    ["最后心跳", heartbeatStatuses.has(status) ? heartbeatLabel(call.heartbeat_at) : ""],
-    ["对比组", call.comparison_group_id ?? ""],
-    ["被替换为", call.replaced_by_call_id ?? ""],
-    ["附件", listText(attachmentNames(call.attachments))],
-  ];
-  return <>
-    <CallSummary
-      title={call.title ?? ""}
-      statusText={recordStatusLabel("call", status)}
-      statusTone={statusTone(status)}
-      agent={call.agent_id ? formatAgentLabel(call.agent_id, agentLabels) : call.adapter || ""}
-      cliTool={call.adapter ?? ""}
-      model={call.model ?? ""}
-      workspace={call.workspace.label || call.workspace.path || ""}
-      startedAt={call.started_at ? formatLocalDateTime(call.started_at) : ""}
-      completedAt={call.completed_at ? formatLocalDateTime(call.completed_at) : ""}
-      duration={call.duration_ms == null ? "" : formatDurationMs(call.duration_ms)}
-      resultStatus={resultLabel}
-      resultStatusTone={statusTone(call.result_status)}
-      tokensIn={call.tokens_in}
-      tokensOut={call.tokens_out}
-      error={errorTone === "danger" && errorText ? { text: errorText, tone: errorTone } : undefined}
-      overviewRows={overviewRows}
-      action={action}
-      more={more}
-    />
-    <Warnings warnings={detail.warnings ?? call.warnings ?? []}/>
-    <RelatedList label="关联 Run" values={call.related_run_ids}/>
-    <RelatedList label="关联 Call" values={call.related_call_ids}/>
-    <RelatedList label="关联文件" values={call.related_files}/>
-    <ArtifactTabs label="Prompt、Output 与 Stderr" items={[
-      { key: "prompt", label: "Prompt", path: detail.prompt.path ?? "prompt.md", content: stripAnsi(detail.prompt.content), truncated: detail.prompt.truncated, present: detail.prompt.present, emptyText: "没有记录 Prompt", size: detail.prompt.present ? textBytes(detail.prompt.content) : undefined },
-      { key: "output", label: "Output", path: detail.output.path ?? "output.md", content: stripAnsi(detail.output.content), truncated: detail.output.truncated, present: detail.output.present, note: incompleteOutputNote(status), emptyText: "没有生成输出。", size: detail.output.present ? textBytes(detail.output.content) : undefined },
-      { key: "stderr", label: "Stderr", path: detail.stderr.path ?? "stderr.txt", content: stripAnsi(detail.stderr.content), truncated: detail.stderr.truncated, present: detail.stderr.present, error: true, log: true, emptyText: "没有 Stderr 记录。", size: detail.stderr.present ? textBytes(detail.stderr.content) : undefined },
-    ]}/>
-    {detail.result_events.length > 0 && <DetailGroup title="结果处理事件"><Stack gap={4}>{detail.result_events.map(event => <Text size="xs" c="dimmed" key={`${event.updated_at}:${event.status}`}>{formatLocalDateTime(event.updated_at)} · {event.status}{event.reason ? ` · ${event.reason}` : ""}</Text>)}</Stack></DetailGroup>}
-  </>;
+function desktopRevealAvailable(override?: boolean): boolean {
+  if (override !== undefined) return override;
+  return typeof window !== "undefined" && ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+}
+
+export function RecordAttachmentPreviewPanel({ client, tabs, activeKey, onActivate, onClose, headerAction, desktopCapability }: {
+  client: StudioApiClient;
+  tabs: RecordAttachmentPreviewTab[];
+  activeKey?: string;
+  onActivate: (key: string) => void;
+  onClose: (key: string) => void;
+  /** Collapse/expand control, mirroring the conversation preview header. */
+  headerAction?: ReactNode;
+  /** Override desktop IPC detection for tests. */
+  desktopCapability?: boolean;
+}) {
+  const active = tabs.find(tab => tab.key === activeKey) ?? tabs[0];
+  const [revealing, setRevealing] = useState(false), [revealError, setRevealError] = useState<string>();
+  useEffect(() => { setRevealError(undefined); }, [active?.key]);
+  if (!active) return null;
+  const { attachment, record, title, preview } = active;
+  const path = attachment.path;
+  const mime = preview?.mimeType || attachmentMime(attachment);
+  const size = formatByteSize(preview?.size ?? attachment.size);
+  const meta = [size, mime, preview?.truncated ? "已截断" : ""].filter(Boolean).join(" · ");
+  const revealLabel = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform) ? "在访达中显示" : "在文件夹中显示";
+  const canReveal = desktopRevealAvailable(desktopCapability);
+  const reveal = async () => {
+    if (!path || revealing || !canReveal) return;
+    setRevealing(true); setRevealError(undefined);
+    try {
+      const located = await client.getJson<{ path?: string }>(recordAttachmentLocateUrl(record, path));
+      if (!located.path) throw new Error("找不到附件暂存文件。");
+      await import("@tauri-apps/api/core").then(({ invoke }) => invoke("desktop_reveal_workspace_file", { path: located.path }));
+    } catch (error) {
+      setRevealError(error instanceof Error && error.message ? error.message : "无法在访达中显示文件。");
+    } finally { setRevealing(false); }
+  };
+  return <section className="workspace-file-preview record-attachment-preview-panel" aria-label="附件预览">
+    <header className="workspace-file-preview-header">
+      <div className="workspace-file-tabs" role="tablist" aria-label="已打开附件">
+        {tabs.map(tab => <div key={tab.key} className={`workspace-file-tab ${tab.key === active.key ? "is-active" : ""}`}>
+          <button type="button" role="tab" aria-selected={tab.key === active.key} title={tab.attachment.path ?? tab.title} onClick={() => onActivate(tab.key)}>
+            <FileTabIcon path={tab.attachment.name || tab.attachment.path || tab.title}/>
+            <span className="workspace-file-tab-title">{tab.title}</span>
+          </button>
+          <button type="button" className="workspace-file-tab-close" aria-label={`关闭 ${tab.title}`} title="关闭预览" onClick={() => onClose(tab.key)}><svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m2.5 2.5 7 7m0-7-7 7" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round"/></svg></button>
+        </div>)}
+      </div>
+      {headerAction}
+    </header>
+    <div className="workspace-file-preview-meta">
+      <Text size="xs" truncate title={[attachment.path, attachment.sha256].filter(Boolean).join(" · ")}>{attachment.path ?? title}</Text>
+      <Text size="xs">{meta}</Text>
+    </div>
+    <div className={`workspace-file-preview-body${preview ? filePreviewBodyClass(preview) : ""}`}>
+      {active.state === "loading" ? <Group gap="xs"><Loader size="xs"/><Text size="sm" c="dimmed">读取附件…</Text></Group>
+        : active.state === "error" ? <Alert color="red" role="alert">{active.error ?? "读取附件失败。"}</Alert>
+        : preview ? <FilePreviewContent preview={preview} contentKey={active.key}/> : null}
+    </div>
+    {revealError && <Alert color="red" role="alert">{revealError}</Alert>}
+    <Group className="workspace-file-preview-actions" gap="xs">
+      {path && canReveal && <Button size="xs" variant="subtle" onClick={() => void reveal()}>{revealLabel}</Button>}
+    </Group>
+  </section>;
 }
 
 type ArtifactPreviewState = { status: "loading" } | { status: "ready"; content: string; truncated: boolean; path?: string; size?: number } | { status: "error"; message: string };
@@ -2185,7 +2362,8 @@ function preferredRunArtifactKey(items: RunArtifactItem[]): string | undefined {
 }
 
 function artifactCaption(item: RunArtifactItem, agents: Record<string, string> = {}): string {
-  return [item.kind, item.stage ? workflowStageLabel(item.stage) : "", item.agent ? formatAgentDisplayName(item.agent, agents) : ""].filter(Boolean).join(" · ");
+  const kind = item.kind === "attachment" ? "附件清单与摘录（模型视角）" : item.kind;
+  return [kind, item.stage ? workflowStageLabel(item.stage) : "", item.agent ? formatAgentDisplayName(item.agent, agents) : ""].filter(Boolean).join(" · ");
 }
 
 function RunArtifactPanel({ items, load, emptyText }: {
@@ -2272,101 +2450,10 @@ function RunArtifactPanel({ items, load, emptyText }: {
   </div>;
 }
 
-function LegacyRunDetail({ client, detail, action }: { client: StudioApiClient; detail: StudioRunDetail; action?: ReactNode }) {
-  const run = detail.summary;
-  const status = businessStatus("run", run.run_status);
-  const stages = run.stages;
+function ModernRecordDetail({ client, record, detail, action, onOpenAttachment }: { client: StudioApiClient; record: ActivityRecordView; detail: ModernRecordDetail; action?: ReactNode; onOpenAttachment?: (record: AttachmentRecordRef, attachment: CallAttachmentMeta) => void }) {
   const { agents: agentLabels, workflows: workflowNames } = useContext(DetailCatalogContext);
-  const stageNodes = runStageNodes(stages, run);
-  const progress = stageProgressState(stageNodes.map(node => node.id), run.stage_status);
-  const positions = runStagePositions(stageNodes, run.stage_status, run.current_stage);
-  const currentStage = positions.currentId ? workflowStageLabel(positions.currentId) : "";
-  const nextStage = positions.currentId ? (positions.nextId ? workflowStageLabel(positions.nextId) : "无") : "";
-  const recordedUsage = (detail.status as { usage_summary?: ModernRunStatus["usage_summary"] } | undefined)?.usage_summary;
-  const tokenFacts = runUsageTokenFacts(recordedUsage);
-  const tokensLabel = usageLabel(recordedUsage);
-  const tokenKnown = tokensLabel !== "未知";
-  const timing = Object.fromEntries(run.stage_timing.map(item => [item.stage, item]));
-  const stageAttempts = run.stage_attempts as Record<string, ModernStageAttempt[]> | undefined;
-  const participants = runParticipants(runParticipantIds(stageNodes, run.stage_assignments, stageAttempts), agentLabels);
-  const overviewRows = summaryRows(undefined, runSummaryFallback({ title: run.title ?? "工作流运行", status, progress: stages.length ? progress : undefined }));
-  const legacyArtifacts = detail.artifacts.map(artifact => ({ key: artifact.name, name: artifact.name, path: artifact.path, kind: artifact.kind, stage: artifact.stage, agent: artifact.agent }));
-  const more: MetricItem[] = [
-    ["Run ID", run.run_id, 2, undefined, true],
-    ["运行状态", recordStatusLabel("run", status), undefined, statusTone(status)],
-    ["工作流名称", formatWorkflowDisplayName(run.workflow, workflowNames)],
-    ["工作流 ID", run.workflow ?? ""],
-    ["当前阶段", currentStage || "无", undefined, currentStage ? "info" : "muted"],
-    ["下一阶段", nextStage || "无", undefined, positions.nextId ? "info" : "muted"],
-    ["执行目录", run.workspace.path ?? ""],
-    ["运行目录", run.run_dir ?? ""],
-    ...(!tokenKnown && tokensLabel ? [["Token", tokensLabel, undefined, tokenTone(tokensLabel)] as MetricItem] : []),
-  ];
-  const events = [...detail.events].sort((left, right) => (right.timestamp ?? "").localeCompare(left.timestamp ?? "")).slice(0, 60);
-  const loadLegacyArtifact: RunArtifactLoader = async item => {
-    const preview = await loadStudioArtifactPreview(client, run.run_id, item.name, run.workspace.id);
-    return { content: preview.content, truncated: preview.truncated, path: preview.path };
-  };
-  const tabs: RunDetailTab[] = [
-    ...(stages.length > 0 ? [{
-      key: "stages" as const,
-      label: "运行",
-      meta: progress.text,
-      panel: <RunStageList
-        nodes={stageNodes}
-        stageStatus={run.stage_status}
-        stageTiming={timing}
-        stageAssignments={run.stage_assignments}
-        stageLaneModes={run.stage_lane_modes}
-        stageAttempts={stageAttempts}
-        stageSummaries={run.stage_summaries}
-        stageResults={run.stage_results}
-        artifacts={legacyArtifacts}
-        events={detail.events}
-        loadArtifact={loadLegacyArtifact}
-      />,
-    }] : []),
-    {
-      key: "artifacts",
-      label: `产物（${detail.artifacts.length}）`,
-      panel: <RunArtifactPanel
-        key={`legacy:${run.run_id}`}
-        items={legacyArtifacts}
-        emptyText="没有产物。"
-        load={loadLegacyArtifact}
-      />,
-    },
-    {
-      key: "logs",
-      label: "日志",
-      panel: <div className="run-diagnostics-list run-diagnostics-plain"><EventList events={events} emptyText="没有事件记录。"/></div>,
-    },
-  ];
-  return <>
-    <RunSummary
-      title={run.title ?? "工作流运行"}
-      statusText={recordStatusLabel("run", status)}
-      statusTone={statusTone(status)}
-      progress={stages.length ? progress : undefined}
-      currentStage={currentStage || undefined}
-      nextStage={nextStage || undefined}
-      workspace={run.workspace.label || run.workspace.path || undefined}
-      createdAt={run.created_at ? formatLocalDateTime(run.created_at) : ""}
-      updatedAt={run.updated_at ? formatLocalDateTime(run.updated_at) : ""}
-      duration={durationBetween(run.created_at, run.updated_at)}
-      participants={participants}
-      tokens={tokenFacts}
-      action={action}
-      overviewRows={overviewRows}
-      more={more}
-    />
-    <RunDetailTabs tabs={tabs}/>
-  </>;
-}
-
-function ModernRecordDetail({ client, record, detail, action }: { client: StudioApiClient; record: ActivityRecordView; detail: ModernRecordDetail; action?: ReactNode }) {
-  const { agents: agentLabels, workflows: workflowNames } = useContext(DetailCatalogContext);
-  const attachmentPreview = useCallAttachmentPreview(client, record, record.kind === "call" ? detail.call?.attachments : undefined);
+  const attachments = record.kind === "call" ? detail.call?.attachments : detail.runStatus?.attachments;
+  const attachmentPreview = useRecordAttachmentLinks(record, attachments, onOpenAttachment);
   if (record.kind === "call") {
     const call = detail.call, result = record.result;
     const status = recordStatus(record, call?.status);
@@ -2388,7 +2475,6 @@ function ModernRecordDetail({ client, record, detail, action }: { client: Studio
       ["排队耗时", queuedLabel(call?.created_at ?? record.createdAt, call?.started_at)],
       ["最后心跳", heartbeatStatuses.has(status) ? heartbeatLabel(call?.heartbeat_at) : ""],
       ["对比组", call?.comparison_group_id ?? ""],
-      ["附件", listText(attachmentNames(call?.attachments))],
       ...(call?.summary_warning ? [["摘要诊断", call.summary_warning] as MetricItem] : []),
       ...callWorkerMetrics(record, exitCode),
     ];
@@ -2410,6 +2496,7 @@ function ModernRecordDetail({ client, record, detail, action }: { client: Studio
         cliTool={call?.adapter ?? ""}
         model={call?.model ?? ""}
         workspace={record.workspaceLabel || record.workspacePath || ""}
+        attachmentCount={attachments?.length ?? 0}
         startedAt={call?.started_at ? formatLocalDateTime(call.started_at) : record.createdAt ? formatLocalDateTime(record.createdAt) : ""}
         completedAt={call?.completed_at ? formatLocalDateTime(call.completed_at) : ""}
         duration={call?.duration_ms == null ? "" : formatDurationMs(call.duration_ms)}
@@ -2427,7 +2514,6 @@ function ModernRecordDetail({ client, record, detail, action }: { client: Studio
       <RelatedList label="关联 Run" values={call?.related_run_ids}/>
       <RelatedList label="关联 Call" values={call?.related_call_ids}/>
       <RelatedList label="关联文件" values={call?.related_files}/>
-      {attachmentPreview.element}
     </>;
   }
   const status = detail.runStatus, result = record.result;
@@ -2460,7 +2546,6 @@ function ModernRecordDetail({ client, record, detail, action }: { client: Studio
     ["用户门禁", status?.user_gate === undefined ? "" : status.user_gate ? "启用" : "未启用", undefined, status?.user_gate ? "info" : "muted"],
     ["发布结论", status ? releaseVerdictLabel(verdictRaw) : "", undefined, releaseTone(verdictRaw)],
     ["执行目录", record.workspacePath ?? ""],
-    ["附件", listText(attachmentNames(status?.attachments))],
     ...(summaryDiagnostics ? [["摘要诊断", summaryDiagnostics] as MetricItem] : []),
     ...(!tokenKnown && tokensLabel ? [["Token", tokensLabel, undefined, tokenTone(tokensLabel)] as MetricItem] : []),
     ...workerMetrics(record),
@@ -2536,6 +2621,7 @@ function ModernRecordDetail({ client, record, detail, action }: { client: Studio
       currentStage={currentStage || undefined}
       nextStage={nextStage || undefined}
       workspace={record.workspaceLabel || record.workspacePath || undefined}
+      attachmentCount={attachments?.length ?? 0}
       userGate={status?.user_gate === true}
       verdict={verdict}
       createdAt={status?.created_at ? formatLocalDateTime(status.created_at) : record.createdAt ? formatLocalDateTime(record.createdAt) : ""}
